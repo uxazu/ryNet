@@ -60,7 +60,7 @@ pub fn seed(s: &Settings, sys: &System) -> u32 {
     if s.wallpaper_colors { sys.seed } else { None }.or_else(own).unwrap_or(BRAND)
 }
 
-static FLUENT: AtomicBool = AtomicBool::new(cfg!(windows));
+static FLUENT: AtomicBool = AtomicBool::new(false);
 
 pub fn fluent() -> bool {
     FLUENT.load(Relaxed)
@@ -74,10 +74,6 @@ pub fn restyle(s: &Settings) -> bool {
         _ => false,
     };
     FLUENT.swap(on, Relaxed) != on
-}
-
-pub fn styled() -> bool {
-    std::env::var("RYNET_LOOK").as_deref() == Ok("windows")
 }
 
 fn mix(under: u32, over: u32, alpha: f64) -> u32 {

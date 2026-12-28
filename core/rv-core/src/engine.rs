@@ -1039,6 +1039,7 @@ mod tests {
             background: false,
             proxy_hosts: Vec::new(),
             gateway: None,
+            no_direct_fallback: false,
         };
         Engine::new(&profile(), &GeoData::default(), None, &opts).unwrap()
     }
@@ -1060,6 +1061,7 @@ mod tests {
             background: false,
             proxy_hosts: Vec::new(),
             gateway: None,
+            no_direct_fallback: false,
         };
         let e = Engine::new(&profile(), &GeoData::default(), None, &opts).unwrap();
         let dst: SocketAddr = "1.1.1.1:53".parse().unwrap();
@@ -1706,6 +1708,7 @@ mod tests {
             background: false,
             proxy_hosts: Vec::new(),
             gateway: None,
+            no_direct_fallback: false,
         };
         let own = Engine::new(&profile(), &GeoData::default(), None, &opts).unwrap();
         assert_ne!(own.route_tagged(&ctx).1.last.as_deref(), Some(SMART_DIRECT));
@@ -1847,6 +1850,7 @@ mod tests {
             background: false,
             proxy_hosts: Vec::new(),
             gateway: None,
+            no_direct_fallback: false,
         };
         let e = Engine::new(&p, &GeoData::default(), None, &opts).unwrap();
         let ctx = |d| RouteCtx::new(Some(d), None, 443, Network::Tcp);
@@ -1880,6 +1884,7 @@ mod tests {
             background: false,
             proxy_hosts: Vec::new(),
             gateway: None,
+            no_direct_fallback: false,
         };
         let e = Engine::new(&p, &GeoData::default(), None, &opts).unwrap();
         let ctx = |port| RouteCtx::new(Some("example.com"), None, port, Network::Tcp);
@@ -1924,6 +1929,7 @@ mod tests {
             background: false,
             proxy_hosts: Vec::new(),
             gateway: None,
+            no_direct_fallback: false,
         };
         let e = Engine::new(&p, &GeoData::default(), None, &opts).unwrap();
         let ctx = |port| RouteCtx::new(Some("example.com"), None, port, Network::Tcp);
@@ -1960,6 +1966,7 @@ mod tests {
             background: false,
             proxy_hosts: Vec::new(),
             gateway: None,
+            no_direct_fallback: false,
         };
         let e = Engine::new(&p, &GeoData::default(), None, &opts).unwrap();
         assert_eq!(e.udp_route(None, "8.8.8.8:443".parse().unwrap()), None);
@@ -2174,6 +2181,7 @@ mod tests {
             background: false,
             proxy_hosts: Vec::new(),
             gateway: None,
+            no_direct_fallback: false,
         };
         let e = Engine::new(&p, &GeoData::default(), None, &opts).unwrap();
         let DnsTarget::Reply(r) = e.dns_route(&query_for("example.com", 65)) else { panic!() };
@@ -2203,6 +2211,7 @@ mod tests {
             background: false,
             proxy_hosts: Vec::new(),
             gateway: None,
+            no_direct_fallback: false,
         };
         let e = Engine::new(&p, &GeoData::default(), None, &opts).unwrap();
         let (mut app, local) = tokio::io::duplex(4096);
@@ -2236,6 +2245,7 @@ mod tests {
             background: false,
             proxy_hosts: Vec::new(),
             gateway: None,
+            no_direct_fallback: false,
         };
         let e = Engine::new(&p, &GeoData::default(), None, &opts).unwrap();
         let DnsHop::Stream(i) = first(e.dns_route(&crate::dns::query_for("ya.ru", crate::dns::TYPE_A))) else { panic!() };
@@ -2649,6 +2659,7 @@ mod tests {
             background: false,
             proxy_hosts: Vec::new(),
             gateway: None,
+            no_direct_fallback: false,
         };
         let e = Engine::new(&p, &GeoData::default(), None, &opts).unwrap();
         assert_eq!(labels(&e, "ya.ru"), ["77.88.8.8:53"]);
@@ -2679,6 +2690,7 @@ mod tests {
             background: false,
             proxy_hosts: Vec::new(),
             gateway: None,
+            no_direct_fallback: false,
         };
         let e = Engine::new(&p, &GeoData::default(), None, &opts).unwrap();
         assert!(matches!(e.dns_route(&query_for("bad", TYPE_A)), DnsTarget::Lookup(name) if name == "other.name"));
@@ -3286,6 +3298,7 @@ mod tests {
             background: false,
             proxy_hosts: Vec::new(),
             gateway: None,
+            no_direct_fallback: false,
         };
         let e = Engine::new(&profile(), &GeoData::default(), None, &opts).unwrap();
         assert!(!e.is_fake(ip));
@@ -3328,6 +3341,7 @@ mod tests {
             background: false,
             proxy_hosts: Vec::new(),
             gateway: None,
+            no_direct_fallback: false,
         };
         let e = Engine::new(&profile(), &GeoData::default(), None, &opts).unwrap();
         let DnsTarget::Reply(r) = e.dns_route(&query_for("firestore.googleapis.com", TYPE_A)) else { panic!("no fake address") };
@@ -3355,6 +3369,7 @@ mod tests {
             background: false,
             proxy_hosts: Vec::new(),
             gateway: None,
+            no_direct_fallback: false,
         };
         let e = Engine::new(&profile(), &GeoData::default(), None, &opts).unwrap();
         assert!(matches!(e.dns_route(&query_for("x.local.test", TYPE_AAAA)), DnsTarget::Servers(_)));
@@ -3383,6 +3398,7 @@ mod tests {
             background: false,
             proxy_hosts: Vec::new(),
             gateway: None,
+            no_direct_fallback: false,
         };
         let e = Engine::new(&profile(), &GeoData::default(), None, &opts).unwrap();
         let DnsTarget::Reply(r) = e.dns_route(&query_for("proxied.test", TYPE_A)) else { panic!() };
@@ -3412,6 +3428,7 @@ mod tests {
             background: false,
             proxy_hosts: Vec::new(),
             gateway: None,
+            no_direct_fallback: false,
         };
         let e = Engine::new(&p, &GeoData::default(), None, &opts).unwrap();
         assert!(matches!(e.dns_route(&query_for("a.games.test", TYPE_A)), DnsTarget::Reply(_)));

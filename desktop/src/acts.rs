@@ -1,5 +1,4 @@
 use serde_json::json;
-use slint::ComponentHandle;
 
 use crate::app::*;
 use crate::list::{self, SEP};
@@ -8,7 +7,6 @@ use crate::model::{Server, by_remarks};
 use crate::rows::*;
 use crate::subs::Link;
 use crate::util::*;
-use crate::view::S;
 use crate::{dialogs, filepick, pages, platform, routes, store};
 
 pub fn section(app: &mut App, page: &str) {
