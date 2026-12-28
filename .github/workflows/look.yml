@@ -44,5 +44,5 @@ jobs:
       - run: |
           pip install -q ziglang
           python -c "import ziglang, os; print(os.path.dirname(ziglang.__file__))" >> $env:GITHUB_PATH
-      - run: cargo check --locked --tests -p rv-desktop -p rv-core -p rv-host -p rv-tray
+      - run: cargo check --locked --tests -p rv-desktop -p rv-core -p rv-host -p rv-tray --features rv-desktop/plugins
         working-directory: core

@@ -17,3 +17,5 @@ pub fn call(op: &str, _arg: &Value, _bytes: Option<&[u8]>) -> Result<Value, Stri
         _ => Err(crate::lang::t("Плагины в этой сборке не поддерживаются", "Plugins are not supported in this build").into()),
     }
 }
+
+pub fn set_protect(_: rv_net::Protect) {}
