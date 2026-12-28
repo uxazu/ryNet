@@ -84,7 +84,9 @@ try:
     os.makedirs(os.path.join(DATA, "subs"), exist_ok=True)
     sub = {"id": "test", "url": "https://example.com/sub", "title": "test", "updated": int(time.time())}
     settings = {"sub": "test", "profile": "t", "connMode": "tun", "routingMode": "global", "userRules": "PROCESS-NAME,python.exe,DIRECT",
-                "autoUpdate": False, "updateCheck": False, "language": "ru"}
+                "autoUpdate": False, "updateCheck": False, "language": "ru",
+                # The server is on this machine and has no internet itself until the vpn is up.
+                "pingUrl": f"http://{ME}:{WEB}/"}
     with open(os.path.join(DATA, "desktop.json"), "w") as f:
         json.dump({"subs": [sub], "settings": settings}, f)
     with open(os.path.join(DATA, "subs", "test.txt"), "w") as f:
@@ -125,6 +127,7 @@ try:
     time.sleep(3)
     app = run()
     time.sleep(8)
+    check("button: the test knows where it is", bool(os.environ.get("BUTTON")))
     if os.environ.get("BUTTON"):
         x, y = map(float, os.environ["BUTTON"].split(","))
         click(x, y)
