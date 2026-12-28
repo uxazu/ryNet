@@ -224,7 +224,8 @@ def judge(file):
         if len(p) >= 54 and p[12:14] == b"\x86\xdd" and p[22:38] == SIX and p[38] >> 5 == 1:
             sixes.append(at)
             if name := next((n for n, a, b in quiet if a < at < b), None):
-                out.setdefault(name, Counter())[f"ipv6 proto {p[20]} to {socket.inet_ntop(socket.AF_INET6, p[38:54])}"] += 1
+                more = f" ports={struct.unpack_from('!HH', p, 54)} flags={p[67]:#x} size={struct.unpack_from('!H', p, 18)[0]}" if p[20] == 6 and len(p) >= 68 else ""
+                out.setdefault(name, Counter())[f"ipv6 proto {p[20]} from {socket.inet_ntop(socket.AF_INET6, p[22:38])} to {socket.inet_ntop(socket.AF_INET6, p[38:54])}{more}"] += 1
             continue
         if len(p) < 34 or p[12:14] != b"\x08\0":
             continue
@@ -445,7 +446,7 @@ try:
     core.p.wait(20)
     silence("the app has quit", 3)
 
-    if PART == "rules":
+    if PART == "service":
         ok, out = sh("Stop-Service -Name BFE -Force -ErrorAction Stop", 90)
         print("  firewall service stopped:", ok, out[-300:], flush=True)
         if ok:

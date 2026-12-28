@@ -40,6 +40,7 @@ run("tasklist", "/v", "/fi", "imagename eq python.exe")
 for exe in ("rynet.exe", "rynet-core.exe", "leakprobe.exe"):
     run("taskkill", "/F", "/IM", exe)
 run("sc", "query", "BFE")
+run("powershell", "-NoProfile", "-c", "Start-Service BFE; Start-Service mpssvc, IKEEXT, Dhcp, Dnscache; Get-Service BFE, mpssvc, Dhcp, Dnscache")
 delete_rules()
 run(os.path.join(sys.argv[2], "rynet-core.exe"), "--unblock")
 delete_rules()

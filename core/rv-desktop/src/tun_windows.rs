@@ -50,7 +50,7 @@ use dns_guard::FilterSession;
 mod nrpt;
 
 #[path = "killswitch_windows.rs"]
-mod killswitch;
+pub(crate) mod killswitch;
 
 /// The tunnel the kill switch lets through, once this core has armed it.
 static ARMED: Mutex<Option<Option<u64>>> = Mutex::new(None);
@@ -58,7 +58,7 @@ static ARMED: Mutex<Option<Option<u64>>> = Mutex::new(None);
 /// The app wants no traffic outside of the vpn: lifting the kill switch only closes the tunnel's way.
 static STRICT: AtomicBool = AtomicBool::new(false);
 /// How many filters the last arming took, and which arming it was.
-static FILTERS: Mutex<(u128, u64)> = Mutex::new((0, 0));
+static FILTERS: Mutex<(Vec<u64>, u64)> = Mutex::new((Vec::new(), 0));
 /// Addresses the tunnel has ever had: a closing one is not a leak.
 static TUNNEL_IPS: Mutex<Vec<IpAddr>> = Mutex::new(Vec::new());
 
@@ -383,10 +383,10 @@ pub fn hold() -> Result<(), String> {
 }
 
 fn arm(armed: &mut Option<Option<u64>>, tunnel: Option<u64>) -> Result<(), String> {
-    let count = killswitch::arm(tunnel)
+    let ids = killswitch::arm(tunnel)
         .map_err(|e| format!("{}: {e}", rv_core::lang::t("Защита от утечки не включилась", "The kill switch didn't turn on")))?;
     let mut filters = FILTERS.lock().unwrap_or_else(|e| e.into_inner());
-    *filters = (count, filters.1 + 1);
+    *filters = (ids, filters.1 + 1);
     tracing::info!("kill switch: on, tunnel {}", if tunnel.is_some() { "open" } else { "closed" });
     *armed = Some(tunnel);
     Ok(())
@@ -401,6 +401,12 @@ fn live_luid() -> Option<u64> {
 
 pub fn strict() -> bool {
     STRICT.load(Ordering::Relaxed)
+}
+
+/// The tunnel's own addresses, while the kill switch is on: a socket bound to one of them has no other way out.
+pub fn inside() -> Option<Vec<IpAddr>> {
+    (strict() || ARMED.lock().unwrap_or_else(|e| e.into_inner()).is_some())
+        .then(|| TUNNEL_IPS.lock().unwrap_or_else(|e| e.into_inner()).clone())
 }
 
 /// Nothing but the server itself may be reached now.
@@ -427,21 +433,21 @@ pub fn watch(leaked: impl Fn(String) + Send + 'static) {
         let (mut seen, mut old, mut suspects) = (0, Default::default(), Vec::new());
         let (mut round, mut told) = (0u32, false);
         loop {
-            std::thread::sleep(Duration::from_millis(250));
+            std::thread::sleep(Duration::from_millis(100));
             let mut armed = ARMED.lock().unwrap_or_else(|e| e.into_inner());
             if !strict() || armed.is_none() {
                 (seen, told) = (0, false);
                 continue;
             }
-            let (count, turn) = *FILTERS.lock().unwrap_or_else(|e| e.into_inner());
+            let (ids, turn) = FILTERS.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let mut why = None;
-            if !killswitch::intact(count) {
+            if !killswitch::intact(&ids) {
                 why = Some(rv_core::lang::t("защиту сняла другая программа", "another program removed the protection").to_string());
             } else if seen != turn {
                 old = crate::owner::links().into_iter().map(|l| (l.local, l.remote)).collect();
                 (seen, told) = (turn, false);
                 suspects.clear();
-            } else if round % 4 == 0 {
+            } else if round % 10 == 0 {
                 let now = strangers(&old);
                 now.iter().for_each(crate::owner::cut);
                 let twice = now.iter().find(|l| suspects.contains(&l.pid));

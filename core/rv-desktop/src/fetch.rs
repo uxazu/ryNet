@@ -13,12 +13,22 @@ const HALF_DAY: Duration = Duration::from_secs(12 * 3600);
 const HAPP_AGENT: &str = "Happ/4.3.0";
 
 fn agent(https_only: bool) -> ureq::Agent {
-    ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .https_only(https_only)
         .timeout_global(Some(Duration::from_secs(30)))
-        .build()
-        .into()
+        .build();
+    through(config)
+}
+
+/// The firewall lets the core itself out, so with the kill switch on its downloads are tied to the tunnel:
+/// when the vpn drops, they die with it instead of going on past it.
+fn through(config: ureq::config::Config) -> ureq::Agent {
+    #[cfg(windows)]
+    if let Some(from) = crate::tun::inside() {
+        return crate::inside::agent(config, from, |ip| ip.is_loopback() || crate::tun::killswitch::near(ip));
+    }
+    config.into()
 }
 
 fn cleartext(url: &str) -> bool {
@@ -299,12 +309,12 @@ fn referenced(text: &str) -> Vec<(&'static str, String)> {
 }
 
 fn geo_agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_global(Some(Duration::from_secs(300)))
-        .build()
-        .into()
+        .build();
+    through(config)
 }
 
 fn fresh(path: &Path, age: Duration) -> bool {

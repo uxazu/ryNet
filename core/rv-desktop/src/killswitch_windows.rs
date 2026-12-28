@@ -125,6 +125,7 @@ struct Rules<'a> {
     firewall: &'a Firewall,
     name: Vec<u16>,
     next: u128,
+    ids: Vec<u64>,
     kept: FWPM_FILTER_FLAGS,
 }
 
@@ -143,7 +144,9 @@ impl Rules<'_> {
             f.weight.Anonymous.uint8 = weight;
             f.numFilterConditions = conditions.len() as u32;
             f.filterCondition = if conditions.is_empty() { null_mut() } else { conditions.as_mut_ptr() };
-            check(unsafe { FwpmFilterAdd0(self.firewall.0, &f, null_mut(), null_mut()) })?;
+            let mut id = 0;
+            check(unsafe { FwpmFilterAdd0(self.firewall.0, &f, null_mut(), &mut id) })?;
+            self.ids.push(id);
             self.next += 1;
         }
         Ok(())
@@ -191,13 +194,13 @@ impl Firewall {
         gone(unsafe { FwpmSubLayerDeleteByKey0(self.0, &SUBLAYER) }, FWP_E_SUBLAYER_NOT_FOUND)
     }
 
-    fn fill(&self, app: &AppId, tunnel: Option<u64>) -> io::Result<u128> {
+    fn fill(&self, app: &AppId, tunnel: Option<u64>) -> io::Result<Vec<u64>> {
         let mut name = wide(NAME);
         let mut layer = FWPM_SUBLAYER0 { subLayerKey: SUBLAYER, flags: FWPM_SUBLAYER_FLAG_PERSISTENT, weight: u16::MAX, ..Default::default() };
         layer.displayData.name = name.as_mut_ptr();
         check(unsafe { FwpmSubLayerAdd0(self.0, &layer, null_mut()) })?;
 
-        let mut rules = Rules { firewall: self, name, next: 0, kept: FWPM_FILTER_FLAG_PERSISTENT };
+        let mut rules = Rules { firewall: self, name, next: 0, ids: Vec::new(), kept: FWPM_FILTER_FLAG_PERSISTENT };
         let all = [OUT4, OUT6, IN4, IN6];
 
         let mut core = field(FWPM_CONDITION_ALE_APP_ID, FWP_BYTE_BLOB_TYPE);
@@ -244,34 +247,36 @@ impl Firewall {
         rules.kept = FWPM_FILTER_FLAG_BOOTTIME;
         rules.permit(FIRST, &all, &mut [loopback()])?;
         rules.block(REST, &all, &mut [])?;
-        Ok(rules.next)
+        Ok(rules.ids)
     }
 }
 
 /// Closes the network, or replaces the present rules in one step, without a moment in between.
-/// Returns how many filters it took.
-pub fn arm(tunnel: Option<u64>) -> io::Result<u128> {
+/// Returns the filters as the firewall numbered them.
+pub fn arm(tunnel: Option<u64>) -> io::Result<Vec<u64>> {
     let (firewall, app) = (Firewall::open()?, AppId::own()?);
-    let mut count = 0;
+    let mut ids = Vec::new();
     firewall.turn(|| {
         firewall.clear()?;
-        count = firewall.fill(&app, tunnel)?;
+        ids = firewall.fill(&app, tunnel)?;
         Ok(())
     })?;
-    Ok(count)
+    Ok(ids)
 }
 
-/// Every filter of the last `arm` is still in the firewall.
-pub fn intact(count: u128) -> bool {
+/// Every filter of the last `arm` is still in the firewall. One put in its place gets another number.
+pub fn intact(ids: &[u64]) -> bool {
     let Ok(firewall) = Firewall::open() else { return false };
     firewall.present()
-        && (0..count).all(|n| {
-            let mut found = null_mut();
+        && ids.iter().zip(0u128..).all(|(&id, n)| {
+            let mut found: *mut FWPM_FILTER0 = null_mut();
             let code = unsafe { FwpmFilterGetByKey0(firewall.0, &GUID::from_u128(FILTERS + n), &mut found) };
-            if !found.is_null() {
-                unsafe { FwpmFreeMemory0((&raw mut found).cast()) };
+            if code != 0 || found.is_null() {
+                return false;
             }
-            code == 0
+            let same = unsafe { (*found).filterId } == id;
+            unsafe { FwpmFreeMemory0((&raw mut found).cast()) };
+            same
         })
 }
 

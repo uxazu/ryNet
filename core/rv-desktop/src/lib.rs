@@ -2,6 +2,8 @@ pub mod core;
 #[cfg(unix)]
 pub mod fd;
 pub mod fetch;
+#[cfg(windows)]
+pub mod inside;
 pub mod logfile;
 #[cfg(target_os = "linux")]
 pub mod netlink;

@@ -19,6 +19,7 @@ jobs:
           - { name: this version, ref: "", test: test_killswitch }
           - { name: worst conditions of the link, ref: "", test: test_torture, part: link }
           - { name: worst conditions in the firewall, ref: "", test: test_torture, part: rules }
+          - { name: worst conditions without the firewall service, ref: "", test: test_torture, part: service, original: true }
           - { name: worst conditions with a container, ref: "", test: test_torture, part: box }
           - { name: original 1.0.0 (expected to fail), ref: 72ce6b8, original: true, test: test_killswitch }
     name: kill switch, ${{ matrix.name }}
