@@ -153,7 +153,7 @@ def curl(*args):
 def opens():
     until = time.time() + 25
     while time.time() < until:
-        r = subprocess.run(["curl.exe", "-sSv", "-o", "NUL", "-m", "8", "https://example.com/"], capture_output=True, text=True, errors="replace")
+        r = subprocess.run(["curl.exe", "-4", "-sSv", "-o", "NUL", "-m", "8", "https://example.com/"], capture_output=True, text=True, errors="replace")
         if r.returncode == 0:
             return True
         time.sleep(0.5)
