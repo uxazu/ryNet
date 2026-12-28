@@ -153,7 +153,10 @@ def dead_man(seconds):
         faulthandler.dump_traceback(file=sys.stdout, all_threads=True)
         for exe in ("rynet.exe", "rynet-core.exe"):
             subprocess.run(["taskkill", "/F", "/IM", exe], capture_output=True, timeout=20)
-        subprocess.run([CORE, "--unblock"], timeout=30, stdin=subprocess.DEVNULL)
+        try:
+            subprocess.run([CORE, "--unblock"], timeout=30, stdin=subprocess.DEVNULL)
+        except Exception as e:
+            print(repr(e))
         log = os.path.join(tempfile.gettempdir(), "core-test.log")
         if os.path.exists(log):
             print(open(log, encoding="utf8", errors="replace").read()[-5000:])

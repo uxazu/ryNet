@@ -90,7 +90,7 @@ try:
     settings = {"sub": "test", "profile": "t", "connMode": "tun", "routingMode": "global", "userRules": "PROCESS-NAME,python.exe,DIRECT",
                 "autoUpdate": False, "updateCheck": False, "language": "ru",
                 # The server is on this machine and has no internet itself until the vpn is up.
-                "pingUrl": f"http://{ME}:{WEB}/"}
+                "pingUrl": f"http://{ME}:{WEB}/", "dnsServers": "https://1.1.1.1/dns-query"}
     with open(os.path.join(DATA, "desktop.json"), "w") as f:
         json.dump({"subs": [sub], "settings": settings}, f)
     with open(os.path.join(DATA, "subs", "test.txt"), "w") as f:

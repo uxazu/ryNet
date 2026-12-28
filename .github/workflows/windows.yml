@@ -17,7 +17,9 @@ jobs:
       matrix:
         include:
           - { name: this version, ref: "", test: test_killswitch }
-          - { name: worst conditions, ref: "", test: test_torture }
+          - { name: worst conditions of the link, ref: "", test: test_torture, part: link }
+          - { name: worst conditions in the firewall, ref: "", test: test_torture, part: rules }
+          - { name: worst conditions with a container, ref: "", test: test_torture, part: box }
           - { name: original 1.0.0 (expected to fail), ref: 72ce6b8, original: true, test: test_killswitch }
     name: kill switch, ${{ matrix.name }}
     runs-on: windows-2022
@@ -30,7 +32,7 @@ jobs:
       - run: git config --global core.longpaths true; git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - run: Copy-Item desktop/packaging/windows/test_*.py, desktop/packaging/windows/killswitch_lab.py $env:RUNNER_TEMP
+      - run: Copy-Item desktop/packaging/windows/test_*.py, desktop/packaging/windows/killswitch_lab.py, desktop/packaging/windows/janitor.py $env:RUNNER_TEMP
       - if: matrix.ref != ''
         run: git checkout -q ${{ matrix.ref }}
       - uses: actions/setup-python@v5
@@ -42,9 +44,15 @@ jobs:
         working-directory: core
       - run: |
           Copy-Item desktop/packaging/windows/wintun.dll core/target/release/
-          if ("${{ matrix.test }}" -eq "test_torture") { docker pull -q mcr.microsoft.com/windows/nanoserver:ltsc2022 }
-          python $env:RUNNER_TEMP/${{ matrix.test }}.py core/target/release
+          if ("${{ matrix.part }}" -eq "box") { docker pull -q mcr.microsoft.com/windows/nanoserver:ltsc2022 }
+          Start-Process python -WindowStyle Hidden -ArgumentList "$env:RUNNER_TEMP/janitor.py", 600, core/target/release, "$env:RUNNER_TEMP/janitor.log"
+          python -u $env:RUNNER_TEMP/${{ matrix.test }}.py core/target/release ${{ matrix.part }}
         timeout-minutes: 15
+      - if: always()
+        run: |
+          if (Test-Path $env:RUNNER_TEMP/janitor.log) { Get-Content $env:RUNNER_TEMP/janitor.log }
+          Get-ChildItem C:/Windows/Minidump, C:/Windows/MEMORY.DMP -ErrorAction SilentlyContinue
+          exit 0
 
   unit:
     runs-on: windows-2022

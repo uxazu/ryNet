@@ -263,6 +263,7 @@ def judge(file):
 # ---- the run
 
 dead_man(480)
+PART = sys.argv[2]
 
 def fresh():
     core = Core()
@@ -279,9 +280,10 @@ def container(*args):
 _, about = sh("(Get-NetRoute -DestinationPrefix 0.0.0.0/0 | Sort-Object RouteMetric | Select-Object -First 1 | ForEach-Object { $_.NextHop + '|' + $_.InterfaceAlias })")
 GATEWAY, NIC = about.split("|")
 print("gateway", GATEWAY, "card", NIC)
-boxed = subprocess.run(["docker", "run", "-d", "--name", "box", "mcr.microsoft.com/windows/nanoserver:ltsc2022", "ping", "-t", "localhost"],
-                       capture_output=True, text=True)
-print("container:", boxed.returncode, boxed.stderr[-300:])
+if PART == "box":
+    boxed = subprocess.run(["docker", "run", "-d", "--name", "box", "mcr.microsoft.com/windows/nanoserver:ltsc2022", "ping", "-t", "localhost"],
+                           capture_output=True, text=True)
+    print("container:", boxed.returncode, boxed.stderr[-300:])
 # There is no IPv6 way out here, so a made-up one is enough to see whether the firewall lets a packet go.
 sh(f"netsh interface ipv6 add address '{NIC}' 2001:db8:1::1/64; netsh interface ipv6 add route ::/0 '{NIC}' 2001:db8:1::2; "
    f"netsh interface ipv6 add neighbors '{NIC}' 2001:db8:1::2 02-00-00-00-00-01")
@@ -308,7 +310,7 @@ try:
     time.sleep(4)
     check("before: tcp and dns noise gets out", all(heard[k] for k in ("bound-tcp", "bound-dns", "free-tcp", "free-dns")), str({k: len(v) for k, v in heard.items()}))
     check("before: ipv6 packets go out", six())
-    has_box = boxed.returncode == 0 and container("https://1.1.1.1/")
+    has_box = PART == "box" and container("https://1.1.1.1/")
     print("  container reaches the internet:", has_box, flush=True)
     print(sh(f"pktmon start --capture --comp nics --pkt-size 128 --file-size 400 --file-name '{etl}'")[1][-200:])
 
@@ -329,127 +331,130 @@ try:
         seen.clear()
         print("  container with the vpn:", container("https://1.1.1.1/"), "through the server:", "1.1.1.1" in seen, flush=True)
 
-    # Routes that pull traffic out of the tunnel, as a hostile router may hand out.
-    sh(f"route add 1.1.1.1 mask 255.255.255.255 {GATEWAY} metric 1; route add 0.0.0.0 mask 192.0.0.0 {GATEWAY} metric 1; route add 8.0.0.0 mask 248.0.0.0 {GATEWAY} metric 1")
-    time.sleep(1)
-    mark = time.time()
-    time.sleep(3)
-    got = [k for k in ("bound-tcp", "bound-dns", "free-tcp") if [t for t in heard[k] if t > mark]]
-    check("hostile routes: closed instead of leaking", not got, str(got))
-    sh("route delete 1.1.1.1; route delete 0.0.0.0 mask 192.0.0.0; route delete 8.0.0.0")
-
-    for n in range(4):
-        LISTENING.clear()
-        [drop(c) for c in list(CLIENTS)]
-        time.sleep(random.uniform(0.2, 1.5))
-        LISTENING.set()
-        time.sleep(random.uniform(0.2, 1))
-    bound("server comes and goes", since)
-
-    ctypes.windll.ntdll.NtSuspendProcess(int(core.p._handle))
-    silence("core frozen", 4)
-    ctypes.windll.ntdll.NtResumeProcess(int(core.p._handle))
-    check("core thawed: sites open", opens())
-    bound("connected", since)
-
-    print(sh("Disable-NetAdapter -Name ryNet* -Confirm:$false")[1][-200:])
-    time.sleep(0.5)
-    mark = time.time()
-    time.sleep(3)
-    bound("tunnel adapter switched off", mark)
-    sh("Enable-NetAdapter -Name ryNet* -Confirm:$false")
-    core.send(cmd="stop")
-    check("disconnected", core.wait("stopped") is not None)
-    time.sleep(1.5)
-    silence("disconnected", 3)
-
-    random.seed(7)
-    for n in range(8):
-        core.send(cmd="start", text=f"socks://{ME}:{SOCKS}#t", profile="t", tun=True, killSwitch=True, keep=True, mtu=1500,
-                  options={"routingMode": "global", "userRules": "PROCESS-NAME,python.exe,DIRECT"})
-        time.sleep(random.uniform(0, 3))
-        core.p.kill()
-        core.p.wait()
+    if PART == "link":
+        # Routes that pull traffic out of the tunnel, as a hostile router may hand out.
+        sh(f"route add 1.1.1.1 mask 255.255.255.255 {GATEWAY} metric 1; route add 0.0.0.0 mask 192.0.0.0 {GATEWAY} metric 1; route add 8.0.0.0 mask 248.0.0.0 {GATEWAY} metric 1")
         time.sleep(1)
-        silence(f"core killed {n + 1}", 1.5)
-        core = fresh()
-    unexpected = []
-    while not core.events.empty():
-        e = core.events.get()
-        unexpected += [e] if e["ev"] == "error" else []
-    check("no false alarm", not unexpected, str(unexpected))
+        mark = time.time()
+        time.sleep(3)
+        got = [k for k in ("bound-tcp", "bound-dns", "free-tcp") if [t for t in heard[k] if t > mark]]
+        check("hostile routes: closed instead of leaking", not got, str(got))
+        sh("route delete 1.1.1.1; route delete 0.0.0.0 mask 192.0.0.0; route delete 8.0.0.0")
 
-    # The network card goes away and comes back while connected.
-    core.start()
-    sh(f"Restart-NetAdapter -Name '{NIC}' -Confirm:$false")
-    mark = time.time()
-    time.sleep(8)
-    bound("network card restarted", mark)
-    core.send(cmd="stop")
-    core.wait("stopped")
-    time.sleep(1.5)
-    silence("network card restarted, vpn off", 2)
+        for n in range(4):
+            LISTENING.clear()
+            [drop(c) for c in list(CLIENTS)]
+            time.sleep(random.uniform(0.2, 1.5))
+            LISTENING.set()
+            time.sleep(random.uniform(0.2, 1))
+        bound("server comes and goes", since)
 
-    # Another program takes the rules away.
-    check("tampering: connected before", core.start() is not None)
-    while not core.events.empty():
-        core.events.get()
-    begun, removed = time.time(), remove_filters()
-    before = time.time()
-    said = None
-    while time.time() < before + 5 and not said:
-        try:
-            e = core.events.get(timeout=0.1)
-            said = e if e["ev"] == "error" else None
-        except queue.Empty:
-            pass
-    took = time.time() - before
-    check("tampering: noticed", bool(said) and said.get("blocked") is True, f"{removed} filters removed in {before - begun:.2f}s, closed again {took:.2f}s later, {said}")
-    time.sleep(1.5)
-    print("  got out before that:", {k: len([t for t in v if begun < t < before + took + 1]) for k, v in heard.items()}, flush=True)
-    opened.append((begun, before + took + 1))
-    silence("after tampering", 3)
+        ctypes.windll.ntdll.NtSuspendProcess(int(core.p._handle))
+        silence("core frozen", 4)
+        ctypes.windll.ntdll.NtResumeProcess(int(core.p._handle))
+        check("core thawed: sites open", opens())
+        bound("connected", since)
 
-    # The same, but every rule seems to be in place: one of them lets everything through now.
-    mark, swapped = time.time(), swap_filter()
-    said = None
-    while time.time() < mark + 8 and not said:
-        try:
-            e = core.events.get(timeout=0.1)
-            said = e if e["ev"] == "error" else None
-        except queue.Empty:
-            pass
-    took = time.time() - mark
-    check("a swapped rule: noticed", swapped and bool(said), f"{swapped}, closed again in {took:.2f}s, {said}")
-    time.sleep(1.5)
-    print("  got out before that:", {k: len([t for t in v if mark < t]) for k, v in heard.items()}, flush=True)
-    silence("after a swapped rule", 3)
+        print(sh("Disable-NetAdapter -Name ryNet* -Confirm:$false")[1][-200:])
+        time.sleep(0.5)
+        mark = time.time()
+        time.sleep(3)
+        bound("tunnel adapter switched off", mark)
+        sh("Enable-NetAdapter -Name ryNet* -Confirm:$false")
+        core.send(cmd="stop")
+        check("disconnected", core.wait("stopped") is not None)
+        time.sleep(1.5)
+        silence("disconnected", 3)
 
-    undo = let_through(PROBE)
-    mark = time.time()
-    time.sleep(5)
-    through = {k: len([t for t in v if t > mark]) for k, v in heard.items()}
-    said = []
-    while not core.events.empty():
-        e = core.events.get()
-        said += [e] if e["ev"] == "error" else []
-    check("a rogue rule above ours: no way out, or noticed", not any(through.values()) or bool(said), f"{through} {said}")
-    undo()
-    time.sleep(1.5)
+        random.seed(7)
+        for n in range(8):
+            core.send(cmd="start", text=f"socks://{ME}:{SOCKS}#t", profile="t", tun=True, killSwitch=True, keep=True, mtu=1500,
+                      options={"routingMode": "global", "userRules": "PROCESS-NAME,python.exe,DIRECT"})
+            time.sleep(random.uniform(0, 3))
+            core.p.kill()
+            core.p.wait()
+            time.sleep(1)
+            silence(f"core killed {n + 1}", 1.5)
+            core = fresh()
+        unexpected = []
+        while not core.events.empty():
+            e = core.events.get()
+            unexpected += [e] if e["ev"] == "error" else []
+        check("no false alarm", not unexpected, str(unexpected))
+
+        # The network card goes away and comes back while connected.
+        core.start()
+        sh(f"Restart-NetAdapter -Name '{NIC}' -Confirm:$false")
+        mark = time.time()
+        time.sleep(8)
+        bound("network card restarted", mark)
+        core.send(cmd="stop")
+        core.wait("stopped")
+        time.sleep(1.5)
+        silence("network card restarted, vpn off", 2)
+
+    if PART == "rules":
+        # Another program takes the rules away.
+        check("tampering: connected before", core.start() is not None)
+        while not core.events.empty():
+            core.events.get()
+        begun, removed = time.time(), remove_filters()
+        before = time.time()
+        said = None
+        while time.time() < before + 5 and not said:
+            try:
+                e = core.events.get(timeout=0.1)
+                said = e if e["ev"] == "error" else None
+            except queue.Empty:
+                pass
+        took = time.time() - before
+        check("tampering: noticed", bool(said) and said.get("blocked") is True, f"{removed} filters removed in {before - begun:.2f}s, closed again {took:.2f}s later, {said}")
+        time.sleep(1.5)
+        print("  got out before that:", {k: len([t for t in v if begun < t < before + took + 1]) for k, v in heard.items()}, flush=True)
+        opened.append((begun, before + took + 1))
+        silence("after tampering", 3)
+
+        # The same, but every rule seems to be in place: one of them lets everything through now.
+        mark, swapped = time.time(), swap_filter()
+        said = None
+        while time.time() < mark + 8 and not said:
+            try:
+                e = core.events.get(timeout=0.1)
+                said = e if e["ev"] == "error" else None
+            except queue.Empty:
+                pass
+        took = time.time() - mark
+        check("a swapped rule: noticed", swapped and bool(said), f"{swapped}, closed again in {took:.2f}s, {said}")
+        time.sleep(1.5)
+        print("  got out before that:", {k: len([t for t in v if mark < t]) for k, v in heard.items()}, flush=True)
+        silence("after a swapped rule", 3)
+
+        undo = let_through(PROBE)
+        mark = time.time()
+        time.sleep(5)
+        through = {k: len([t for t in v if t > mark]) for k, v in heard.items()}
+        said = []
+        while not core.events.empty():
+            e = core.events.get()
+            said += [e] if e["ev"] == "error" else []
+        check("a rogue rule above ours: no way out, or noticed", not any(through.values()) or bool(said), f"{through} {said}")
+        undo()
+        time.sleep(1.5)
 
     core.p.stdin.close()
     core.p.wait(20)
     silence("the app has quit", 3)
 
-    ok, out = sh("Stop-Service -Name BFE -Force -ErrorAction Stop", 90)
-    print("  firewall service stopped:", ok, out[-300:], flush=True)
-    if ok:
-        time.sleep(1)
-        silence("firewall service stopped", 3)
-        print(sh("Start-Service BFE; Start-Service mpssvc", 90))
-        time.sleep(2)
-        print("  filters:", count_filters(), flush=True)
-        silence("firewall service back", 3)
+    if PART == "rules":
+        ok, out = sh("Stop-Service -Name BFE -Force -ErrorAction Stop", 90)
+        print("  firewall service stopped:", ok, out[-300:], flush=True)
+        if ok:
+            time.sleep(1)
+            silence("firewall service stopped", 3)
+            print(sh("Start-Service BFE; Start-Service mpssvc", 90))
+            time.sleep(2)
+            print("  filters:", count_filters(), flush=True)
+            silence("firewall service back", 3)
 
     print("  filters kept:", count_filters(), flush=True)
     core = fresh()
