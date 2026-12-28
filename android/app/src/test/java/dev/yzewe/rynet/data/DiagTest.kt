@@ -58,6 +58,55 @@ class DiagTest {
     }
 
     @Test
+    fun bigReportKeepsTheLatestLines() {
+        Diag.clear(ctx)
+        val dir = Diag.dir(ctx)
+        val rnd = java.util.Random(7)
+        fun noise(tag: String, lines: Int) = (0 until lines).joinToString("") { "$tag-$it ${java.lang.Long.toHexString(rnd.nextLong())}${java.lang.Long.toHexString(rnd.nextLong())}\n" }
+        File(dir, "core.1.log").writeText(noise("old", 20_000))
+        File(dir, "core.log").writeText(noise("new", 20_000))
+        File(dir, "device.log").writeText("small\n")
+        val sizes = dir.listFiles()!!.associate { it.name to it.length() }
+        val sent = HashMap<String, Long>()
+        val max = 200_000L
+        val zip = Reports.pack(ctx, sent, max)
+        org.junit.Assert.assertTrue("${zip.length()}", zip.length() in max / 2..max)
+        java.util.zip.ZipFile(zip).use { z ->
+            fun text(n: String) = z.getInputStream(z.getEntry(n)).bufferedReader().readText()
+            assertEquals("small\n", text("device.log"))
+            val core = text("core.log").trimEnd().lines()
+            org.junit.Assert.assertTrue(core.first(), core.first().startsWith("new-"))
+            org.junit.Assert.assertTrue(core.last(), core.last().startsWith("new-19999 "))
+            assertEquals("", text("core.1.log"))
+        }
+        for ((n, size) in sizes) assertEquals(size, sent[n])
+        Diag.clearExported(ctx, sent)
+        assertEquals(0L, File(dir, "core.log").length())
+        org.junit.Assert.assertFalse(File(dir, "core.1.log").exists())
+        zip.delete()
+    }
+
+    @Test
+    fun reportHasSettingsWithoutPersonalOnes() {
+        val s = Settings(
+            autoSelect = true, dnsServers = "https://dns.example/secret", serverDnsCustom = "10.9.8.7", hwid = "my-hwid",
+            subHeaders = "X-Key: secret", chainSub = "sub-id", chainProfile = "Мой сервер", autoSkipNames = "secret", pingUrl = "https://ping.example"
+        )
+        Settings.save(ctx, s)
+        val zip = Diag.export(ctx, root = false, sub = "report-info")
+        val info = java.util.zip.ZipFile(zip).use { z -> JSONObject(z.getInputStream(z.getEntry("info.json")).bufferedReader().readText()) }
+        val got = info.getJSONObject("settings")
+        assertEquals(true, got.getBoolean("autoSelect"))
+        assertEquals(true, got.getBoolean("ownDns"))
+        assertEquals("auto", got.getString("serverDns"))
+        assertEquals(false, info.getJSONObject("battery").getBoolean("unrestricted"))
+        for (hidden in listOf("secret", "10.9.8.7", "my-hwid", "sub-id", "Мой сервер", "ping.example")) {
+            org.junit.Assert.assertFalse(hidden, info.toString().contains(hidden))
+        }
+        zip.delete()
+    }
+
+    @Test
     fun rotatedFileIsKept() {
         Diag.clear(ctx)
         val f = File(Diag.dir(ctx), "device.log")

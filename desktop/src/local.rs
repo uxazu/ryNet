@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 
 use crate::model::Sub;
+use crate::re;
 use crate::util::*;
 
 pub const ID: &str = "local";
@@ -54,7 +55,10 @@ fn parse(text: &str) -> Result<Vec<Value>, String> {
     match serde_json::from_str(s) {
         Ok(Value::Array(a)) => Ok(a.into_iter().filter(|v| v.is_string() || v.is_object()).collect()),
         Ok(v) => Ok(vec![v]),
-        Err(e) => Err(format!("{}: {e}", t("Конфиг не читается", "Can't read the config"))),
+        Err(_) => Err(t(
+            "Не удалось прочитать настройки сервера — проверьте формат JSON",
+            "Couldn't read server settings — check the JSON format",
+        )),
     }
 }
 
@@ -70,7 +74,7 @@ fn key(v: &Value) -> String {
 }
 
 pub fn title() -> String {
-    t("Свои серверы", "My servers")
+    t("Свои серверы", "Your servers")
 }
 
 pub fn sub() -> Sub {
@@ -130,7 +134,12 @@ pub fn preview(text: &str) -> Vec<String> {
     parse(text).unwrap_or_default().into_iter().map(label).collect()
 }
 
-fn host(link: &str) -> String {
+pub fn host(link: &str) -> String {
+    if let Some(code) = link.strip_prefix("vmess://")
+        && let Some(o) = unb64(before(code, "#")).and_then(|b| serde_json::from_slice::<Obj>(&b).ok())
+    {
+        return str_of(&o, "add");
+    }
     let h = host_of(before(link, "#"));
     let h = h.rsplit_once('@').map_or(h.as_str(), |(_, r)| r);
     match h.strip_prefix('[') {
@@ -197,6 +206,31 @@ pub fn renamed(body: &str, remarks: &str, name: &str) -> String {
     Value::Array(all).to_string()
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Offer {
+    pub host: String,
+    pub port: u16,
+    pub key: String,
+}
+
+pub fn offer(text: &str) -> Option<Offer> {
+    let found = re!(r"(?i)^(?:rynet://tv/?\?|http://([0-9.]+):([0-9]+)/tv#([\w-]+)$)").captures(text.trim())?;
+    let part = |i: usize| found.get(i).map(|m| m.as_str().to_string());
+    let (host, port, key) = match part(1) {
+        Some(host) => (host, part(2)?, part(3)?),
+        None => {
+            let query = after(text.trim(), "?");
+            let get =
+                |name: &str| query.split('&').filter_map(|kv| kv.split_once('=')).find(|(k, _)| *k == name).map(|(_, v)| v.to_string());
+            (get("h")?, get("p")?, get("k")?)
+        }
+    };
+    let ip: std::net::Ipv4Addr = host.parse().ok()?;
+    let near = (ip.is_private() || ip.is_link_local()) && unb64_any(&key).is_some_and(|k| k.len() == 32);
+    let port = port.parse().ok().filter(|p| *p > 0)?;
+    near.then_some(Offer { host, port, key: key.to_string() })
+}
+
 pub enum Incoming {
     Servers(String),
     Sub { url: String, name: String },
@@ -246,4 +280,20 @@ pub fn deep_link(link: &str) -> Option<Incoming> {
     }
     let (url, frag) = value.split_once('#').unwrap_or((&value, ""));
     Some(Incoming::Sub { url: url.to_string(), name: if name.is_empty() { percent_decode(frag) } else { name } })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offers() {
+        let key = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
+        let want = Some(Offer { host: "192.168.1.5".into(), port: 40123, key: key.into() });
+        assert_eq!(offer(&format!("http://192.168.1.5:40123/tv#{key}")), want);
+        assert_eq!(offer(&format!(" rynet://tv?h=192.168.1.5&p=40123&k={key}")), want);
+        assert_eq!(offer(&format!("rynet://tv?h=8.8.8.8&p=40123&k={key}")), None);
+        assert_eq!(offer("http://192.168.1.5:40123/tv#short"), None);
+        assert_eq!(offer("https://192.168.1.5/tv"), None);
+    }
 }

@@ -22,6 +22,15 @@ import org.json.JSONObject
 
 internal fun RynetService.subFile(id: String): String = Subs.source(this, id) ?: error(getString(R.string.vpn_no_subscription))
 
+internal fun RynetService.cancelPing() {
+    pingQueue.clear()
+    if (!pinging) return
+    pingGen++
+    runCatching { Native.pingCancel(Native.PING_LIST) }
+    pinging = false
+    pingingSub?.let { sub -> Pings.publish(this, Pings.forSub(this, sub).copy(running = false, done = 0, total = 0, target = null, targets = null)) }
+}
+
 internal fun RynetService.ping(sub: String, startId: Int, only: String? = null, names: List<String>? = null) {
     if (names != null && names.isEmpty()) return
     val now = SystemClock.elapsedRealtime()
@@ -63,7 +72,7 @@ internal fun RynetService.ping(sub: String, startId: Int, only: String? = null, 
             CaRoots.ensure()
             val json = JSONObject(
                 Native.ping(
-                    autoService(), file, JSONArray(names).toString(), settings.pingMode.code,
+                    Native.PING_LIST, autoService(), file, JSONArray(names).toString(), settings.pingMode.code,
                     settings.pingParallel, settings.pingTimeout * 1000, sink, settings.pingUrl,
                     Tune.json(this, settings, chain = false, exit = null, servers = false).toString()
                 )

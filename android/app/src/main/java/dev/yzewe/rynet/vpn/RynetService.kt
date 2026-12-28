@@ -57,6 +57,7 @@ import dev.yzewe.rynet.data.SpeedRun
 import dev.yzewe.rynet.data.SpeedTest
 import dev.yzewe.rynet.data.Status
 import dev.yzewe.rynet.data.Store
+import dev.yzewe.rynet.data.Sub
 import dev.yzewe.rynet.data.Subs
 import dev.yzewe.rynet.data.TunRoutes
 import dev.yzewe.rynet.data.Tune
@@ -103,12 +104,18 @@ class RynetService : VpnService() {
     internal var onWifi: Boolean? = null
 
     @Volatile internal var wifiPaused: Selection? = null
+
+    @Volatile internal var timedPause: Selection? = null
+    internal val resume = Runnable { endPause() }
+    internal val resumeExact = android.app.AlarmManager.OnAlarmListener { endPause() }
     internal var lockWatch: BroadcastReceiver? = null
     internal val wifiCheck = Runnable { checkWifi() }
 
-    internal class Live(val sub: String, val profile: String, val title: String, val since: Long = 0)
+    internal class Live(val sub: String, val profile: String, val title: String, val since: Long = 0, val link: String? = null)
 
     @Volatile internal var live: Live? = null
+
+    @Volatile private var applied: Pair<Selection, Settings>? = null
 
     @Volatile internal var lastPing: Int? = null
     internal val main = Handler(Looper.getMainLooper())
@@ -126,8 +133,9 @@ class RynetService : VpnService() {
                 return
             }
             val l = live ?: return
-            val d = details(l)
-            val shown = "$d|${chipText(Settings.load(this@RynetService).liveChip, l)}|${failingLive === l}"
+            val s = Settings.load(this@RynetService)
+            val d = if (s.notifyDetails) details(l) else null
+            val shown = "$d|${chipText(s.liveChip, l)}|${failingLive === l}"
             if (shown != lastShown) {
                 getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(connected = true, details = d))
                 lastShown = shown
@@ -178,7 +186,7 @@ class RynetService : VpnService() {
             ACTION_LOCK_OFF -> {
                 val locked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true ||
                     getSystemService(PowerManager::class.java)?.isInteractive == false
-                if (locked && Settings.load(this).lockOff && (live != null || wifiPaused != null)) {
+                if (locked && Settings.load(this).lockOff && (live != null || wifiPaused != null || timedPause != null)) {
                     disconnect("screen locked")
                 } else if (idle()) {
                     stopSelf(startId)
@@ -197,9 +205,23 @@ class RynetService : VpnService() {
                     if (idle()) stopSelf(startId)
                     return START_NOT_STICKY
                 }
+                val minutes = intent.getIntExtra(EXTRA_MINUTES, 0)
+                if (minutes > 0) {
+                    Diag.event(this, "vpn", "state" to "off", "reason" to "pause", "minutes" to minutes)
+                    pauseUntil(Selection(l.sub, l.profile), System.currentTimeMillis() + minutes * 60_000L)
+                    return START_STICKY
+                }
                 val elapsed = if (l.since > 0) System.currentTimeMillis() - l.since else 0L
                 disconnect("pause")
                 notifyPaused(Selection(l.sub, l.profile), elapsed, l.title)
+                return START_NOT_STICKY
+            }
+
+            ACTION_RESUME -> {
+                if (timedPause == null && VpnState.load(this).paused) timedPause = Subs.selection(this)
+                endPause()
+                if (!idle()) return START_STICKY
+                stopSelf(startId)
                 return START_NOT_STICKY
             }
 
@@ -238,8 +260,17 @@ class RynetService : VpnService() {
                         }
                     }
 
+                    timedPause != null -> if (s.lockOff) watchLock() else unwatchLock()
+
                     idle() -> stopSelf(startId)
                 }
+                return START_NOT_STICKY
+            }
+
+            ACTION_APPLY -> {
+                val (sel, was) = applied ?: (null to null)
+                if (sel != null && was != null && VpnState.load(this).status.active && Settings.load(this).on(sel).tunnelDiffers(was)) connect(sel)
+                if (idle()) stopSelf(startId)
                 return START_NOT_STICKY
             }
 
@@ -281,13 +312,7 @@ class RynetService : VpnService() {
             }
 
             ACTION_PING_CANCEL -> {
-                pingQueue.clear()
-                if (pinging) {
-                    pingGen++
-                    runCatching { Native.pingCancel() }
-                    pinging = false
-                    pingingSub?.let { sub -> Pings.publish(this, Pings.forSub(this, sub).copy(running = false, done = 0, total = 0, target = null, targets = null)) }
-                }
+                cancelPing()
                 if (idle()) stopSelf(startId)
                 return START_NOT_STICKY
             }
@@ -302,13 +327,7 @@ class RynetService : VpnService() {
             ACTION_LIVE_PING -> {
                 val l = live
                 if (l != null && handle != 0L) {
-                    once(livePinging, "rynet-live-ping") {
-                        val r = probe(l, Settings.load(this))
-                        if (r is Number && r.toInt() >= 0 && live === l) {
-                            lastPing = r.toInt()
-                            publishPing(r.toInt())
-                        }
-                    }
+                    measure(l)
                 } else if (idle()) {
                     stopSelf(startId)
                 }
@@ -378,6 +397,11 @@ class RynetService : VpnService() {
                     return START_NOT_STICKY
                 }
                 val sel = intent?.selection() ?: Subs.selection(this)
+                val until = VpnState.load(this).resumeAt
+                if (intent == null && sel != null && until > System.currentTimeMillis()) {
+                    pauseUntil(sel, until)
+                    return START_STICKY
+                }
                 alone = intent?.action != ACTION_CONNECT || intent.getBooleanExtra(EXTRA_ALONE, false)
                 autoHoldUntil = 0L
                 autoTried.clear()
@@ -388,8 +412,9 @@ class RynetService : VpnService() {
         return START_STICKY
     }
 
-    internal fun connect(sel: Selection?, retry: Int = 0, auto: Boolean = false) {
+    internal fun connect(sel: Selection?, retry: Int = 0, auto: Boolean = false, keepFlows: Boolean = false) {
         if (destroyed) return
+        dropPause()
         Native.syncLanguage()
         if (retry == 0) getSystemService(NotificationManager::class.java).cancel(PAUSE_ID)
         if (sel == null && auto) {
@@ -406,25 +431,39 @@ class RynetService : VpnService() {
         failingLive = null
         serverFailing = false
         main.removeCallbacks(failingCheck)
+        main.removeCallbacks(failingAgain)
+        flaps.back()
         cancelFailingAlert()
         synchronized(lock) { off = false }
-        VpnState.publish(this, VpnState(Status.Connecting, sel.profile, error = if (retry > 0) VpnState.load(this).error else null))
-        runCatching { startInForeground(connected = false) }
+        val from = live?.takeIf { keepFlows && handle != 0L }
+        if (from == null) {
+            VpnState.publish(this, VpnState(Status.Connecting, sel.profile, error = if (retry > 0) VpnState.load(this).error else null))
+            runCatching { startInForeground(connected = false) }
+        }
         KeepService.on(this)
         if (Settings.load(this).debugLog) runCatching { Diag.start(this) }.onFailure { runCatching { Diag.stop() } }
-        Diag.event(this, "vpn", "state" to "connecting")
+        Diag.event(this, "vpn", "state" to if (from == null) "connecting" else "moving")
         stopWaitingNetwork()
         if (underlying() == null) {
             waitNetwork(sel, gen, auto)
             return
         }
-        if (pinging || connecting.get() > 0) runCatching { Native.pingCancel() }
+        cancelPing()
+        if (connecting.get() > 0) {
+            runCatching {
+                Native.pingCancel(Native.PING_CONNECT)
+                Native.pingCancel(Native.PING_AUTO)
+            }
+        }
         connecting.incrementAndGet()
         connector.execute {
             try {
                 if (gen == generation) {
                     if (runCatching { Settings.load(this).killSwitch }.getOrDefault(false)) runCatching { blockTraffic() }
-                    runCatching { establish(if (auto) autoPick(sel, gen) else sel, gen, retry) }.onFailure { e -> main.post { if (gen == generation) runCatching { fail(e.message ?: e.toString()) } } }
+                    runCatching { establish(if (auto) autoPick(sel, gen) else sel, gen, retry, from) }.onFailure { e ->
+                        val why = e.message ?: e.toString()
+                        main.post { if (gen == generation) runCatching { if (from != null && live === from && handle != 0L) stayOn(from, sel.profile, why) else fail(why) } }
+                    }
                 }
             } catch (_: Throwable) {
             } finally {
@@ -433,7 +472,7 @@ class RynetService : VpnService() {
         }
     }
 
-    private fun establish(requested: Selection, gen: Int, retry: Int) {
+    private fun establish(requested: Selection, gen: Int, retry: Int, from: Live?) {
         val t0 = SystemClock.elapsedRealtime()
         val file = subFile(requested.sub)
         val all = Subs.servers(this, requested.sub)
@@ -441,9 +480,10 @@ class RynetService : VpnService() {
             requested
         } else {
             replacement(requested, all, gen)
-                ?: error(getString(R.string.vpn_profile_not_found, requested.profile))
+                ?: error(getString(R.string.vpn_profile_not_found, Profile.label(requested.profile)))
         }
         val settings = Settings.load(this).on(sel)
+        applied = sel to settings
         val profile = sel.profile
         val p = all.byRemarks(profile)!!
         if (!p.supported) {
@@ -457,7 +497,8 @@ class RynetService : VpnService() {
         if (entry != null && !entry.supported) error(getString(R.string.vpn_chain_entry_unsupported, entry.name))
         val names = (p.hosts + entry?.hosts.orEmpty()).distinct()
         var hosts = resolveHosts(names)
-        if (handle != 0L && names.any { !hosts.has(it) }) {
+        if (from == null && handle != 0L && names.any { !hosts.has(it) }) {
+            if (gen != generation) return
             stopCore()
             hosts = resolveHosts(names)
         }
@@ -469,13 +510,14 @@ class RynetService : VpnService() {
         val reuse = synchronized(lock) { handle != 0L && (tun != null) != proxy && tunKey == key }
         val tEstablish: Long
         var probeTook = 0L
+        var reached = 0
         if (reuse) {
             if (gen != generation) return
             val prev = live
             if (prev != null && (prev.sub != sel.sub || prev.profile != profile)) {
                 Native.addHosts(hosts.toString())
                 val tProbe = SystemClock.elapsedRealtime()
-                reachable(file, sel, gen)?.let { why ->
+                reachable(file, sel, gen) { reached = it }?.let { why ->
                     if (gen == generation) {
                         pingFailed(sel, why)
                         main.post { if (gen == generation) runCatching { stayOn(prev, profile, why) } }
@@ -486,7 +528,7 @@ class RynetService : VpnService() {
                 if (gen != generation) return
             }
             CaRoots.ensure()
-            val options = coreOptions(settings, sel)
+            val options = coreOptions(settings, sel, keepFlows = from != null)
             tEstablish = SystemClock.elapsedRealtime()
             synchronized(lock) {
                 if (gen != generation || handle == 0L) return
@@ -500,39 +542,41 @@ class RynetService : VpnService() {
                 if (gen != generation) return
                 builder.establish() ?: error(getString(R.string.vpn_no_permission))
             }
-            val prev = synchronized(lock) {
+            val (prev, old) = synchronized(lock) {
                 if (off) {
                     runCatching { pfd?.close() }
                     return
                 }
                 tunKey = key
-                tun.also { tun = pfd }
+                (tun to handle).also {
+                    tun = pfd
+                    handle = 0L
+                }
             }
             if (prev !== pfd) prev?.let { runCatching { it.close() } }
-            if (gen != generation) return
-            val fd = pfd?.dup()?.detachFd() ?: -1
             tEstablish = SystemClock.elapsedRealtime()
+            var fd = -1
             val next = try {
+                if (gen != generation) return
+                fd = pfd?.dup()?.detachFd() ?: -1
                 CaRoots.ensure()
                 dev.yzewe.rynet.data.Plugins.init(this).forEach { Diag.event(this, "plugin", "error" to it) }
                 Native.start(this, fd, file, profile, hosts.toString(), mtu, Geo.dir(this).path, coreOptions(settings, sel))
             } catch (e: Throwable) {
                 if (fd >= 0) ParcelFileDescriptor.adoptFd(fd).close()
                 throw e
+            } finally {
+                if (old != 0L) Native.stop(old)
             }
-            val old = synchronized(lock) {
-                if (gen != generation) {
-                    Native.stop(next)
-                    return
-                }
-                handle.also { handle = next }
+            if (!synchronized(lock) { (gen == generation).also { if (it) handle = next } }) {
+                Native.stop(next)
+                return
             }
-            if (old != 0L) Native.stop(old)
             main.post { if (gen == generation) watchNetwork() }
         }
         val tStart = SystemClock.elapsedRealtime()
         val probed = reuse && live != null
-        (if (probed) null else reachable(file, sel, gen))?.let { why ->
+        (if (probed) null else reachable(file, sel, gen) { reached = it })?.let { why ->
             if (gen == generation) {
                 pingFailed(sel, why)
                 if (!retryConnect(sel, why, gen, retry)) main.post { if (gen == generation) runCatching { fail(why) } }
@@ -540,15 +584,21 @@ class RynetService : VpnService() {
             return
         }
         if (gen != generation) return
-        val probeMs = (SystemClock.elapsedRealtime() - tStart + probeTook).toInt()
+        val sameWay = settings.pingMode == PingMode.Proxy
+        val probeMs = when {
+            probed && probeTook == 0L -> lastPing
+            sameWay -> reached.coerceAtLeast(1)
+            entry != null -> null
+            else -> Pings.forSub(this, sel.sub).results[profile]?.takeIf { it > 0 }
+        }
         lastPing = probeMs
-        if (entry != null) {
+        if (entry != null && sameWay && probeMs != null) {
             val p0 = Pings.forSub(this, sel.sub)
             Pings.publish(this, p0.copy(results = p0.results + (profile to probeMs), errors = p0.errors - profile))
         }
         val title = { x: dev.yzewe.rynet.data.Profile -> listOf(x.flag, x.name).filter { it.isNotBlank() }.joinToString(" ") }
-        val since = System.currentTimeMillis()
-        val connected = Live(sel.sub, profile, listOfNotNull(entry?.let(title), title(p)).joinToString(" → "), since)
+        val since = from?.since?.takeIf { reuse } ?: System.currentTimeMillis()
+        val connected = Live(sel.sub, profile, listOfNotNull(entry?.let(title), title(p)).joinToString(" → "), since, p.link)
         val now = SystemClock.elapsedRealtime()
         main.post {
             if (gen != generation) return@post
@@ -562,12 +612,26 @@ class RynetService : VpnService() {
                     "hosts_ms" to tHosts - t0, "tun_ms" to tEstablish - tHosts - probeTook, "core_ms" to tStart - tEstablish, "probe_ms" to now - tStart + probeTook,
                     "fakedns" to settings.fakeDns, "mtu" to mtu, "same_tun" to reuse, "chain" to (entry != null), "fragment" to settings.fragment
                 )
-                VpnState.publish(this, VpnState(Status.On, profile, since, ping = probeMs))
+                VpnState.publish(this, VpnState(Status.On, profile, since, ping = probeMs ?: 0))
                 startInForeground(connected = true)
+                if (probeMs == null) measure(connected)
                 schedule(settings)
                 watchWifi(settings)
                 if (settings.lockOff) watchLock()
             }.onFailure { e -> runCatching { fail(e.message ?: e.toString()) } }
+        }
+    }
+
+    private fun measure(l: Live) = once(livePinging, "rynet-live-ping") {
+        val settings = Settings.load(this)
+        val ms = (probe(l, settings, settings.pingMode) as? Number)?.toInt()?.takeIf { it >= 0 }?.coerceAtLeast(1)
+        if (ms != null && live === l) {
+            lastPing = ms
+            publishPing(ms)
+            if (settings.chainEntry().let { it != null && it != Selection(l.sub, l.profile) }) {
+                val p = Pings.forSub(this, l.sub)
+                Pings.publish(this, p.copy(results = p.results + (l.profile to ms), errors = p.errors - l.profile))
+            }
         }
     }
 
@@ -591,7 +655,7 @@ class RynetService : VpnService() {
         return next
     }
 
-    private fun reachable(file: String, sel: Selection, gen: Int): String? {
+    private fun reachable(file: String, sel: Selection, gen: Int, reached: (Int) -> Unit): String? {
         val settings = Settings.load(this)
         val tune = Tune.json(this, settings, chain = true, exit = sel, servers = false).toString()
         var why: String? = null
@@ -600,9 +664,12 @@ class RynetService : VpnService() {
             if (gen != generation) return null
             val r = runCatching {
                 CaRoots.ensure()
-                JSONObject(Native.ping(this, file, JSONArray(listOf(sel.profile)).toString(), PingMode.Proxy.code, 1, timeout, null, settings.pingUrl, tune)).opt(sel.profile)
+                JSONObject(Native.ping(Native.PING_CONNECT, this, file, JSONArray(listOf(sel.profile)).toString(), PingMode.Proxy.code, 1, timeout, null, settings.pingUrl, tune)).opt(sel.profile)
             }.getOrElse { return it.message ?: it.toString() }
-            if (r is Number && r.toInt() >= 0) return null
+            if (r is Number && r.toInt() >= 0) {
+                reached(r.toInt())
+                return null
+            }
             why = (r as? String)?.takeIf { it.isNotBlank() } ?: getString(R.string.vpn_timeout)
             val now = underlying()
             if (Pings.classify(why).first != Pings.TIMEOUT && now == net) break
@@ -611,13 +678,14 @@ class RynetService : VpnService() {
         return why
     }
 
-    private fun coreOptions(settings: Settings, sel: Selection): String = settings.toJson()
+    private fun coreOptions(settings: Settings, sel: Selection, keepFlows: Boolean = false): String = settings.toJson()
         .also { o -> Tune.json(this, settings, chain = true, exit = sel).let { t -> t.keys().forEach { k -> o.put(k, t.get(k)) } } }
         .put("userRules", TunRoutes.guarded(settings.effectiveRules()))
         .also { o -> Subs.list(this).firstOrNull { it.id == sel.sub }?.info?.routing?.let { r -> runCatching { o.put("subRouting", JSONObject(r)) } } }
         .put("logDir", Diag.dir(this).path)
         .apply { if (settings.fakeDns) put("fakeDnsPath", java.io.File(filesDir, "fakedns").path) }
         .put("statsPath", CoreStats.file(this).path)
+        .put("keepFlows", keepFlows)
         .put("systemDns", systemDns(null).also { coreDns = it.toString() })
         .put("dns", org.json.JSONArray(settings.dnsFor(sel)))
         .put("proxyHosts", org.json.JSONArray(listOfNotNull(runCatching { java.net.URL(settings.ipUrl.trim().ifEmpty { ExitIp.DEFAULT_URL }).host }.getOrNull()?.takeIf { it.isNotBlank() && !ExitIp.isIp(it) })))
@@ -768,7 +836,7 @@ class RynetService : VpnService() {
 
     private fun tunKey(settings: Settings, mtu: Int) = "$mtu|" + settings.directApps().sorted().joinToString(",") + "|" + settings.vpnOnlyApps().joinToString(",") + "|" + TunRoutes.of(settings)
 
-    private fun working() = tunnelUp() || connecting.get() > 0 || netWait != null || wifiPaused != null || retrying
+    private fun working() = tunnelUp() || connecting.get() > 0 || netWait != null || wifiPaused != null || timedPause != null || retrying
 
     internal fun idle() = !working() && geo.get() == 0
 
@@ -930,6 +998,7 @@ class RynetService : VpnService() {
         stopWaitingNetwork()
         unwatchWifi()
         unwatchLock()
+        dropPause()
         generation++
         val was = VpnState.load(this).status
         stopCore()
@@ -937,6 +1006,7 @@ class RynetService : VpnService() {
         Diag.event(this, "vpn", "state" to "off", "reason" to reason, "was" to was.name)
         Diag.stop()
         VpnState.publish(this, VpnState(Status.Off))
+        getSystemService(NotificationManager::class.java).cancel(PAUSE_ID)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf(lastStartId)
     }
@@ -962,6 +1032,10 @@ class RynetService : VpnService() {
         }
         val quick = settings.healthCheck && retry < CONNECT_RETRIES
         if (quick && settings.autoSwitch && switchAway(Live(sel.sub, sel.profile, "", 0), why, gen, verified = true, retry = retry + 1)) return true
+        if (renew(sel, gen)) {
+            main.post { if (gen == generation) connect(sel, retry + 1) }
+            return true
+        }
         if (!quick && !alone || !retryable(why)) return false
         Diag.event(this, "vpn", "state" to "retry", "attempt" to retry + 1, "error" to why)
         main.post {
@@ -982,7 +1056,7 @@ class RynetService : VpnService() {
         Diag.event(this, "vpn", "state" to "kept", "tried" to tried, "error" to why)
         schedule(Settings.load(this))
         Subs.select(this, Selection(prev.sub, prev.profile))
-        VpnState.publish(this, VpnState(Status.On, prev.profile, prev.since, error = "«$tried»: $why"))
+        VpnState.publish(this, VpnState(Status.On, prev.profile, prev.since, error = getString(R.string.vpn_switch_failed, Profile.label(tried), why)))
         runCatching { startInForeground(connected = true) }
         val gen = generation
         main.postDelayed({ if (gen == generation && live === prev) VpnState.publish(this, VpnState(Status.On, prev.profile, prev.since)) }, 8000)
@@ -1024,9 +1098,10 @@ class RynetService : VpnService() {
         main.removeCallbacksAndMessages(null)
         unwatchWifi()
         unwatchLock()
+        dropPause()
         stopCore()
         closeTun()
-        runCatching { if (VpnState.load(this).status.active) VpnState.publish(this, VpnState(Status.Off)) }
+        runCatching { if (VpnState.load(this).run { status.active || paused }) VpnState.publish(this, VpnState(Status.Off)) }
         Diag.stop()
         if (screenRegistered) runCatching { unregisterReceiver(screen) }
         super.onDestroy()
@@ -1062,7 +1137,7 @@ class RynetService : VpnService() {
             )
             if (uid < 0) return if (appSplit) OUTSIDE_APP else null
             owners.getOrPut(uid) {
-                val all = packageManager.getPackagesForUid(uid) ?: return null
+                val all = runCatching { packageManager.getPackagesForUid(uid) }.getOrNull() ?: packageManager.getPackagesForUid(uid % PER_USER) ?: return null
                 all.firstOrNull { it in routedApps } ?: all.firstOrNull(::hasCode) ?: all.firstOrNull() ?: return null
             }
         }.getOrNull()
@@ -1101,7 +1176,7 @@ class RynetService : VpnService() {
         autoWasOn = settings.autoSelect
     }
 
-    private val refreshing = java.util.concurrent.atomic.AtomicBoolean(false)
+    internal val refreshing = java.util.concurrent.atomic.AtomicBoolean(false)
 
     @Volatile private var reportMark = 0L
     private var reportRetryAt = 0L
@@ -1134,6 +1209,8 @@ class RynetService : VpnService() {
 
     private val subRetry = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Long>>()
 
+    internal val renewed = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     private val refresh = object : Runnable {
         override fun run() {
             main.postDelayed(this, 30 * 60_000L)
@@ -1150,27 +1227,32 @@ class RynetService : VpnService() {
             val every = (sub.info.updateIntervalHours ?: 24).coerceAtLeast(1) * 3_600_000L
             if (now - sub.info.updatedAt <= every) continue
             subRetry[sub.id]?.let { (_, next) -> if (now < next) continue }
-            val host = runCatching { java.net.URL(sub.info.url.trim()).host }.getOrNull().orEmpty()
-            runCatching { Subs.fetch(this, sub.info.url, sub.id) }
-                .onSuccess {
-                    subRetry.remove(sub.id)
-                    Diag.event(this, "sub", "state" to "refreshed", "sub" to sub.id, "host" to host)
-                }
-                .onFailure {
-                    val n = (subRetry[sub.id]?.first ?: 0) + 1
-                    subRetry[sub.id] = n to now + (30 * 60_000L shl (n - 1).coerceAtMost(4)).coerceAtMost(6 * 3_600_000L)
-                    val why = generateSequence(it) { e -> e.cause }.take(3)
-                        .joinToString(" ← ") { e -> "${e.javaClass.simpleName}: ${e.message.orEmpty()}" }
-                        .replace(URL_IN_TEXT, "$1").take(300)
-                    Diag.event(this, "sub", "state" to "refresh_failed", "sub" to sub.id, "host" to host, "error" to why)
-                }
-            trimSoon()
+            refreshSub(sub, now)
         }
+    }
+
+    internal fun refreshSub(sub: Sub, now: Long, direct: Boolean = false) {
+        val host = runCatching { java.net.URL(sub.info.url.trim()).host }.getOrNull().orEmpty()
+        runCatching { Subs.fetch(this, sub.info.url, sub.id, direct) }
+            .onSuccess {
+                subRetry.remove(sub.id)
+                Diag.event(this, "sub", "state" to "refreshed", "sub" to sub.id, "host" to host)
+            }
+            .onFailure {
+                val n = (subRetry[sub.id]?.first ?: 0) + 1
+                subRetry[sub.id] = n to now + (30 * 60_000L shl (n - 1).coerceAtMost(4)).coerceAtMost(6 * 3_600_000L)
+                val why = generateSequence(it) { e -> e.cause }.take(3)
+                    .joinToString(" ← ") { e -> "${e.javaClass.simpleName}: ${e.message.orEmpty()}" }
+                    .replace(URL_IN_TEXT, "$1").take(300)
+                Diag.event(this, "sub", "state" to "refresh_failed", "sub" to sub.id, "host" to host, "error" to why)
+            }
+        trimSoon()
     }
 
     @Suppress("unused")
     fun onServerBack() {
         serverFailing = false
+        flaps.back()
         val l = live ?: return
         main.post { if (live === l && !serverFailing) runCatching { clearFailing() } }
     }
@@ -1182,18 +1264,27 @@ class RynetService : VpnService() {
         if (underlying() == null) return
         val gen = generation
         Diag.event(this, "vpn", "state" to "failing", "profile" to l.profile)
+        reactFailing(l, gen)
+    }
+
+    private fun reactFailing(l: Live, gen: Int) {
         val settings = Settings.load(this)
         val now = SystemClock.elapsedRealtime()
+        val sel = Selection(l.sub, l.profile)
+        val again = flaps.repeated(sel, now)
+        val early = !again && now - lastAutoSwitch < AUTO_SWITCH_GAP_MS
         val showOnly = { main.post { if (gen == generation) runCatching { showFailing(l) } } }
         if (settings.autoSelect) {
-            if (now - lastAutoSwitch < AUTO_SWITCH_GAP_MS) {
+            if (early) {
                 showOnly()
+                reactLater(now)
                 return
             }
             lastAutoSwitch = now
             once(switching, "rynet-autocheck") {
-                if (gen != generation) return@once
-                if (answers(l, settings)) {
+                if (gen != generation || follow(l, gen)) return@once
+                if (!again && answers(l, settings)) {
+                    flaps.answered(sel, SystemClock.elapsedRealtime())
                     Diag.event(this, "vpn", "state" to "auto-switch", "result" to "server answers")
                     return@once
                 }
@@ -1204,10 +1295,12 @@ class RynetService : VpnService() {
         }
         if (!settings.healthCheck) {
             showOnly()
+            once(switching, "rynet-renew") { if (!follow(l, gen) && renew(sel, gen)) follow(l, gen) }
             return
         }
-        if (settings.healthIdle || now - lastAutoSwitch < AUTO_SWITCH_GAP_MS) {
+        if (settings.healthIdle || early) {
             showOnly()
+            if (settings.autoSwitch && !settings.healthIdle) reactLater(now)
             return
         }
         if (!settings.autoSwitch) {
@@ -1221,12 +1314,26 @@ class RynetService : VpnService() {
             return
         }
         once(switching, "rynet-autoswitch") {
-            if (!switchAway(l, getString(R.string.vpn_connections_failing), gen, verified = false) && switchMissed != "server answers") showOnly()
+            if (follow(l, gen) || switchAway(l, getString(R.string.vpn_connections_failing), gen, verified = again) || switchMissed == "server answers") return@once
+            showOnly()
+            if (renew(sel, gen)) follow(l, gen)
         }
     }
 
-    private fun once(flag: java.util.concurrent.atomic.AtomicBoolean, name: String, work: () -> Unit) {
-        if (!flag.compareAndSet(false, true)) return
+    private fun reactLater(now: Long) {
+        main.removeCallbacks(failingAgain)
+        main.postDelayed(failingAgain, lastAutoSwitch + AUTO_SWITCH_GAP_MS - now)
+    }
+
+    private val failingAgain = Runnable {
+        val l = live
+        if (l != null && serverFailing && underlying() != null) reactFailing(l, generation)
+    }
+
+    internal val flaps = Flaps()
+
+    internal fun once(flag: java.util.concurrent.atomic.AtomicBoolean, name: String, work: () -> Unit): Boolean {
+        if (!flag.compareAndSet(false, true)) return false
         Thread({
             try {
                 work()
@@ -1234,6 +1341,7 @@ class RynetService : VpnService() {
                 flag.set(false)
             }
         }, name).start()
+        return true
     }
 
     @Volatile internal var switchMissed: String? = null
@@ -1260,7 +1368,7 @@ class RynetService : VpnService() {
                 return
             }
             failingAlerted = true
-            if (Settings.load(this@RynetService).healthNotify) runCatching { notifyStillFailing(l) }
+            if (Settings.load(this@RynetService).run { healthIdle || healthNotify }) runCatching { notifyStillFailing(l) }
         }
     }
 
@@ -1293,6 +1401,7 @@ class RynetService : VpnService() {
 
     companion object {
         private const val OUTSIDE_APP = "\u0001outside"
+        private const val PER_USER = 100_000
         private val CONNECTOR = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "rynet-connect") }
         private val URL_IN_TEXT = Regex("(?i)\\b[a-z][a-z0-9+.-]*://(?:[^\\s/?#@]*@)?([^\\s/?#:]+)\\S*")
 
@@ -1300,8 +1409,10 @@ class RynetService : VpnService() {
         const val ACTION_CONNECT = "dev.yzewe.rynet.CONNECT"
         const val ACTION_DISCONNECT = "dev.yzewe.rynet.DISCONNECT"
         const val ACTION_PAUSE = "dev.yzewe.rynet.PAUSE"
+        const val ACTION_RESUME = "dev.yzewe.rynet.RESUME"
         const val ACTION_LOCK_OFF = "dev.yzewe.rynet.LOCK_OFF"
         internal const val EXTRA_REASON = "reason"
+        private const val EXTRA_MINUTES = "minutes"
         private const val CORE_DNS_FIRST_MS = 1500L
         private const val DOH_FIRST_MS = 1500L
         private const val KNOWN_HOSTS_MS = 4000L
@@ -1333,6 +1444,7 @@ class RynetService : VpnService() {
 
         @Volatile var underlying: Network? = null
         const val ACTION_SETTINGS = "dev.yzewe.rynet.SETTINGS"
+        const val ACTION_APPLY = "dev.yzewe.rynet.APPLY"
         const val ACTION_PING = "dev.yzewe.rynet.PING"
         const val ACTION_PING_ALL = "dev.yzewe.rynet.PING_ALL"
         const val ACTION_SERVICES = "dev.yzewe.rynet.SERVICES"
@@ -1421,6 +1533,8 @@ class RynetService : VpnService() {
             androidx.core.content.ContextCompat.startForegroundService(ctx, intent(ctx, ACTION_CONNECT, sel).putExtra(EXTRA_ALONE, alone))
         }
 
+        fun pause(ctx: Context, minutes: Int) = send(ctx, ACTION_PAUSE) { putExtra(EXTRA_MINUTES, minutes) }
+
         fun ping(ctx: Context, sub: String, profile: String? = null, names: List<String>? = null) {
             if (names != null && names.isEmpty()) return
             send(ctx, ACTION_PING) {
@@ -1440,7 +1554,7 @@ class RynetService : VpnService() {
             @Suppress("DEPRECATION")
             val alive = ctx.getSystemService(ActivityManager::class.java).getRunningServices(Int.MAX_VALUE).any { it.pid != 0 && it.service.className == RynetService::class.java.name }
             val s = VpnState.load(ctx)
-            if (!s.status.active && !s.blocked) return alive
+            if (!s.status.active && !s.blocked && !s.paused) return alive
             val cm = ctx.getSystemService(ConnectivityManager::class.java)
 
             @Suppress("DEPRECATION")
@@ -1494,6 +1608,10 @@ class RynetService : VpnService() {
         fun dumpHeap(ctx: Context, path: String) = send(ctx, ACTION_HPROF) { putExtra(EXTRA_PATH, path) }
 
         fun applySettings(ctx: Context) = send(ctx, ACTION_SETTINGS)
+
+        fun applyTunnel(ctx: Context) {
+            if (VpnState.load(ctx).status.active) runCatching { send(ctx, ACTION_APPLY) }
+        }
 
         fun unblock(ctx: Context) = send(ctx, ACTION_UNBLOCK)
 

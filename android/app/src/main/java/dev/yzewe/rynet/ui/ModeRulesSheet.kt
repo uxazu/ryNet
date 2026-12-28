@@ -45,12 +45,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun ModeRulesSheet(title: String, rules: List<ModeEntry>, rest: RuleAction?, onDismiss: () -> Unit, privateNets: List<String> = emptyList()) {
+internal fun ModeRulesSheet(title: String, rules: List<ModeEntry>, rest: RuleAction?, onDismiss: () -> Unit, privateNets: List<String> = emptyList(), @androidx.annotation.StringRes note: Int = R.string.rules_builtin) {
     val uri = androidx.compose.ui.platform.LocalUriHandler.current
     AppSheet(title, onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                stringResource(R.string.rules_builtin),
+                stringResource(note),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

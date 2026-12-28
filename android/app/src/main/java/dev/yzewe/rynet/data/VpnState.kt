@@ -18,8 +18,11 @@ data class VpnState(
     val blocked: Boolean = false,
     val failing: Boolean = false,
     val waiting: Boolean = false,
-    val ping: Int = 0
+    val ping: Int = 0,
+    val resumeAt: Long = 0
 ) {
+    val paused get() = status == Status.Off && resumeAt > 0
+
     companion object {
         const val ACTION = "dev.yzewe.rynet.STATE"
         private const val DROPPED = "dropped"
@@ -34,21 +37,22 @@ data class VpnState(
                     o.optBoolean("blocked"),
                     o.optBoolean("failing"),
                     o.optBoolean("waiting"),
-                    o.optInt("ping")
+                    o.optInt("ping"),
+                    o.optLong("resumeAt")
                 )
             }.getOrNull()
         } ?: VpnState()
 
         fun publish(ctx: Context, s: VpnState) {
             val o = JSONObject().put("status", s.status.name).put("profile", s.profile ?: "")
-                .put("since", s.since).put("error", s.error ?: "").put("blocked", s.blocked).put("failing", s.failing).put("waiting", s.waiting).put("ping", s.ping)
+                .put("since", s.since).put("error", s.error ?: "").put("blocked", s.blocked).put("failing", s.failing).put("waiting", s.waiting).put("ping", s.ping).put("resumeAt", s.resumeAt)
             Store.write(ctx, Store.STATE, o.toString())
             ctx.announce(ACTION)
             ToggleWidget.refresh(ctx)
         }
 
         fun dropStale(ctx: Context) {
-            if (load(ctx).run { !status.active && !blocked }) return
+            if (load(ctx).run { !status.active && !blocked && !paused }) return
             Store.write(ctx, DROPPED, System.currentTimeMillis().toString())
             publish(ctx, VpnState(Status.Off))
         }

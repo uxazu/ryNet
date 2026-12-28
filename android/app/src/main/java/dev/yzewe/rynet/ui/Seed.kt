@@ -34,14 +34,27 @@ object Seed {
 
     fun accent(argb: Int): Int = Hct.toArgb(hue(argb), 36.0, 40.0)
 
+    fun akin(a: Int, b: Int): Boolean {
+        val x = Cam16.fromArgb(a)
+        val y = Cam16.fromArgb(b)
+        return if (minOf(x.chroma, y.chroma) < 8) abs(x.chroma - y.chroma) < 12 else abs((x.hue - y.hue + 540) % 360 - 180) < 25
+    }
+
     fun scheme(argb: Int, dark: Boolean, contrast: Int = 0): ColorScheme {
         val h = hue(argb)
+        return scheme(Palette(h, 36.0), Palette(h, 16.0), Palette(h + 60.0, 24.0), Palette(h, 6.0), Palette(h, 8.0), dark, contrast)
+    }
+
+    fun scheme(accents: List<Int>, neutrals: List<Int>, dark: Boolean, contrast: Int): ColorScheme {
+        val (p, s, t) = accents.map(::palette)
+        val (n, nv) = neutrals.map(::palette)
+        return scheme(p, s, t, n, nv, dark, contrast)
+    }
+
+    private fun palette(argb: Int): Palette = Cam16.fromArgb(argb).let { Palette(it.hue, it.chroma) }
+
+    private fun scheme(p: Palette, s: Palette, t: Palette, n: Palette, nv: Palette, dark: Boolean, contrast: Int): ColorScheme {
         val k = contrast.coerceIn(0, 2) + if (dark) 3 else 0
-        val p = Palette(h, 36.0)
-        val s = Palette(h, 16.0)
-        val t = Palette(h + 60.0, 24.0)
-        val n = Palette(h, 6.0)
-        val nv = Palette(h, 8.0)
         val brand = staticScheme(dark, contrast)
         fun T.of(pal: Palette) = pal.tone(tones[k])
         val surface = n.tone(if (dark) 6.0 else 98.0)

@@ -26,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
@@ -35,14 +36,13 @@ import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
@@ -51,14 +51,17 @@ import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.round
 import kotlin.math.PI
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -73,6 +76,9 @@ object Springs {
     fun <T> pressIn(): SpringSpec<T> = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1800f)
 
     fun <T> pressOut(): SpringSpec<T> = spring(dampingRatio = 0.42f, stiffness = 650f)
+
+    const val PRESS = 0.97f
+    const val PRESS_SMALL = 0.94f
 
     val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
     val EmphasizedAccelerate = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
@@ -154,12 +160,13 @@ private class PressNode(private val source: InteractionSource, private val sink:
         }
         if (f > 0f) drawRect(currentValueOf(LocalContentColor).copy(alpha = FOCUS_ALPHA * f))
         if (g > 0f) {
+            val ink = currentValueOf(LocalContentColor)
             val center = if (origin.isSpecified) origin else Offset(size.width / 2f, size.height / 2f)
             val reach = max(size.width, size.height) * (0.35f + 0.65f * spread.value)
             drawRect(
                 Brush.radialGradient(
-                    0f to Color.White.copy(alpha = 0.16f * g),
-                    0.55f to Color.White.copy(alpha = 0.07f * g),
+                    0f to ink.copy(alpha = 0.16f * g),
+                    0.55f to ink.copy(alpha = 0.07f * g),
                     1f to Color.Transparent,
                     center = center,
                     radius = max(1f, reach)
@@ -169,7 +176,7 @@ private class PressNode(private val source: InteractionSource, private val sink:
     }
 }
 
-fun Modifier.pressSquish(source: InteractionSource, pressedScale: Float = 0.965f): Modifier = composed {
+fun Modifier.pressSquish(source: InteractionSource, pressedScale: Float = Springs.PRESS): Modifier = composed {
     val scale = remember { Animatable(1f) }
     LaunchedEffect(source) {
         var pressedAt = 0L
@@ -200,8 +207,10 @@ private const val STAGGER = 14
 
 private const val ENTER_WINDOW_MS = 400L
 
+internal val LocalEnterStart = staticCompositionLocalOf<Long?> { null }
+
 @Composable
-fun rememberEnterStart(): Long = remember { SystemClock.uptimeMillis() }
+fun rememberEnterStart(): Long = LocalEnterStart.current ?: remember { SystemClock.uptimeMillis() }
 
 @Composable
 fun Modifier.enter(index: Int, since: Long = -1L): Modifier {
@@ -213,7 +222,7 @@ fun Modifier.enter(index: Int, since: Long = -1L): Modifier {
     LaunchedEffect(Unit) {
         if (done[0]) return@LaunchedEffect
         delay(index.coerceAtMost(STAGGER) * 28L)
-        a.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 320f))
+        a.animateTo(1f, Springs.spatial())
         done[0] = true
     }
     return graphicsLayer {
@@ -247,97 +256,6 @@ fun Modifier.remoteFocus(source: InteractionSource, shape: Shape, inward: Boolea
     }
 }
 
-enum class IconMotion {
-    Turn,
-
-    Drop,
-    Lift,
-
-    Shake,
-
-    Pop,
-
-    Flip
-}
-
-fun motionFor(icon: ImageVector): IconMotion? = when (icon) {
-    Glyph.Bolt, Glyph.Auto, Glyph.Power, Glyph.Heart, Glyph.Star, Glyph.Battery, Glyph.Awake, Glyph.Shield, Glyph.Pin, Glyph.Info, Glyph.Lock, Glyph.Data, Glyph.Speed, Glyph.Route, Glyph.Smartphone, Glyph.Remote -> IconMotion.Pop
-
-    Glyph.Down, Glyph.Download -> IconMotion.Drop
-
-    Glyph.Up, Glyph.Upload, Glyph.Send -> IconMotion.Lift
-
-    Glyph.Swap, Glyph.Timer, Glyph.Sort, Glyph.Palette, Glyph.Refresh, Glyph.Settings -> IconMotion.Turn
-
-    Glyph.Megaphone, Glyph.Block, Glyph.TimerOff, Glyph.Ping, Glyph.Bell, Glyph.Tower -> IconMotion.Shake
-
-    else -> null
-}
-
-fun Modifier.iconMotion(source: InteractionSource, motion: IconMotion?): Modifier = composed {
-    val press = remember { Animatable(0f) }
-    val turn = remember { Animatable(0f) }
-    val shift = remember { Animatable(0f) }
-    val squash = remember { Animatable(1f) }
-    LaunchedEffect(source, motion) {
-        var release: Job? = null
-        source.interactions.collect { i ->
-            when (i) {
-                is PressInteraction.Press -> {
-                    release?.cancel()
-                    launch { press.animateTo(1f, Springs.pressIn()) }
-                }
-
-                is PressInteraction.Cancel -> release = launch { press.animateTo(0f, Springs.pressOut()) }
-
-                is PressInteraction.Release -> release = launch {
-                    launch { press.animateTo(0f, Springs.pressOut()) }
-                    when (motion) {
-                        null -> Unit
-
-                        IconMotion.Turn -> turn.animateTo(turn.targetValue + 90f, spring(dampingRatio = 0.45f, stiffness = 300f))
-
-                        IconMotion.Drop, IconMotion.Lift -> {
-                            val d = if (motion == IconMotion.Drop) 3.5f else -3.5f
-                            shift.animateTo(d, tween(120, easing = Springs.EmphasizedAccelerate))
-                            shift.animateTo(0f, spring(dampingRatio = 0.3f, stiffness = 520f))
-                        }
-
-                        IconMotion.Pop -> {
-                            squash.animateTo(0.7f, tween(90))
-                            squash.animateTo(1f, spring(dampingRatio = 0.35f, stiffness = 480f))
-                        }
-
-                        IconMotion.Shake -> {
-                            turn.snapTo(0f)
-                            turn.animateTo(0f, spring(dampingRatio = 0.18f, stiffness = 700f), initialVelocity = 900f)
-                        }
-
-                        IconMotion.Flip -> {
-                            turn.snapTo(0f)
-                            turn.animateTo(360f, spring(dampingRatio = 0.6f, stiffness = 110f))
-                            turn.snapTo(0f)
-                        }
-                    }
-                }
-            }
-        }
-    }
-    graphicsLayer {
-        val p = 1f - 0.14f * press.value
-        scaleX = p
-        scaleY = p * squash.value
-        if (motion == IconMotion.Flip) {
-            rotationY = turn.value
-            cameraDistance = 10f * density
-        } else {
-            rotationZ = turn.value
-        }
-        translationY = shift.value * density
-        if (motion == IconMotion.Pop) transformOrigin = TransformOrigin(0.5f, 1f)
-    }
-}
-
 fun Modifier.popOnChange(on: Boolean?): Modifier = composed {
     val scale = remember { Animatable(1f) }
     val twist = remember { Animatable(0f) }
@@ -346,9 +264,11 @@ fun Modifier.popOnChange(on: Boolean?): Modifier = composed {
         if (on == null || on == last) return@LaunchedEffect
         last = on
         if (on) {
-            scale.snapTo(0.55f)
-            twist.snapTo(-16f)
-            launch { twist.animateTo(0f, spring(dampingRatio = 0.35f, stiffness = 420f)) }
+            launch {
+                twist.animateTo(-16f, tween(90))
+                twist.animateTo(0f, spring(dampingRatio = 0.35f, stiffness = 420f))
+            }
+            scale.animateTo(0.8f, tween(90))
             scale.animateTo(1f, spring(dampingRatio = 0.38f, stiffness = 520f))
         } else {
             scale.animateTo(0.8f, tween(90))
@@ -359,6 +279,45 @@ fun Modifier.popOnChange(on: Boolean?): Modifier = composed {
         scaleX = scale.value
         scaleY = scale.value
         rotationZ = twist.value
+    }
+}
+
+internal fun Modifier.bleed(by: Dp): Modifier = layout { m, constraints ->
+    val side = by.roundToPx()
+    val p = m.measure(constraints.offset(horizontal = 2 * side))
+    layout((p.width - 2 * side).coerceAtLeast(0), p.height) { p.place(-side, 0) }
+}
+
+internal fun Modifier.slideInRow(): Modifier = composed {
+    val scope = rememberCoroutineScope()
+    val last = remember { arrayOfNulls<IntOffset>(1) }
+    val shift = remember { Animatable(0f) }
+    val show = remember { Animatable(1f) }
+    onPlaced {
+        val to = it.positionInParent().round()
+        val from = last[0]
+        last[0] = to
+        if (from == null || from == to) return@onPlaced
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            if (from.y == to.y) {
+                shift.snapTo(shift.value + from.x - to.x)
+                shift.animateTo(0f, Springs.spatial())
+            } else {
+                shift.snapTo(0f)
+                show.snapTo(0f)
+                show.animateTo(1f, Springs.spatial())
+            }
+        }
+    }.layout { m, constraints ->
+        val p = m.measure(constraints)
+        layout(p.width, p.height) {
+            p.placeWithLayer(0, 0) {
+                translationX = shift.value
+                alpha = show.value.coerceIn(0f, 1f)
+                scaleX = 0.8f + 0.2f * show.value
+                scaleY = scaleX
+            }
+        }
     }
 }
 
@@ -381,7 +340,7 @@ fun Modifier.reflow(): Modifier = composed {
 
                 else -> {
                     from = a.value - t
-                    scope.launch { a.animateTo(t, spring(dampingRatio = 0.85f, stiffness = 700f)) }
+                    scope.launch { a.animateTo(t, Springs.spatial()) }
                 }
             }
             a.value - t

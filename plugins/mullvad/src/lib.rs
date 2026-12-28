@@ -45,7 +45,10 @@ impl Device {
 pub fn account_number(raw: &str) -> sdk::Result<String> {
     let n: String = raw.chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
     if n.len() != 16 || !n.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(sdk::Error::invalid(sdk::t("Номер аккаунта — 16 цифр. Проверьте его на mullvad.net", "The account number has 16 digits. Check it at mullvad.net")));
+        return Err(sdk::Error::invalid(sdk::t(
+            "Номер аккаунта — 16 цифр. Проверьте его на mullvad.net",
+            "The account number has 16 digits. Check it at mullvad.net",
+        )));
     }
     Ok(n)
 }
@@ -66,8 +69,13 @@ fn api_error(status: u16, body: &[u8]) -> sdk::Error {
     let v = sdk::json_from_slice(body).unwrap_or(Value::Null);
     let code = v["code"].as_str().or_else(|| v["error"].as_str()).unwrap_or_default();
     let text = match (status, code) {
-        (_, "MAX_DEVICES_REACHED") => sdk::t("На аккаунте уже 5 устройств. Удалите одно на mullvad.net", "This account already has 5 devices. Remove one at mullvad.net"),
-        (_, "INVALID_ACCOUNT") | (401 | 404, _) => sdk::t("Mullvad не нашёл такой номер. Проверьте цифры", "Mullvad doesn't know this number. Check the digits"),
+        (_, "MAX_DEVICES_REACHED") => sdk::t(
+            "На аккаунте уже 5 устройств. Удалите одно на mullvad.net",
+            "This account already has 5 devices. Remove one at mullvad.net",
+        ),
+        (_, "INVALID_ACCOUNT") | (401 | 404, _) => {
+            sdk::t("Mullvad не нашёл такой номер. Проверьте цифры", "Mullvad doesn't know this number. Check the digits")
+        }
         (429, _) => sdk::t("Mullvad просит подождать. Повторите через минуту", "Mullvad asks to wait. Try again in a minute"),
         _ => format!("{} (HTTP {status})", odd_answer()),
     };
@@ -141,11 +149,22 @@ pub fn links(relays: &Value, per_city: bool, owned_only: bool, port: u16) -> Vec
         if r["features"].get("lwo").is_some() {
             extra.push_str("&lwo=1");
         }
-        let ss: Vec<&str> = r["shadowsocks_extra_addr_in"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|a| !a.contains(':')).take(2).collect();
+        let ss: Vec<&str> = r["shadowsocks_extra_addr_in"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|a| !a.contains(':'))
+            .take(2)
+            .collect();
         if !ss.is_empty() {
             extra.push_str(&format!("&ss={}", ss.join(",")));
         }
-        out.push(format!("mullvad://{ip}:{port}?pk={}&relay={host}{extra}#{}", sdk::link::percent_encode(key), sdk::link::percent_encode(name.trim())));
+        out.push(format!(
+            "mullvad://{ip}:{port}?pk={}&relay={host}{extra}#{}",
+            sdk::link::percent_encode(key),
+            sdk::link::percent_encode(name.trim())
+        ));
     }
     out
 }
@@ -188,7 +207,9 @@ pub fn obfuscation(mode: &str, server: &Value, host: &str, port: u16, pick: usiz
     let dedicated: Vec<&str> = server["ss"].as_str().unwrap_or_default().split(',').map(str::trim).filter(|a| !a.is_empty()).collect();
     let ss = match dedicated.get(pick % dedicated.len().max(1)) {
         Some(a) => json!({ "mode": "shadowsocks", "server": a, "port": 1024 + pick % 64000 }),
-        None => json!({ "mode": "shadowsocks", "server": host, "port": usize::from(SS_PORTS.0) + pick % usize::from(SS_PORTS.1 - SS_PORTS.0 + 1) }),
+        None => {
+            json!({ "mode": "shadowsocks", "server": host, "port": usize::from(SS_PORTS.0) + pick % usize::from(SS_PORTS.1 - SS_PORTS.0 + 1) })
+        }
     };
     let tcp = |p: u16| json!({ "mode": "tcp", "port": p });
     let routes: Vec<Value> = match mode {
@@ -230,15 +251,24 @@ pub struct Mullvad(Rc<Wg>);
 
 impl Plugin for Mullvad {
     fn init(cfg: Config) -> sdk::Result<Self> {
-        let d = stored().ok_or_else(|| sdk::Error::invalid(sdk::t("Введите номер аккаунта Mullvad в настройках плагина", "Enter the Mullvad account number in the plugin settings")))?;
+        let d = stored().ok_or_else(|| {
+            sdk::Error::invalid(sdk::t(
+                "Введите номер аккаунта Mullvad в настройках плагина",
+                "Enter the Mullvad account number in the plugin settings",
+            ))
+        })?;
         let account = account_number(cfg.global["account"].as_str().unwrap_or_default())?;
         if d.account != tag(&account) {
-            return Err(sdk::Error::invalid(sdk::t("Аккаунт сменился. Обновите серверы в плагине", "The account changed. Refresh the servers in the plugin")));
+            return Err(sdk::Error::invalid(sdk::t(
+                "Аккаунт сменился. Обновите серверы в плагине",
+                "The account changed. Refresh the servers in the plugin",
+            )));
         }
         let (host, port) = cfg.server()?;
         let peer = cfg.settings["public_key"].as_str().unwrap_or_default().to_string();
         let mut settings = wg_settings(&d, &host, port, &peer);
-        settings["obfuscation"] = obfuscation(cfg.global["obfuscation"].as_str().unwrap_or("auto"), &cfg.settings, &host, port, sdk::random_u32() as usize);
+        settings["obfuscation"] =
+            obfuscation(cfg.global["obfuscation"].as_str().unwrap_or("auto"), &cfg.settings, &host, port, sdk::random_u32() as usize);
         Ok(Self(Rc::new(Wg::init(Config { settings, server: Some((host, port)), ..cfg })?)))
     }
 
@@ -300,7 +330,8 @@ mod tests {
     fn links_carry_lwo_and_shadowsocks_addresses() {
         let mut r = relays();
         r["wireguard"]["relays"][0]["features"] = json!({ "lwo": {}, "quic": {} });
-        r["wireguard"]["relays"][0]["shadowsocks_extra_addr_in"] = json!(["185.213.154.70", "2a03:1b20::1", "185.213.154.71", "185.213.154.72"]);
+        r["wireguard"]["relays"][0]["shadowsocks_extra_addr_in"] =
+            json!(["185.213.154.70", "2a03:1b20::1", "185.213.154.71", "185.213.154.72"]);
         let l = links(&r, true, false, 51820);
         let v = parse_link(&l[0]).unwrap();
         let s = &v["outbound"]["settings"];
@@ -308,11 +339,22 @@ mod tests {
         let plain = parse_link(&l[1]).unwrap();
         assert_eq!(plain["outbound"]["settings"]["lwo"], json!(false));
         let modes = |m: &str, s: &Value| -> Vec<String> {
-            obfuscation(m, s, "185.213.154.68", 51820, 7).as_array().unwrap().iter().map(|r| format!("{} {} {}", r["mode"], r["server"], r["port"])).collect()
+            obfuscation(m, s, "185.213.154.68", 51820, 7)
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| format!("{} {} {}", r["mode"], r["server"], r["port"]))
+                .collect()
         };
         assert_eq!(
             modes("auto", s),
-            [r#""udp" null 51820"#, r#""lwo" null 51820"#, r#""shadowsocks" "185.213.154.71" 1031"#, r#""tcp" null 443"#, r#""tcp" null 80"#]
+            [
+                r#""udp" null 51820"#,
+                r#""lwo" null 51820"#,
+                r#""shadowsocks" "185.213.154.71" 1031"#,
+                r#""tcp" null 443"#,
+                r#""tcp" null 80"#
+            ]
         );
         assert_eq!(modes("shadowsocks", &plain["outbound"]["settings"]), [r#""shadowsocks" "185.213.154.68" 51907"#]);
         assert!(modes("lwo", &plain["outbound"]["settings"]).is_empty());
@@ -329,7 +371,12 @@ mod tests {
 
     #[test]
     fn settings_for_the_tunnel() {
-        let d = Device { private: "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=".into(), v4: "10.66.1.2/32".into(), v6: "fc00:bbbb:bbbb:bb01::3:1/128".into(), account: "x".into() };
+        let d = Device {
+            private: "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=".into(),
+            v4: "10.66.1.2/32".into(),
+            v6: "fc00:bbbb:bbbb:bb01::3:1/128".into(),
+            account: "x".into(),
+        };
         let s = wg_settings(&d, "185.213.154.68", 51820, "veLqpZazR9j/Ol2G8TfrO32yEhc1i543MCN8rpy1FBA=");
         rynet_wg::settings(&s, ("185.213.154.68".into(), 51820)).unwrap();
     }

@@ -25,12 +25,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,8 +61,12 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import dev.yzewe.rynet.Lang
 import dev.yzewe.rynet.R
+import dev.yzewe.rynet.data.Local
 import dev.yzewe.rynet.data.Plugins
+import dev.yzewe.rynet.data.Settings
+import dev.yzewe.rynet.data.Sub
 import dev.yzewe.rynet.data.Subs
 import dev.yzewe.rynet.data.readLimited
 import java.text.DateFormat
@@ -117,11 +119,15 @@ private fun dangerGlyph(key: String): ImageVector = when (key) {
 }
 
 private fun readAll(ctx: android.content.Context, uri: android.net.Uri): ByteArray =
-    ctx.contentResolver.openInputStream(uri)!!.readLimited(MAX_PLUGIN) ?: error(ctx.getString(R.string.plugins_too_large))
+    ctx.contentResolver.openInputStream(uri)!!.readLimited(MAX_PLUGIN) ?: throw TooLarge(ctx.getString(R.string.plugins_too_large))
 
-private fun sizeLine(size: Long, sha: String) = "${size / 1024} KB · SHA-256 ${sha.take(12)}…"
+private class TooLarge(val text: String) : Exception(text)
 
-private fun expiryDate(unix: Long): String = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(unix * 1000))
+private fun shaLine(sha: String) = "${sha.take(12)}…"
+
+private fun Throwable.plugin(res: android.content.res.Resources) = message?.takeIf { it.isNotBlank() } ?: res.getString(R.string.plugins_failed)
+
+private fun expiryDate(unix: Long): String = DateFormat.getDateInstance(DateFormat.MEDIUM, Lang.locale).format(Date(unix * 1000))
 
 @Composable
 private fun PluginTile(m: Plugins.Manifest, on: Boolean, size: Dp) {
@@ -171,7 +177,7 @@ fun PluginsScreen(onOpen: (String) -> Unit, onBack: () -> Unit, incoming: androi
                     bytes to Plugins.inspect(bytes)
                 }
             }
-            r.onSuccess { pending = it }.onFailure { snackbars.error(res.getString(R.string.plugins_not_plugin, it.message.orEmpty())) }
+            r.onSuccess { pending = it }.onFailure { snackbars.error(if (it is TooLarge) it.text else res.getString(R.string.plugins_not_plugin, it.message ?: res.getString(R.string.error_file))) }
         }
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::take) }
@@ -194,7 +200,11 @@ fun PluginsScreen(onOpen: (String) -> Unit, onBack: () -> Unit, incoming: androi
         },
         bottom = 96.dp
     ) {
-        val list = plugins ?: return@PageScaffold
+        val list = plugins
+        if (list == null) {
+            item(key = "loading") { LateLoading() }
+            return@PageScaffold
+        }
         if (list.isEmpty()) {
             item(key = "empty") { Box(Modifier.enter(0)) { EmptyPage(Glyph.Extension, stringResource(R.string.plugins_empty), stringResource(R.string.plugins_empty_text), stringResource(R.string.plugins_pick), Glyph.Download) { choose() } } }
         }
@@ -236,7 +246,7 @@ fun PluginsScreen(onOpen: (String) -> Unit, onBack: () -> Unit, incoming: androi
                     r.onSuccess {
                         reload()
                         onOpen(it.manifest.id)
-                    }.onFailure { snackbars.error(res.getString(R.string.plugins_install_failed, it.message.orEmpty())) }
+                    }.onFailure { snackbars.error(res.getString(R.string.plugins_install_failed, it.message ?: res.getString(R.string.error_file))) }
                 }
             },
             onDismiss = { pending = null },
@@ -281,14 +291,14 @@ private fun PluginInstallSheet(ins: Plugins.Inspect, onInstall: (List<String>) -
                 Header(stringResource(R.string.plugins_permissions))
                 Group(access)
             }
-            Text(sizeLine(ins.size, ins.sha256), style = MaterialTheme.typography.labelSmall, color = c.outline, modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp))
+            Text("${bytes(res, ins.size)} · SHA-256 ${shaLine(ins.sha256)}", style = MaterialTheme.typography.labelSmall, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp))
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun PluginScreen(id: String, onBack: () -> Unit) {
+fun PluginScreen(id: String, settings: Settings, onChange: (Settings) -> Unit, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val res = LocalResources.current
     val view = LocalView.current
@@ -296,6 +306,8 @@ fun PluginScreen(id: String, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var info by remember { mutableStateOf<Plugins.Info?>(null) }
     var logs by remember { mutableStateOf<List<Plugins.LogLine>>(emptyList()) }
+    var loaded by remember { mutableStateOf(false) }
+    var clearing by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf<String?>(null) }
 
@@ -306,14 +318,18 @@ fun PluginScreen(id: String, onBack: () -> Unit) {
             }.let { (i, l) ->
                 info = i
                 logs = l
+                loaded = true
             }
         }
     }
-    fun change(f: () -> Plugins.Info) {
+    fun change(then: () -> Unit = {}, f: () -> Plugins.Info) {
         scope.launch {
             withContext(Dispatchers.IO) { runCatching(f) }
-                .onSuccess { info = it }
-                .onFailure { snackbars.error(it.message.orEmpty()) }
+                .onSuccess {
+                    info = it
+                    then()
+                }
+                .onFailure { snackbars.error(it.plugin(res)) }
         }
     }
     var sub by remember { mutableStateOf<dev.yzewe.rynet.data.Sub?>(null) }
@@ -330,13 +346,34 @@ fun PluginScreen(id: String, onBack: () -> Unit) {
             r.onSuccess {
                 sub = it
                 snackbars.notice(res.getString(R.string.plugins_servers_ready))
-            }.onFailure { snackbars.error(it.message.orEmpty()) }
+            }.onFailure { snackbars.error(it.plugin(res)) }
             reload()
         }
     }
+    var subs by remember { mutableStateOf(emptyList<Sub>()) }
+    var updating by remember { mutableStateOf(emptySet<String>()) }
+    fun findSubs() {
+        scope.launch { subs = withContext(Dispatchers.IO) { runCatching { Subs.list(ctx) }.getOrDefault(emptyList()) }.filterNot { Local.isLocal(it) || Plugins.idOf(it.info.url) != null } }
+    }
+    fun update(list: List<Sub>) {
+        if (list.isEmpty()) return
+        updating += list.map { it.id }
+        scope.launch {
+            var failed: Throwable? = null
+            list.forEach { s ->
+                withContext(Dispatchers.IO) { runCatching { Subs.fetch(ctx, s.info.url, s.id) } }.onFailure { failed = failed ?: it }
+                updating -= s.id
+            }
+            failed?.let { snackbars.error(it.plugin(res)) }
+            findSubs()
+            reload()
+        }
+    }
+    fun mine() = subs.filter { settings.subPlugins[it.id] == id }
     LifecycleResumeEffect(id) {
         reload()
         findSub()
+        findSubs()
         onPauseOrDispose {}
     }
     var autoTried by rememberSaveable { mutableStateOf(false) }
@@ -350,13 +387,16 @@ fun PluginScreen(id: String, onBack: () -> Unit) {
 
     val p = info
     PageScaffold(p?.manifest?.name ?: stringResource(R.string.plugins_plugin), onBack) {
-        if (p == null) return@PageScaffold
+        if (p == null) {
+            if (!loaded) item(key = "loading") { LateLoading() }
+            return@PageScaffold
+        }
         val m = p.manifest
         item(key = "enable") {
             Column(Modifier.enter(0)) {
                 EnableBar(p.enabled) {
                     view.haptic(if (p.enabled) Haptic.ToggleOff else Haptic.ToggleOn)
-                    change { Plugins.enable(id, !p.enabled) }
+                    change({ update(mine()) }) { Plugins.enable(id, !p.enabled) }
                 }
                 Reveal(p.resting) { NoticeBlock(Glyph.Warning, stringResource(R.string.plugins_resting_text), Modifier.padding(top = 8.dp), error = true) }
             }
@@ -364,14 +404,15 @@ fun PluginScreen(id: String, onBack: () -> Unit) {
         if (m.global.isNotEmpty()) {
             item(key = "settings") {
                 Column(Modifier.enter(1)) {
-                    PluginForm(m.global, p.global, p.secrets) { values ->
+                    PluginForm(m.global, p.global, p.secrets, settings.sendHwid) { values ->
                         scope.launch {
                             withContext(Dispatchers.IO) { runCatching { Plugins.setGlobal(id, values) } }
                                 .onSuccess {
                                     info = it
                                     if (m.servers && it.enabled) refreshServers()
+                                    if (it.enabled) update(mine())
                                 }
-                                .onFailure { snackbars.error(it.message.orEmpty()) }
+                                .onFailure { snackbars.error(it.plugin(res)) }
                         }
                     }
                 }
@@ -388,11 +429,27 @@ fun PluginScreen(id: String, onBack: () -> Unit) {
                         enabled = p.enabled && !refreshing,
                         leading = { RowIcon(Glyph.Servers, src) },
                         title = stringResource(if (sub == null) R.string.plugins_get_servers else R.string.plugins_refresh_servers),
-                        summary = sub?.info?.let { i -> listOfNotNull(i.title, i.expire.takeIf { it > 0 }?.let { res.getString(R.string.plugins_until, expiryDate(it)) }).joinToString(" · ").ifEmpty { null } },
+                        summary = if (!p.enabled) stringResource(R.string.plugins_enable_first) else sub?.info?.let { i -> listOfNotNull(i.title, i.expire.takeIf { it > 0 }?.let { res.getString(R.string.plugins_until, expiryDate(it)) }).joinToString(" · ").ifEmpty { null } },
                         interactionSource = src,
                     ) {
                         if (refreshing) LoadingIndicator(Modifier.size(24.dp)) else Icon(Glyph.Refresh, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                }
+            }
+        }
+        if (m.subscriptions && subs.isNotEmpty()) {
+            item(key = "subs") {
+                Column(Modifier.enter(3)) {
+                    Header(stringResource(R.string.plugins_subs))
+                    Group(
+                        subs.map { s ->
+                            val on = settings.subPlugins[s.id] == id
+                            Item(Glyph.Servers, s.title, null, on, busy = s.id in updating, enabled = p.enabled) {
+                                onChange(settings.copy(subPlugins = if (on) settings.subPlugins - s.id else settings.subPlugins + (s.id to id)))
+                                update(listOf(s))
+                            }
+                        }
+                    )
                 }
             }
         }
@@ -431,7 +488,7 @@ fun PluginScreen(id: String, onBack: () -> Unit) {
                 Text(
                     stringResource(R.string.plugins_version_line, m.version),
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.outline,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
                 )
@@ -443,22 +500,47 @@ fun PluginScreen(id: String, onBack: () -> Unit) {
             p,
             logs,
             onToggle = { key, on -> change { Plugins.deny(id, if (on) p.denied - key else p.denied + key) } },
-            onClear = {
+            onClear = { clearing = true }
+        ) { sheet = null }
+    }
+    if (clearing) {
+        DeleteDialog(
+            stringResource(R.string.plugins_log_clear_title),
+            stringResource(R.string.plugins_log_clear_text),
+            stringResource(R.string.plugins_log_clear_confirm),
+            onConfirm = {
                 scope.launch {
                     withContext(Dispatchers.IO) { runCatching { Plugins.clearLogs(id) } }
                     reload()
                 }
-            }
-        ) { sheet = null }
+            },
+            onDismiss = { clearing = false },
+            dismissText = stringResource(R.string.plugins_cancel)
+        )
     }
     if (removing && p != null) {
         DeleteDialog(
             stringResource(R.string.plugins_remove_title, p.manifest.name),
-            stringResource(if (p.manifest.servers) R.string.plugins_remove_text_servers else R.string.plugins_remove_text),
+            stringResource(
+                when {
+                    p.manifest.servers && p.manifest.protocols.isNotEmpty() -> R.string.plugins_remove_text_both
+                    p.manifest.servers -> R.string.plugins_remove_text_servers
+                    p.manifest.protocols.isEmpty() -> R.string.plugins_remove_text_subs
+                    else -> R.string.plugins_remove_text
+                }
+            ),
             stringResource(R.string.plugins_remove_confirm),
             onConfirm = {
                 scope.launch {
-                    withContext(Dispatchers.IO) { runCatching { Plugins.remove(id); Subs.existing(ctx, Plugins.serversUrl(id))?.let { Subs.remove(ctx, it.id) } } }.onSuccess { onBack() }.onFailure { snackbars.error(it.message.orEmpty()) }
+                    val changed = mine()
+                    withContext(Dispatchers.IO) { runCatching { Plugins.remove(id); Subs.existing(ctx, Plugins.serversUrl(id))?.let { Subs.remove(ctx, it.id) } } }.onSuccess {
+                        if (changed.isNotEmpty()) {
+                            onChange(settings.copy(subPlugins = settings.subPlugins.filterValues { it != id }))
+                            updating += changed.map { it.id }
+                            withContext(Dispatchers.IO) { changed.forEach { s -> runCatching { Subs.fetch(ctx, s.info.url, s.id) } } }
+                        }
+                        onBack()
+                    }.onFailure { snackbars.error(it.plugin(res)) }
                 }
             },
             onDismiss = { removing = false },
@@ -484,7 +566,7 @@ private fun EnableBar(on: Boolean, onToggle: () -> Unit) {
             .padding(start = 24.dp, end = 20.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(stringResource(if (on) R.string.plugins_on else R.string.plugins_off), style = MaterialTheme.typography.titleLarge, color = fg, modifier = Modifier.weight(1f))
+        Text(stringResource(R.string.plugins_use), style = MaterialTheme.typography.titleLarge, color = fg, modifier = Modifier.weight(1f))
         Switch(checked = on, onCheckedChange = null)
     }
 }
@@ -549,8 +631,8 @@ private fun AboutSheet(p: Plugins.Info, logs: List<Plugins.LogLine>, onToggle: (
                     m.homepage.takeIf { it.isNotEmpty() }?.let { url ->
                         Item(Glyph.Link, stringResource(R.string.plugins_website), url) { ctx.openLink(url) }
                     },
-                    Item(Glyph.Copy, "ID", if (copied == "id") done else m.id, action = true) { copy("id", m.id) },
-                    Item(Glyph.Lock, "SHA-256", if (copied == "sha") done else sizeLine(p.size, p.sha256), action = true) { copy("sha", p.sha256) },
+                    Item(Glyph.Copy, "ID", if (copied == "id") done else m.id, action = true, plays = true) { copy("id", m.id) },
+                    Item(Glyph.Lock, "SHA-256", if (copied == "sha") done else "${shaLine(p.sha256)} · ${bytes(res, p.size)}", action = true, plays = true) { copy("sha", p.sha256) },
                 ) + extras(res, m, Glyph.Globe)
             )
         }
@@ -560,7 +642,7 @@ private fun AboutSheet(p: Plugins.Info, logs: List<Plugins.LogLine>, onToggle: (
 @Composable
 private fun LogText(logs: List<Plugins.LogLine>) {
     val c = MaterialTheme.colorScheme
-    val fmt = remember { DateFormat.getTimeInstance(DateFormat.MEDIUM) }
+    val fmt = remember { DateFormat.getTimeInstance(DateFormat.MEDIUM, Lang.locale) }
     if (logs.isEmpty()) {
         Text(stringResource(R.string.plugins_log_empty), style = PageType.rowSummary, color = c.onSurfaceVariant, modifier = Modifier.padding(16.dp))
         return
@@ -610,7 +692,7 @@ private fun fieldValue(f: Plugins.Field, current: JSONObject): String {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun PluginForm(fields: List<Plugins.Field>, current: JSONObject, secrets: List<String> = emptyList(), onSave: (JSONObject) -> Unit) {
+internal fun PluginForm(fields: List<Plugins.Field>, current: JSONObject, secrets: List<String> = emptyList(), sendHwid: Boolean = false, onSave: (JSONObject) -> Unit) {
     val texts = remember(fields, current) {
         mutableStateMapOf<String, String>().apply { fields.filter { it.type != "bool" && it.type != "section" }.forEach { put(it.key, fieldValue(it, current)) } }
     }
@@ -620,6 +702,8 @@ internal fun PluginForm(fields: List<Plugins.Field>, current: JSONObject, secret
     var editing by remember { mutableStateOf<Plugins.Field?>(null) }
     val notSet = stringResource(R.string.plugins_not_set)
     val saved = stringResource(R.string.plugins_saved)
+    val required = stringResource(R.string.plugins_required)
+    val same = stringResource(R.string.plugins_same_hwid)
 
     fun commit() {
         val o = JSONObject()
@@ -654,9 +738,10 @@ internal fun PluginForm(fields: List<Plugins.Field>, current: JSONObject, secret
 
     fun summary(f: Plugins.Field): String {
         val t = texts[f.key].orEmpty()
+        val none = if (sendHwid && f.key == "hwid") same else notSet
         return when {
-            f.type == "secret" -> if (t.isNotEmpty() || f.key in secrets) saved else notSet
-            t.isEmpty() -> f.placeholder.ifEmpty { notSet }
+            f.type == "secret" -> if (t.isNotEmpty() || f.key in secrets) saved else none
+            t.isEmpty() -> f.placeholder.ifEmpty { none }
             f.type == "list" -> t.lines().filter { it.isNotBlank() }.joinToString(", ")
             else -> t
         }
@@ -681,7 +766,7 @@ internal fun PluginForm(fields: List<Plugins.Field>, current: JSONObject, secret
                 commit()
             }
 
-            else -> SettingRow(Item(fieldGlyph(f), f.label + if (f.required) " *" else "", summary(f), action = true) { editing = f })
+            else -> SettingRow(Item(fieldGlyph(f), f.label, summary(f) + if (f.required && texts[f.key].isNullOrBlank() && f.key !in secrets) " · $required" else "", action = true) { editing = f })
         }
     }
 
@@ -760,26 +845,36 @@ private fun FieldDialog(f: Plugins.Field, initial: String, onDismiss: () -> Unit
     var value by rememberSaveable(f.key) { mutableStateOf(initial) }
     val multi = f.type in setOf("multiline", "list")
     val number = f.type in setOf("int", "port")
+    val low = f.min?.toString()
+    val high = f.max?.toString()
+    val rule = when {
+        low != null && high != null -> stringResource(R.string.plugins_rule_between, low, high)
+        low != null -> stringResource(R.string.plugins_rule_from, low)
+        high != null -> stringResource(R.string.plugins_rule_to, high)
+        else -> stringResource(R.string.plugins_rule_number)
+    }
     val ok = !number || value.isBlank() || value.trim().toLongOrNull()?.let { n -> (f.min == null || n >= f.min) && (f.max == null || n <= f.max) } == true
+    val wrong = wrongAfterPause(value, ok)
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(fieldGlyph(f), null) },
         title = { Text(f.label) },
         text = {
             Column {
-                androidx.compose.material3.OutlinedTextField(
+                androidx.compose.material3.TextField(
                     value = value,
                     onValueChange = { value = it },
                     placeholder = f.placeholder.ifEmpty { null }?.let { { Text(it) } },
-                    supportingText = listOfNotNull(f.help.ifEmpty { null }, if (f.type == "list") stringResource(R.string.plugins_one_per_line) else null).joinToString(" · ").ifEmpty { null }?.let { { Text(it) } },
-                    isError = !ok,
+                    supportingText = listOfNotNull(if (wrong) rule else f.help.ifEmpty { null }, if (f.type == "list") stringResource(R.string.plugins_one_per_line) else null).joinToString(" · ").ifEmpty { null }?.let { { Text(it) } },
+                    isError = wrong,
                     singleLine = !multi,
                     minLines = if (multi) 3 else 1,
                     visualTransformation = if (f.type == "secret") PasswordVisualTransformation() else VisualTransformation.None,
                     keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Number else KeyboardType.Text),
                     textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = if (f.type == "secret" || f.type == "host") FontFamily.Monospace else FontFamily.Default),
-                    shape = MaterialTheme.shapes.large,
-                    modifier = Modifier.fillMaxWidth().remoteField(MaterialTheme.shapes.large)
+                    shape = Segments.Card,
+                    colors = fieldColors(),
+                    modifier = Modifier.fillMaxWidth().remoteField(Segments.Card)
                 )
             }
         },

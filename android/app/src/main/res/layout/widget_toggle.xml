@@ -23,7 +23,8 @@
             android:layout_height="24dp"
             android:layout_gravity="center"
             android:contentDescription="@null"
-            android:src="@drawable/ic_shield" />
+            android:src="@drawable/ic_shield"
+            android:tint="@color/widget_badge_off_fg" />
     </FrameLayout>
 
     <LinearLayout
@@ -40,6 +41,8 @@
             android:ellipsize="end"
             android:fontFamily="sans-serif-medium"
             android:maxLines="1"
+            android:text="@string/status_off"
+            android:textColor="@color/widget_off_fg"
             android:textSize="15sp" />
 
         <TextView

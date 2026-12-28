@@ -16,9 +16,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
@@ -139,6 +139,7 @@ private fun RouteLinkDialog(initial: String, onDismiss: () -> Unit, onResult: (R
     }
     var scan by remember { mutableStateOf(false) }
     val route = remember(text) { Routes.parse(text) }
+    val wrong = wrongAfterPause(text, route != null)
     val ctx = LocalContext.current
     val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -175,17 +176,19 @@ private fun RouteLinkDialog(initial: String, onDismiss: () -> Unit, onResult: (R
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.routes_link_title)) },
         text = {
-            OutlinedTextField(
+            TextField(
                 text,
                 { text = it },
                 placeholder = { Text("rynet://set/…") },
-                isError = text.isNotBlank() && route == null,
+                isError = wrong,
+                supportingText = if (wrong) ({ Text(stringResource(R.string.routes_link_bad)) }) else null,
                 maxLines = 4,
-                shape = MaterialTheme.shapes.large,
+                shape = Segments.Card,
+                colors = fieldColors(),
                 trailingIcon = {
                     androidx.compose.material3.IconButton(onClick = { scan = true }) { Icon(Glyph.QrScan, stringResource(R.string.rules_scan_qr)) }
                 },
-                modifier = Modifier.fillMaxWidth().remoteField(MaterialTheme.shapes.large)
+                modifier = Modifier.fillMaxWidth().remoteField(Segments.Card)
             )
         },
         confirmButton = {

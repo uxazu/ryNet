@@ -6,10 +6,12 @@ use serde_json::{Value, json};
 
 use crate::app::{App, CONN, PINGS, Phase, Picked, SETTINGS, endpoints_of};
 use crate::model::{Server, Settings, best, by_remarks, split_flag};
+use crate::rules::Target;
 use crate::util::*;
-use crate::{fmt, net, platform, rt, rules, store, sysproxy};
+use crate::{dialogs, fmt, net, platform, rt, rules, store, sysproxy};
 
 pub const NET_MS: u64 = 4000;
+const FAILING_GAP_MS: i64 = 60_000;
 
 fn ping_code(mode: &str) -> i64 {
     match mode {
@@ -30,6 +32,7 @@ impl App {
         o.insert("serverDns".into(), json!(s.server_dns_arg()));
         o.insert("userRules".into(), json!(s.effective_rules()));
         o.insert("dns".into(), json!(s.dns_for(sub.map(|s| s.id.as_str()), s.profile.as_deref())));
+        o.insert("proxyHosts".into(), json!(net::check_hosts(&s.ip_url)));
         o.insert("services".into(), s.services.iter().map(|s| s.query()).collect());
         if let Some(r) = sub.and_then(|s| s.routing.as_deref()).and_then(parse_object) {
             o.insert("subRouting".into(), Value::Object(r));
@@ -120,13 +123,50 @@ impl App {
         if self.settings.conn_mode != "tun" || self.tun_capable {
             return false;
         }
-        self.say(t("Разрешите режим «Весь трафик» в настройках", "Allow \"All traffic\" mode in settings"));
-        self.set_nav("settings");
-        self.set_settings_page("Network");
+        let proxy = |app: &mut App| {
+            app.set("connMode", json!("proxy"), false);
+            app.connect();
+        };
+        let through = t("Включить через прокси", "Use proxy mode");
+        let ask = if cfg!(target_os = "macos") {
+            dialogs::Confirm::new(
+                t("На macOS работает только режим прокси", "Only proxy mode is available on macOS"),
+                t(
+                    "Через VPN пойдут браузер и приложения, которые используют системный прокси.",
+                    "Browsers and apps that use the system proxy will go through the VPN.",
+                ),
+                through,
+                proxy,
+            )
+        } else {
+            dialogs::Confirm::new(
+                t("Нужны права для режима «Весь трафик»", "“All traffic” mode needs permission"),
+                t(
+                    "Чтобы направлять через VPN все приложения, один раз подтвердите права администратора. Либо включите режим прокси.",
+                    "To send every app through the VPN, confirm administrator rights once. Or use proxy mode.",
+                ),
+                t("Разрешить", "Allow"),
+                |app| {
+                    app.connect_granted = true;
+                    app.grant_tun();
+                },
+            )
+            .or(through, proxy)
+        };
+        dialogs::confirm(self, ask);
         true
     }
 
     pub fn connect_selected(&mut self) {
+        self.moving = false;
+        self.start_selected(false);
+    }
+
+    pub fn move_to_selected(&mut self) {
+        self.start_selected(self.phase == Phase::On);
+    }
+
+    fn start_selected(&mut self, moving: bool) {
         if self.phase == Phase::Wait {
             return;
         }
@@ -153,7 +193,7 @@ impl App {
             self.servers_of(&id.clone(), move |app, all| {
                 app.best_lists.insert(id, all);
                 if app.epoch == epoch {
-                    app.connect_selected();
+                    app.start_selected(moving);
                 }
             });
             return;
@@ -162,21 +202,32 @@ impl App {
         self.best_lists.clear();
         self.routes_now = self.routed();
         self.pending_server = match by_remarks(&self.servers, &profile).filter(|_| self.servers_sub == sub) {
-            Some(s) => Picked { sub: sub.clone(), remarks: s.remarks.clone(), name: s.name.clone(), flag: s.flag.clone() },
+            Some(s) => {
+                Picked { sub: sub.clone(), remarks: s.remarks.clone(), name: s.name.clone(), flag: s.flag.clone(), link: s.link.clone() }
+            }
             None => {
                 let (flag, rest) = split_flag(&profile);
-                Picked { sub: sub.clone(), remarks: profile.clone(), name: if rest.is_empty() { profile.clone() } else { rest }, flag }
+                Picked {
+                    sub: sub.clone(),
+                    remarks: profile.clone(),
+                    name: if rest.is_empty() { profile.clone() } else { rest },
+                    flag,
+                    link: String::new(),
+                }
             }
         };
         self.pending = Some((sub, profile.clone()));
         self.failure.clear();
         self.offline = false;
         self.server_down = false;
-        self.set_phase(Phase::Wait);
+        self.moving = moving;
+        if !moving {
+            self.set_phase(Phase::Wait);
+        }
         let s = &self.settings;
         let cmd = json!({
             "cmd": "start", "text": body, "profile": profile, "options": opts, "tun": s.conn_mode == "tun", "port": s.port,
-            "killSwitch": s.kill_switch, "mtu": s.tun_mtu(), "keep": true,
+            "killSwitch": s.kill_switch, "mtu": s.tun_mtu(), "keep": true, "keepFlows": moving,
         });
         self.pending_options = opts;
         self.core.send(cmd);
@@ -192,6 +243,9 @@ impl App {
         if !self.stopping {
             self.epoch += 1;
             self.health.stop();
+            if self.blocked && !self.core.alive() {
+                self.swap_core(self.core.elevated);
+            }
             self.stopping = true;
             self.core.send(json!({"cmd": "stop"}));
             self.proxy_off();
@@ -213,16 +267,55 @@ impl App {
             app.granting = false;
             app.mark(SETTINGS);
             if let Err(e) = done {
-                app.say(e);
-                return;
+                app.connect_granted = false;
+                let about = t(
+                    "Выполните эту команду в терминале, затем ещё раз нажмите «Разрешить».",
+                    "Run this command in a terminal, then press “Allow” again.",
+                );
+                return app.not_root(e, about);
             }
             if matches!(app.phase, Phase::On | Phase::Wait) {
                 app.disconnect();
             }
             app.win_tun = false;
             app.restart_core();
-            app.say(t("Режим «Весь трафик» разрешён", "\"All traffic\" mode allowed"));
+            app.say(t("Режим «Весь трафик» разрешён", "“All traffic” mode allowed"));
         });
+    }
+
+    fn not_root(&mut self, e: String, about: String) {
+        match e.strip_prefix(platform::BY_HAND) {
+            Some(command) => dialogs::by_hand(self, command, about),
+            None => self.say(e),
+        }
+    }
+
+    pub fn revoke_tun(&mut self) {
+        if std::mem::replace(&mut self.granting, true) {
+            return;
+        }
+        self.revoking = true;
+        self.mark(SETTINGS);
+        rt::spawn(platform::revoke_tun, |app, done| {
+            (app.granting, app.revoking) = (false, false);
+            app.mark(SETTINGS);
+            if let Err(e) = done {
+                let about = t(
+                    "Выполните эту команду в терминале, затем перезапустите ryNet.",
+                    "Run this command in a terminal, then restart ryNet.",
+                );
+                return app.not_root(e, about);
+            }
+            app.win_tun = false;
+            app.set("connMode", json!("proxy"), false);
+            app.restart_core();
+            app.set_tun_capable(false);
+            app.say(t("Разрешение забрали, включён режим прокси", "Permission removed, proxy mode is on"));
+        });
+    }
+
+    pub fn holds_proxy(&self) -> bool {
+        self.settings.kill_switch && self.sys_proxy_on
     }
 
     pub fn proxy_off(&mut self) {
@@ -276,7 +369,7 @@ impl App {
                 app.exit_flag = fmt::flag_of(&country);
                 app.mark(CONN);
                 let Some((sub, profile)) = app.connected.clone() else { return };
-                if app.exit_flag.is_empty() || app.settings.chain_entry().is_some() || !app.is_current(&sub) {
+                if app.exit_flag.is_empty() || app.mode() == "direct" || app.settings.chain_entry().is_some() || !app.is_current(&sub) {
                     return;
                 }
                 if let Some(p) = by_remarks(&app.servers, &profile).filter(|p| p.members.is_empty()) {
@@ -308,6 +401,7 @@ impl App {
             .filter(|s| s.usable() && (only.is_empty() || only.contains(&s.remarks)))
             .map(|s| s.remarks.clone())
             .collect();
+        self.ui.frozen = Some((self.current_id(), self.pings.clone()));
         if only.is_empty() {
             self.pings.clear();
         } else {
@@ -341,6 +435,7 @@ impl App {
         if names.is_empty() {
             return;
         }
+        self.ui.frozen = Some((id.clone(), self.pings_of(&id).clone()));
         let results = if here { &mut self.pings } else { self.pings_by_sub.entry(id.clone()).or_default() };
         results.retain(|n, _| !names.contains(n));
         self.ping_generation += 1;
@@ -356,11 +451,11 @@ impl App {
         if self.phase != Phase::On || (again && self.checking_health) || self.stopping {
             return;
         }
-        let Some((sub, profile)) = self.connected.clone() else { return };
-        let Some(body) = store::body(&sub) else { return };
+        let Some(target) = self.connected.clone() else { return };
+        let Some(body) = store::body(&target.0) else { return };
         let epoch = self.epoch;
         self.checking_health = true;
-        let cmd = json!({"cmd": "probe", "text": body, "profile": profile, "options": self.active_options});
+        let cmd = json!({"cmd": "probe", "text": body, "profile": target.1, "options": self.active_options});
         self.core.request(cmd, move |app, r| {
             if epoch != app.epoch || app.phase != Phase::On {
                 app.checking_health = false;
@@ -369,7 +464,8 @@ impl App {
             let ok = r.contains_key("ms");
             if ok || !app.online {
                 app.checking_health = false;
-                if ok {
+                if ok && !app.follow(false) {
+                    app.flaps.answered(&target, now_ms());
                     app.set_server_down(false);
                 }
                 return;
@@ -379,25 +475,51 @@ impl App {
                 return;
             }
             app.checking_health = false;
-            if app.settings.auto_select {
-                app.auto_pick(false, true, false, false);
-            } else if app.settings.auto_switch {
-                app.switch_away(epoch, body, profile);
-            } else {
-                app.set_server_down(true);
-            }
+            app.leave_server(target, body);
         });
     }
 
+    fn leave_server(&mut self, target: Target, body: String) {
+        self.flaps.failed(&target, now_ms());
+        if self.settings.auto_select {
+            self.auto_pick(false, true, false, false);
+        } else if self.settings.auto_switch {
+            self.switch_away(self.epoch, body, target.1);
+        } else {
+            self.set_server_down(true);
+        }
+    }
+
     pub fn on_failing(&mut self) {
-        let watched = self.settings.health_check || self.settings.auto_select;
-        if self.phase != Phase::On || self.stopping || !watched || self.checking_health || self.auto_run.is_some() {
+        self.flaps.down();
+        self.react_failing();
+    }
+
+    fn react_failing(&mut self) {
+        if self.phase != Phase::On || self.stopping || self.follow(false) {
+            return;
+        }
+        if !self.settings.health_check && !self.settings.auto_select {
+            return self.renew();
+        }
+        if self.checking_health || self.auto_run.is_some() {
             return;
         }
         let now = now_ms();
-        if now - self.last_failing >= 60_000 {
-            self.last_failing = now;
-            self.check_health(true);
+        let again = self.connected.clone().filter(|t| self.flaps.repeated(t, now));
+        let rest = self.last_failing + FAILING_GAP_MS - now;
+        if again.is_none() && rest > 0 {
+            self.failing_again.once(rest as u64, |app| {
+                if app.flaps.is_down() {
+                    app.react_failing();
+                }
+            });
+            return;
+        }
+        self.last_failing = now;
+        match again.and_then(|t| Some((store::body(&t.0)?, t))) {
+            Some((body, target)) => self.leave_server(target, body),
+            None => self.check_health(true),
         }
     }
 
@@ -408,7 +530,10 @@ impl App {
         self.server_down = on;
         self.mark(CONN);
         if on {
-            self.alert("ryNet", &t("Сервер не отвечает", "Server not responding"));
+            if self.settings.health_notify {
+                self.alert("ryNet", &t("Сервер не отвечает", "Server not responding"));
+            }
+            self.renew();
         }
     }
 
@@ -417,18 +542,24 @@ impl App {
             return;
         }
         self.failure = str_of(e, "message");
-        self.blocked = bool_of(e, "blocked", false);
+        let hold = self.holds_proxy();
+        self.blocked = bool_of(e, "blocked", false) || hold;
         self.offline = bool_of(e, "offline", false);
         if self.phase == Phase::On {
             self.cancel_auto_pick();
             self.health.stop();
             self.epoch += 1;
             self.clear_connection();
-            self.proxy_off();
-            self.alert("ryNet", &self.failure);
+            if !hold {
+                self.proxy_off();
+            }
+            if self.settings.health_notify {
+                self.alert("ryNet", &self.failure);
+            }
         }
         self.set_phase(Phase::Wait);
         self.guard_start();
+        self.renew();
         if self.offline || self.auto_run.is_some() || long_of(e, "attempt") % 3 != 2 {
             return;
         }
@@ -443,23 +574,28 @@ impl App {
 
     pub fn retry_text(&self) -> String {
         if self.offline {
-            return t("Нет сети\nПодключусь, когда она появится", "No network\nWill connect when it's back");
+            return t("Нет сети\nVPN подключится, когда она появится", "No network\nVPN will connect once you're back online");
         }
         if self.failure.is_empty() {
             return String::new();
         }
         let tail = if self.blocked {
-            t("Трафик закрыт, пробую ещё раз", "Traffic blocked, trying again")
+            t("Трафик закрыт, повторное подключение…", "Traffic blocked, reconnecting…")
         } else {
-            t("Пробую ещё раз", "Trying again")
+            t("Повторное подключение…", "Reconnecting…")
         };
         format!("{}\n{tail}", self.failure)
     }
 
     fn switch_away(&mut self, epoch: u64, body: String, from: String) {
+        let avoid = self.flaps.avoid(now_ms());
         let used = if self.phase == Phase::On { &self.connected } else { &self.pending };
         let same = used.as_ref().is_some_and(|(sub, _)| self.is_current(sub));
         let mut candidates: Vec<Server> = self.servers.iter().filter(|s| same && s.usable() && s.remarks != from).cloned().collect();
+        let fresh = |s: &Server| used.as_ref().is_some_and(|(sub, _)| !avoid.contains(&(sub.clone(), s.remarks.clone())));
+        if candidates.iter().any(fresh) {
+            candidates.retain(fresh);
+        }
         candidates.sort_by_key(|s| self.pings.get(&s.remarks).and_then(|p| p.ms).unwrap_or(i64::MAX));
         candidates.truncate(5);
         if candidates.is_empty() {
@@ -469,6 +605,7 @@ impl App {
         let options = if self.phase == Phase::On { self.active_options.clone() } else { self.pending_options.clone() };
         let results: Rc<RefCell<Vec<(Option<i64>, usize)>>> = Rc::default();
         let candidates = Rc::new(candidates);
+        let from = by_remarks(&self.servers, &from).map_or(from.clone(), |s| s.name.clone());
         for (i, c) in candidates.clone().iter().enumerate() {
             let (results, candidates, from) = (results.clone(), candidates.clone(), from.clone());
             let cmd = json!({"cmd": "probe", "text": body, "profile": c.remarks, "options": options});
@@ -484,7 +621,7 @@ impl App {
                 };
                 let best = &candidates[best];
                 app.say(
-                    t("«%1» не отвечает, переключаюсь на «%2»", "\"%1\" isn't responding, switching to \"%2\"")
+                    t("«%1» не отвечает — переключено на «%2»", "“%1” isn't responding — switched to “%2”")
                         .replace("%1", &from)
                         .replace("%2", &best.name),
                 );

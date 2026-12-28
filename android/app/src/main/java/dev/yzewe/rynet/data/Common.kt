@@ -41,11 +41,15 @@ internal fun openHttp(url: URL, connectMs: Int, readMs: Int = connectMs, network
 
 internal fun daemon(name: String) = ThreadFactory { r -> Thread(r, name).apply { isDaemon = true } }
 
-internal fun File.replaceText(text: String) {
-    val tmp = File("$path.tmp")
+internal val tmpSuffix = if (runCatching { File("/proc/self/cmdline").readText().substringBefore('\u0000') }.getOrDefault("").endsWith(":core")) ".core.tmp" else ".tmp"
+
+private val replacing = Any()
+
+internal fun File.replaceText(text: String) = synchronized(replacing) {
+    val tmp = File(path + tmpSuffix)
     try {
         tmp.writeText(text)
-        tmp.renameTo(this)
+        if (!tmp.renameTo(this)) throw IOException("rename $name")
     } catch (e: IOException) {
         tmp.delete()
         throw e

@@ -51,8 +51,12 @@ fn load(app: &mut App) {
 }
 
 impl Where {
+    fn by_server(&self) -> bool {
+        self.scope || self.action == "server"
+    }
+
     fn mark(&self, profile: &str) -> Vec<O> {
-        let at = self.picked.iter().position(|p| p.0 == self.sub && p.1 == profile);
+        let at = self.picked.iter().position(|p| self.by_server() && p.0 == self.sub && p.1 == profile);
         match at {
             Some(_) if self.scope || self.picked.len() == 1 => vec![opt("", "").kind("num").icon("check")],
             Some(i) => vec![opt("", (i + 1).to_string()).kind("num")],
@@ -63,8 +67,7 @@ impl Where {
 
 impl Dlg for Where {
     fn head(&self, _: &App) -> Head {
-        let title =
-            if self.scope { t("Где работает", "Where it works") } else { t("Куда отправить", "Where to send") };
+        let title = if self.scope { t("Где работает", "Applies to") } else { t("Куда отправить", "Send to") };
         Head { tall: true, ..Head::new(title) }
     }
 
@@ -72,12 +75,11 @@ impl Dlg for Where {
         let mut out = Vec::new();
         if !self.scope {
             let kind = |a: &str| if a == "proxy" { "lit" } else { "" };
-            let here = |a: &str| self.picked.is_empty() && self.action == a;
-            let one = |a: &&str| opt(*a, action_name(a)).pic(looks::action_pic(a)).kind(kind(a)).bad(*a == "block").on(here(a));
+            let one = |a: &&str| opt(*a, action_name(a)).pic(looks::action_pic(a)).kind(kind(a)).bad(*a == "block").on(self.action == *a);
             out.push(row("tiles", "to", "").opts(["proxy", "direct", "block"].iter().map(one).collect()));
             out.push(row("head", "servers", t("Через сервер", "Through a server")));
         }
-        let hint = t("Поиск: страна или протокол", "Search: country or protocol");
+        let hint = t("Название сервера или протокол", "Server name or protocol");
         out.push(field("query", hint, self.query.clone()).icon("search").on(self.scope));
         if app.subs.len() > 1 {
             out.push(chips("sub", app.subs.iter().map(|s| opt(s.id.as_str(), s.name()).on(s.id == self.sub)).collect()));
@@ -95,17 +97,34 @@ impl Dlg for Where {
         let pings = app.pings_of(&self.sub);
         out.extend(self.servers.iter().filter(|s| list::finds(s, &q)).map(|s| {
             let (ping, tone) = list::ping_text(pings.get(&s.remarks));
-            let one = row("entry", format!("at:{}", s.remarks), s.name.clone()).sub(s.short_kind()).flag(s.flag.clone());
+            let one = row("entry", format!("at:{}", s.remarks), s.name.clone())
+                .sub(s.short_kind())
+                .flag(s.flag.clone())
+                .icon(if s.flag.is_empty() { "language" } else { "" });
             one.value(ping).tone(tone).on(true).opts(self.mark(&s.remarks))
         }));
         if out.len() == from {
-            out.push(text(t("Ничего не нашлось", "Nothing found")).on(true));
+            out.push(
+                text(if q.is_empty() {
+                    t("В этой подписке нет серверов", "No servers in this subscription")
+                } else {
+                    t(
+                        "По запросу ничего не найдено — попробуйте другое название или протокол",
+                        "No servers match — try another name or protocol",
+                    )
+                })
+                .on(true),
+            );
         }
         out
     }
 
     fn buttons(&self, _: &App) -> Vec<O> {
-        vec![cancel(), btn("done", t("Готово", "Done"), "main").off(!self.scope && self.picked.is_empty())]
+        let mut out = vec![cancel()];
+        if self.by_server() {
+            out.push(btn("done", t("Выбрать", "Choose"), "main").off(!self.scope && self.picked.is_empty()));
+        }
+        out
     }
 
     fn act(&mut self, app: &mut App, id: &str, v: &str) -> bool {
@@ -118,9 +137,12 @@ impl Dlg for Where {
                 rt::later(0, load);
             }
             "to" | "done" => {
-                let picked = if id == "to" { Vec::new() } else { std::mem::take(&mut self.picked) };
+                if id == "to" {
+                    self.action = v.into();
+                }
+                let picked = if self.by_server() { std::mem::take(&mut self.picked) } else { Vec::new() };
                 if let Some(done) = self.done.take() {
-                    done(app, if id == "to" { v } else { "server" }.into(), picked);
+                    done(app, std::mem::take(&mut self.action), picked);
                 }
                 return false;
             }
@@ -128,10 +150,14 @@ impl Dlg for Where {
                 let Some(remarks) = id.strip_prefix("at:") else { return true };
                 let one = (self.sub.clone(), remarks.to_string());
                 match self.picked.iter().position(|p| *p == one) {
-                    Some(i) => {
+                    Some(i) if self.by_server() => {
                         self.picked.remove(i);
                     }
+                    Some(_) => {}
                     None => self.picked.push(one),
+                }
+                if !self.scope {
+                    self.action = "server".into();
                 }
             }
         }
@@ -171,12 +197,22 @@ impl Dlg for Share {
         let mut out = vec![row("image", "qr", "").flag(self.parts.get(self.frame).unwrap_or(&self.link).clone())];
         if self.parts.len() > 1 {
             out.push(row("bar", "bar", "").at((1000 * (self.frame + 1) / self.parts.len()) as i32));
+            let say = t(
+                "Часть %1 из %2 — держите камеру, пока не соберутся все части",
+                "Part %1 of %2 — hold the camera until all parts are collected",
+            );
+            out.push(text(say.replace("%1", &(self.frame + 1).to_string()).replace("%2", &self.parts.len().to_string())).on(true));
         }
         out
     }
 
     fn buttons(&self, _: &App) -> Vec<O> {
-        vec![btn("file", t("Сохранить файлом", "Save as file"), "flat"), btn("copy", t("Скопировать", "Copy"), "main")]
+        let mut out =
+            vec![btn("file", t("Сохранить файлом", "Save as file"), "flat"), btn("copy", t("Скопировать ссылку", "Copy link"), "main")];
+        if crate::theme::fluent() {
+            out.insert(0, btn("close", t("Закрыть", "Close"), "flat"));
+        }
+        out
     }
 
     fn act(&mut self, app: &mut App, id: &str, _: &str) -> bool {
@@ -245,8 +281,8 @@ impl Dlg for Import {
         let mut out = vec![field("link", "rynet://set/…", self.link.clone()).on(true).error(wrong)];
         let Some(r) = &self.route else {
             let more = vec![
-                item("qr", "qr_code", t("Картинка с QR-кодом", "Image with a QR code")),
-                item("file", "folder", t("Из файла", "From file")),
+                item("qr", "qr_code", t("Выбрать QR-код", "Choose QR code")),
+                item("file", "folder", t("Открыть из файла", "Open from file")),
             ];
             out.push(btns("from", more.into_iter().map(|o| o.kind("soft")).collect()));
             return out;
@@ -259,14 +295,14 @@ impl Dlg for Import {
         }
         if !r.own_way() {
             let (flag, to) = looks::way(r);
-            out.push(row("head", "where", t("Куда", "Where")));
+            out.push(row("head", "where", t("Куда", "Send to")));
             out.push(nav("where", to, "").flag(flag).pic(looks::action_pic(&r.action)));
         }
         out
     }
 
     fn buttons(&self, _: &App) -> Vec<O> {
-        vec![cancel(), btn("add", t("Добавить", "Add"), "main").off(self.route.as_ref().is_none_or(Route::empty))]
+        vec![cancel(), btn("add", t("Добавить маршрут", "Add route"), "main").off(self.route.as_ref().is_none_or(Route::empty))]
     }
 
     fn act(&mut self, app: &mut App, id: &str, v: &str) -> bool {
@@ -295,8 +331,10 @@ impl Dlg for Import {
                         return app.read_qr(Some(file), scan);
                     }
                     let small = std::fs::metadata(&file).is_ok_and(|m| m.len() <= 1 << 20);
-                    let text = if small { std::fs::read_to_string(&file).unwrap_or_default() } else { String::new() };
-                    scan(app, text.trim().into());
+                    match std::fs::read_to_string(&file).ok().filter(|_| small) {
+                        Some(text) => scan(app, text.trim().into()),
+                        None => app.say(t("Файл не читается или больше 1 МБ", "Couldn't read file or it's over 1 MB")),
+                    }
                 });
             }
             ("add", _) => {
@@ -397,128 +435,5 @@ impl Dlg for ModeView {
             open_category(app, kind, name);
         }
         true
-    }
-}
-
-pub struct Few {
-    ports: bool,
-    text: String,
-}
-
-pub fn programs(app: &mut App) {
-    open(app, Few { ports: false, text: String::new() });
-}
-
-pub fn ports(app: &mut App) {
-    open(app, Few { ports: true, text: String::new() });
-}
-
-fn port_range(text: &str) -> Option<String> {
-    let ends: Option<Vec<i64>> = text.split('-').map(|p| int_strict(p.trim())).collect();
-    match ends?[..] {
-        [a] if (1..=65535).contains(&a) => Some(a.to_string()),
-        [a, b] if a >= 1 && a < b && b <= 65535 => Some(format!("{a}-{b}")),
-        _ => None,
-    }
-}
-
-impl Few {
-    fn key(&self) -> &'static str {
-        if self.ports { "directPorts" } else { "processes" }
-    }
-
-    fn list(&self, app: &App) -> Vec<String> {
-        words(if self.ports { &app.settings.direct_ports } else { &app.settings.processes })
-    }
-
-    fn typed(&self) -> Option<String> {
-        let x = self.text.trim();
-        if self.ports { port_range(x) } else { Some(x.to_string()).filter(|x| !x.is_empty() && !x.contains(['\\', '/', ',', ';'])) }
-    }
-
-    fn problem(&self, app: &App) -> String {
-        if self.text.trim().is_empty() {
-            return String::new();
-        }
-        match self.typed() {
-            None if self.ports => t("Порт от 1 до 65535 или диапазон 8000-8100", "A port from 1 to 65535, or a range like 8000-8100"),
-            None => t("Нужно имя файла (chrome.exe), не путь", "A file name is needed (chrome.exe), not a path"),
-            Some(x) if self.list(app).iter().any(|o| o.eq_ignore_ascii_case(&x)) => t("Уже в списке", "Already in the list"),
-            _ => String::new(),
-        }
-    }
-}
-
-impl Dlg for Few {
-    fn head(&self, _: &App) -> Head {
-        Head::new(if self.ports { t("Порты напрямую", "Ports that go direct") } else { t("Программы", "Programs") })
-    }
-
-    fn rows(&self, app: &App) -> Vec<R> {
-        let mut out = Vec::new();
-        if self.ports {
-            out.push(text(t(
-                "Трафик на эти порты (TCP и UDP) идёт напрямую, минуя VPN",
-                "Traffic to these ports (TCP and UDP) goes direct, bypassing the VPN",
-            )));
-        } else {
-            let modes =
-                [("exclude".to_string(), t("Мимо VPN", "Skip VPN")), ("include".to_string(), t("Только через VPN", "Only via VPN"))];
-            let sub = if app.settings.processes_mode == "include" {
-                t(
-                    "Через сервер пойдут только эти программы, остальное напрямую",
-                    "Only these programs go through the server, the rest go direct",
-                )
-            } else {
-                t("Эти программы пойдут напрямую, минуя VPN", "These programs go direct, bypassing the VPN")
-            };
-            out.push(choice("segs", "mode", "", &modes, &app.settings.processes_mode).sub(sub));
-        }
-        out.push(row("gap", "g", ""));
-        let list = self.list(app);
-        if !list.is_empty() {
-            out.push(chips("list", list.iter().map(|x| opt(x.as_str(), x.as_str()).kind("x")).collect()));
-        }
-        out.push(
-            field("text", if self.ports { "443 / 8000-8100" } else { "chrome.exe" }, self.text.clone()).on(true).error(self.problem(app)),
-        );
-        out
-    }
-
-    fn buttons(&self, app: &App) -> Vec<O> {
-        let ok = self.typed().is_some() && self.problem(app).is_empty();
-        vec![btn("close", t("Готово", "Done"), "soft"), btn("add", t("Добавить", "Add"), "main").off(!ok)]
-    }
-
-    fn act(&mut self, app: &mut App, id: &str, v: &str) -> bool {
-        match id {
-            "text" => self.text = v.into(),
-            "mode" => app.set("processesMode", json!(v), true),
-            "add" => {
-                let mut list = self.list(app);
-                list.extend(self.typed());
-                app.set(self.key(), json!(list.join(", ")), true);
-                self.text.clear();
-            }
-            _ => {
-                if let Some(gone) = v.strip_prefix("x:") {
-                    let list: Vec<String> = self.list(app).into_iter().filter(|x| x != gone).collect();
-                    app.set(self.key(), json!(list.join(", ")), true);
-                }
-            }
-        }
-        true
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ranges() {
-        assert_eq!(port_range("8000 - 8100").as_deref(), Some("8000-8100"));
-        assert_eq!(port_range("443").as_deref(), Some("443"));
-        assert!(port_range("9-8").is_none() && port_range("70000").is_none() && port_range("a").is_none());
     }
 }

@@ -57,7 +57,7 @@ export component DestPill inherits Rectangle {
     in property <bool> down;
     property <color> fg: root.bad ? Theme.bad : Theme.fluent ? Theme.text : root.on ? Theme.on-soft : Theme.text;
     property <color> base: root.bad ? Theme.bad-soft : root.on ? Theme.soft : Theme.sel;
-    height: Theme.fluent ? 30px : 32px;
+    height: 32px;
     border-radius: Theme.fluent ? Theme.radius : 16px;
     background: Theme.fluent ? transparent : root.down ? root.base.mix(root.fg, 0.86) : root.hot ? root.base.mix(root.fg, 0.93) : root.base;
     animate background { duration: Motion.short; easing: Motion.fade; }
@@ -78,15 +78,15 @@ export component RestCard inherits Press {
     label: root.r.title + ", " + root.r.value;
     height: 72px;
     ring: root.border-radius;
-    border-radius: Theme.fluent ? Theme.radius : 28px;
-    border-width: Theme.fluent ? 1px : 0px;
+    border-radius: Theme.section;
+    border-width: Theme.fluent ? Theme.hair : 0px;
     border-color: Theme.line;
-    background: Theme.fluent ? (root.hot ? Theme.tile-hot : Theme.tile) : root.down ? Theme.soft.mix(Theme.on-soft, 0.88) : root.hot ? Theme.soft.mix(Theme.on-soft, 0.94) : Theme.soft;
+    background: Theme.fluent ? (root.down ? Theme.tile-down : root.hot ? Theme.tile-hot : Theme.tile) : root.down ? Theme.soft.mix(Theme.on-soft, 0.88) : root.hot ? Theme.soft.mix(Theme.on-soft, 0.94) : Theme.soft;
     animate background { duration: Motion.short; easing: Motion.fade; }
     HorizontalLayout {
         padding-left: Theme.fluent ? 16px : 22px;
         padding-right: Theme.fluent ? 16px : 20px;
-        spacing: Theme.fluent ? 16px : 18px;
+        spacing: Theme.fluent ? 20px : 18px;
         VerticalLayout { alignment: center; Glyph { size: Theme.fluent ? 20px : 24px; text: root.r.icon; filled: true; tint: Theme.fluent ? Theme.accent : root.fg; } }
         VerticalLayout {
             alignment: center;
@@ -95,7 +95,7 @@ export component RestCard inherits Press {
             T { text: root.r.title; font-size: 12px; color: Theme.fluent ? Theme.text2 : root.fg; min-width: 0px; }
             T { text: root.r.value; font-size: Theme.fluent ? 14px : 16px; font-weight: 600; color: root.fg; min-width: 0px; }
         }
-        VerticalLayout { alignment: center; Icon { size: Theme.fluent ? 12px : 20px; text: Icons.expand-more; color: root.fg; } }
+        VerticalLayout { alignment: center; Icon { size: Theme.fluent ? 13px : 20px; text: Icons.expand-more; color: root.fg; } }
     }
 }
 
@@ -103,7 +103,7 @@ export component Tiles inherits Rectangle {
     in property <Row> r;
     in property <bool> raised;
     callback picked(string);
-    property <length> gap: Theme.fluent ? 4px : 8px;
+    property <length> gap: Theme.fluent ? 4px : Theme.gap;
     property <length> cell: (root.width + root.gap) / root.r.opts.length - root.gap;
     height: Theme.fluent ? 76px : 96px;
     for o[i] in root.r.opts: one := Press {
@@ -112,9 +112,12 @@ export component Tiles inherits Rectangle {
         width: root.cell;
         height: parent.height;
         label: o.text;
-        ring: self.border-radius;
-        border-radius: Theme.fluent ? Theme.radius : 16px;
-        border-width: o.on ? 2px : Theme.fluent ? 1px : 0px;
+        ring: Theme.section;
+        border-top-left-radius: Theme.fluent || i == 0 ? Theme.section : Theme.inner;
+        border-bottom-left-radius: self.border-top-left-radius;
+        border-top-right-radius: Theme.fluent || i == root.r.opts.length - 1 ? Theme.section : Theme.inner;
+        border-bottom-right-radius: self.border-top-right-radius;
+        border-width: o.on ? 2px : Theme.fluent ? Theme.hair : 0px;
         border-color: o.on ? Theme.accent : Theme.line;
         background: self.down ? Theme.press : !self.hot ? self.base : root.raised && !Theme.fluent ? Theme.chosen : Theme.tile-hot;
         animate background { duration: Motion.short; easing: Motion.fade; }
@@ -154,7 +157,7 @@ export component Empty inherits VerticalLayout {
 export component PaneBar inherits Rectangle {
     in property <Row> r;
     height: 56px;
-    Card { width: 100%; height: 100%; high: true; border-radius: Theme.fluent ? Theme.sheet : 28px; border-width: Theme.fluent ? 1px : 0px; border-color: Theme.line; background: Theme.menu; }
+    Card { width: 100%; height: 100%; high: true; border-radius: Theme.fluent ? Theme.sheet : 28px; border-width: Theme.fluent ? Theme.hair : 0px; border-color: Theme.line; background: Theme.menu; }
     TouchArea { }
     HorizontalLayout {
         padding-left: 14px;

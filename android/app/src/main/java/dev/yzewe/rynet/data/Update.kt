@@ -4,10 +4,13 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import dev.yzewe.rynet.R
+import dev.yzewe.rynet.ui.isTv
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -126,7 +129,7 @@ object Update {
         return conn
     }
 
-    private fun failed(ctx: Context, code: Int) = java.io.IOException(ctx.getString(R.string.settings_update_http, code))
+    private fun failed(ctx: Context, code: Int) = IllegalStateException(ctx.getString(R.string.settings_update_http, code))
 
     private fun fetch(ctx: Context, api: String): String? {
         val conn = open(ctx, api)
@@ -177,7 +180,7 @@ object Update {
             withDeadline(conn, DOWNLOAD_MS) { d ->
                 if (conn.responseCode != 200) throw failed(ctx, conn.responseCode)
                 val total = conn.contentLengthLong.takeIf { it > 0 } ?: release.bytes.takeIf { it > 0 } ?: -1L
-                require(total <= MAX_APK) { ctx.getString(R.string.settings_backup_file_too_large) }
+                require(total <= MAX_APK) { ctx.getString(R.string.settings_update_too_large) }
                 require(release.bytes <= 0 || conn.contentLengthLong <= 0 || conn.contentLengthLong == release.bytes) { ctx.getString(R.string.settings_update_size_mismatch) }
                 var done = 0L
                 d.wrap(conn.inputStream).use { input ->
@@ -189,7 +192,7 @@ object Update {
                             out.write(buf, 0, n)
                             sha.update(buf, 0, n)
                             done += n
-                            require(done <= MAX_APK) { ctx.getString(R.string.settings_backup_file_too_large) }
+                            require(done <= MAX_APK) { ctx.getString(R.string.settings_update_too_large) }
                             onProgress(if (total > 0) done.toFloat() / total else -1f)
                         }
                     }
@@ -217,7 +220,14 @@ object Update {
 
     fun permissionIntent(ctx: Context): Intent = Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
-    fun install(ctx: Context, file: File) {
+    suspend fun install(ctx: Context, file: File) {
+        val compiled = isTv(ctx) && withContext(Dispatchers.IO) {
+            runCatching { CompiledInstall.start(ctx.applicationContext, file) { view(ctx, file) } }.getOrDefault(false)
+        }
+        if (!compiled) view(ctx, file)
+    }
+
+    private fun view(ctx: Context, file: File) {
         val uri = ctx.fileUri(file)
         ctx.startActivity(
             Intent(Intent.ACTION_VIEW)

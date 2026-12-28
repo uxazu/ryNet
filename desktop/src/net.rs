@@ -14,6 +14,7 @@ fn agent(secs: u64, proxy: Option<i64>) -> ureq::Agent {
     });
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(secs)))
+        .timeout_connect(Some(Duration::from_secs(15)))
         .http_status_as_error(false)
         .user_agent(platform::agent())
         .proxy(proxy.and_then(|p| ureq::Proxy::new(&format!("http://127.0.0.1:{p}")).ok()))
@@ -29,8 +30,47 @@ pub fn get(url: &str, limit: u64, secs: u64, proxy: Option<i64>) -> Option<Vec<u
     r.body_mut().with_config().limit(limit).read_to_vec().ok()
 }
 
-pub fn post(url: &str, headers: &[(&str, &str)], body: &[u8], secs: u64) -> Option<u16> {
-    let mut q = agent(secs, None).post(url);
+pub fn through_vpn<T>(proxy: Option<i64>, ask: impl Fn(Option<i64>) -> Option<T>) -> Option<T> {
+    proxy.and_then(|p| ask(Some(p))).or_else(|| ask(None))
+}
+
+pub fn save(url: &str, to: &std::path::Path, limit: u64, proxy: Option<i64>, progress: impl Fn(i32)) -> Result<(), String> {
+    use std::io::{Read, Write};
+    let offline = |_| t("проверьте интернет", "check the internet");
+    let big = || t("файл слишком большой", "the file is too large");
+    let mut r = agent(1800, proxy).get(url).call().map_err(offline)?;
+    let code = r.status().as_u16();
+    if code != 200 {
+        return Err(t("сайт ответил %1", "the site returned %1").replace("%1", &code.to_string()));
+    }
+    let total = r.body().content_length().unwrap_or(0);
+    if total > limit {
+        return Err(big());
+    }
+    let mut out = std::fs::File::create(to).map_err(|e| e.to_string())?;
+    let mut from = r.body_mut().as_reader();
+    let (mut buf, mut done, mut told) = (vec![0u8; 64 << 10], 0u64, 0);
+    loop {
+        let n = from.read(&mut buf).map_err(|e| offline(ureq::Error::from(e)))?;
+        if n == 0 {
+            break;
+        }
+        out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+        done += n as u64;
+        if done > limit {
+            return Err(big());
+        }
+        let at = (done * 100).checked_div(total).unwrap_or(0) as i32;
+        if at != told {
+            told = at;
+            progress(at);
+        }
+    }
+    out.sync_all().map_err(|e| e.to_string())
+}
+
+pub fn post(url: &str, headers: &[(&str, &str)], body: &[u8], secs: u64, proxy: Option<i64>) -> Option<u16> {
+    let mut q = agent(secs, proxy).post(url);
     for (k, v) in headers {
         q = q.header(*k, *v);
     }
@@ -54,8 +94,30 @@ pub fn parse_ip(body: &[u8]) -> Option<(String, String)> {
     Some((found, country.unwrap_or_default().to_uppercase()))
 }
 
+fn check_url(url: &str) -> &str {
+    if url.is_empty() { endpoints::IP_CHECK } else { url }
+}
+
+pub fn check_hosts(url: &str) -> Vec<String> {
+    let host = |u: &str| {
+        let rest = u.split_once("://").map_or(u, |x| x.1);
+        let host = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?;
+        let host = host.rsplit_once(':').filter(|x| x.1.bytes().all(|b| b.is_ascii_digit())).map_or(host, |x| x.0);
+        (host.contains('.') && host.parse::<std::net::IpAddr>().is_err()).then(|| host.to_ascii_lowercase())
+    };
+    [check_url(url), endpoints::IP_TRACE].into_iter().filter_map(host).collect()
+}
+
+#[cfg(test)]
+#[test]
+fn check_hosts_are_names_only() {
+    assert_eq!(check_hosts(""), ["ipwho.is", "one.one.one.one"]);
+    assert_eq!(check_hosts("https://user@IP.example.com:8443/x?y=1"), ["ip.example.com", "one.one.one.one"]);
+    assert_eq!(check_hosts("http://1.2.3.4/"), ["one.one.one.one"]);
+}
+
 pub fn exit_ip(url: &str, proxy: Option<i64>) -> Option<(String, String)> {
-    let url = if url.is_empty() { endpoints::IP_CHECK } else { url };
+    let url = check_url(url);
     if let Some(got) = get(url, 16 << 10, 8, proxy).and_then(|b| parse_ip(&b)) {
         return Some(got);
     }
@@ -179,13 +241,18 @@ mod sys {
             a.nl_family = libc::AF_NETLINK as u16;
             a.nl_groups = (libc::RTMGRP_LINK | libc::RTMGRP_IPV4_ROUTE) as u32;
             if libc::bind(fd, (&raw const a).cast(), size_of_val(&a) as u32) != 0 {
+                libc::close(fd);
                 return;
             }
             let mut last = current();
             let mut b = [0u8; 16384];
             loop {
-                if libc::recv(fd, b.as_mut_ptr().cast(), b.len(), 0) < 0 && *libc::__errno_location() != libc::ENOBUFS {
-                    return;
+                if libc::recv(fd, b.as_mut_ptr().cast(), b.len(), 0) < 0 {
+                    match *libc::__errno_location() {
+                        libc::EINTR => continue,
+                        libc::ENOBUFS => {}
+                        _ => break,
+                    }
                 }
                 std::thread::sleep(std::time::Duration::from_millis(400));
                 while libc::recv(fd, b.as_mut_ptr().cast(), b.len(), libc::MSG_DONTWAIT) > 0 {}
@@ -197,6 +264,7 @@ mod sys {
                     last = now;
                 }
             }
+            libc::close(fd);
         });
     }
 }
@@ -220,7 +288,7 @@ mod sys {
         }
     }
 
-    fn adapters() -> Vec<(String, Medium, bool, Vec<Ipv4Addr>)> {
+    fn adapters() -> Vec<(String, Medium, bool, Vec<Ipv4Addr>, u32)> {
         let mut out = Vec::new();
         let mut len = 32u32 << 10;
         let mut b = vec![0u64; len as usize / 8];
@@ -252,7 +320,7 @@ mod sys {
                     n += 1;
                 }
                 let name = String::from_utf16_lossy(std::slice::from_raw_parts(a.FriendlyName, n));
-                out.push((name, medium_of(a.IfType), !a.FirstGatewayAddress.is_null(), ips));
+                out.push((name, medium_of(a.IfType), !a.FirstGatewayAddress.is_null(), ips, a.Ipv4Metric));
             }
         }
         out.retain(|a| !a.0.to_lowercase().starts_with("rynet"));
@@ -260,7 +328,7 @@ mod sys {
     }
 
     pub fn current() -> (String, Medium) {
-        adapters().into_iter().find(|a| a.2).map(|a| (a.0, a.1)).unwrap_or_default()
+        adapters().into_iter().filter(|a| a.2).min_by_key(|a| a.4).map(|a| (a.0, a.1)).unwrap_or_default()
     }
 
     pub fn metered() -> bool {
@@ -270,7 +338,7 @@ mod sys {
 
     pub fn lan_ip() -> String {
         let mut best = (0, String::new());
-        for (_, medium, gate, ips) in adapters() {
+        for (_, medium, gate, ips, _) in adapters() {
             for ip in ips.iter().filter(|ip| ip.is_private()) {
                 let rank = gate as i32 * 2 + (medium != Medium::Unknown) as i32 + 1;
                 if rank > best.0 {
@@ -333,3 +401,51 @@ mod sys {
 }
 
 pub use sys::{current, lan_ip, metered, watch};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn asks_past_the_vpn_only_when_it_fails() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let ask = |works: bool| {
+            let asked = &asked;
+            move |p: Option<i64>| {
+                asked.borrow_mut().push(p);
+                (works || p.is_none()).then_some(1)
+            }
+        };
+        assert_eq!(through_vpn(Some(10808), ask(true)), Some(1));
+        assert_eq!(asked.take(), [Some(10808)]);
+        assert_eq!(through_vpn(Some(10808), ask(false)), Some(1));
+        assert_eq!(asked.take(), [Some(10808), None]);
+        assert_eq!(through_vpn(None, ask(false)), Some(1));
+        assert_eq!(asked.take(), [None]);
+    }
+
+    #[test]
+    fn saves_a_file() {
+        use std::io::{Read, Write};
+        let hub = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", hub.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for s in hub.incoming().flatten() {
+                let (mut s, mut buf) = (s, [0u8; 2048]);
+                let n = s.read(&mut buf).unwrap_or(0);
+                let head = if buf[..n].starts_with(b"GET /gone") { "404 Not Found" } else { "200 OK" };
+                let _ = write!(s, "HTTP/1.1 {head}\r\nContent-Length: 200000\r\nConnection: close\r\n\r\n");
+                let _ = s.write_all(&vec![7u8; 200_000]);
+            }
+        });
+        let to = std::env::temp_dir().join(format!("rynet-save-{}", std::process::id()));
+        let told = std::cell::RefCell::new(Vec::new());
+        assert_eq!(save(&format!("{base}/a"), &to, 1 << 20, None, |at| told.borrow_mut().push(at)), Ok(()));
+        assert_eq!(std::fs::read(&to).unwrap(), vec![7u8; 200_000]);
+        assert_eq!(told.borrow().last(), Some(&100));
+        assert!(told.borrow().is_sorted());
+        assert!(save(&format!("{base}/a"), &to, 1000, None, |_| {}).is_err());
+        assert!(save(&format!("{base}/gone"), &to, 1 << 20, None, |_| {}).unwrap_err().contains("404"));
+        let _ = std::fs::remove_file(&to);
+    }
+}

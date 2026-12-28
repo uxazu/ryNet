@@ -1,18 +1,16 @@
 package dev.yzewe.rynet.ui
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalView
 import dev.yzewe.rynet.data.Settings
+import kotlin.math.abs
 
 class Notices(private val dismissed: List<String>, private val onDismiss: (String) -> Unit) {
     fun hidden(scope: String, text: String) = Settings.noticeKey(scope, text) in dismissed
@@ -31,10 +29,16 @@ fun SwipeAway(scope: String, text: String, modifier: Modifier = Modifier, conten
         return
     }
     val state = rememberSwipeToDismissBoxState()
-    LaunchedEffect(state.currentValue) {
-        if (state.currentValue != SwipeToDismissBoxValue.Settled) notices.dismiss(scope, text)
-    }
-    AnimatedVisibility(!notices.hidden(scope, text), modifier, exit = shrinkVertically(spring(1f, 500f)) + fadeOut()) {
-        SwipeToDismissBox(state, backgroundContent = {}) { content() }
+    val view = LocalView.current
+    SwipeToDismissBox(
+        state,
+        backgroundContent = {},
+        modifier = modifier,
+        onDismiss = {
+            view.haptic(Haptic.Confirm)
+            notices.dismiss(scope, text)
+        }
+    ) {
+        Box(Modifier.graphicsLayer { alpha = 1f - (abs(runCatching { state.requireOffset() }.getOrDefault(0f)) / size.width).coerceIn(0f, 1f) }) { content() }
     }
 }

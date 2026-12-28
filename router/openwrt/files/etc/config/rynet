@@ -1,0 +1,7 @@
+config rynet 'main'
+	option enabled '1'
+	# panel address in the LAN; empty: .10 or the next free one
+	option address ''
+	# panel password, from 8 characters; empty: the panel asks for one
+	option password ''
+	option config '/etc/rynet/router.json'

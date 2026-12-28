@@ -6,10 +6,12 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.service.quicksettings.TileService
 import android.widget.RemoteViews
 import dev.yzewe.rynet.R
 import dev.yzewe.rynet.data.AppIcon
+import dev.yzewe.rynet.data.Profile
 import dev.yzewe.rynet.data.Settings
 import dev.yzewe.rynet.data.Status
 import dev.yzewe.rynet.data.Subs
@@ -51,18 +53,21 @@ open class ToggleWidget : AppWidgetProvider() {
                 R.id.widget_title,
                 ctx.getString(
                     when {
+                        s.blocked -> R.string.notif_blocked
+                        s.failing -> R.string.notif_server_down
                         on -> R.string.status_on
                         busy -> R.string.status_connecting
+                        s.status == Status.Error -> R.string.status_error
                         else -> R.string.status_off
                     }
                 )
             )
-            val server = (s.profile ?: Subs.selection(ctx)?.profile).orEmpty()
+            val server = Profile.label((s.profile ?: Subs.selection(ctx)?.profile).orEmpty())
             v.setTextViewText(R.id.widget_subtitle, server)
-            v.setTextColor(R.id.widget_title, ctx.getColor(if (on) R.color.widget_on_fg else R.color.widget_off_fg))
-            v.setTextColor(R.id.widget_subtitle, ctx.getColor(if (on) R.color.widget_on_fg2 else R.color.widget_off_fg2))
+            v.paint(ctx, R.id.widget_title, "setTextColor", if (on) R.color.widget_on_fg else R.color.widget_off_fg)
+            v.paint(ctx, R.id.widget_subtitle, "setTextColor", if (on) R.color.widget_on_fg2 else R.color.widget_off_fg2)
             v.setImageViewResource(R.id.widget_icon, AppIcon.notif(ctx))
-            v.setInt(R.id.widget_icon, "setColorFilter", ctx.getColor(if (on) R.color.widget_badge_on_fg else R.color.widget_badge_off_fg))
+            v.paint(ctx, R.id.widget_icon, "setColorFilter", if (on) R.color.widget_badge_on_fg else R.color.widget_badge_off_fg)
             val needsApp = !on && !busy && (Subs.selection(ctx) == null || !Settings.load(ctx).proxyMode && !RynetService.allowed(ctx))
             val click = if (needsApp) {
                 PendingIntent.getActivity(ctx, 0, Intent(ctx, HomeActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -77,6 +82,9 @@ open class ToggleWidget : AppWidgetProvider() {
             v.setOnClickPendingIntent(R.id.widget_root, click)
             return v
         }
+
+        private fun RemoteViews.paint(ctx: Context, view: Int, method: String, color: Int) =
+            if (Build.VERSION.SDK_INT >= 31) setColor(view, method, color) else setInt(view, method, ctx.getColor(color))
 
         fun refresh(ctx: Context) {
             val mgr = AppWidgetManager.getInstance(ctx) ?: return

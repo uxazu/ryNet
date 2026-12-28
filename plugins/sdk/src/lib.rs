@@ -216,6 +216,20 @@ pub struct Config {
     pub global: Value,
     pub server: Option<(String, u16)>,
     pub transport: bool,
+    pub subscription: Option<Subscription>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Subscription {
+    pub url: String,
+    pub title: Option<String>,
+    pub text: String,
+}
+
+impl Subscription {
+    pub fn links(&self) -> Vec<String> {
+        self.text.lines().map(str::trim).filter(|l| !l.starts_with('#') && l.contains("://")).map(String::from).collect()
+    }
 }
 
 impl Config {
@@ -230,6 +244,10 @@ impl Config {
             global: v.get("global").cloned().unwrap_or(Value::Null),
             server: v.get("server").and_then(|s| Some((s["address"].as_str()?.to_string(), s["port"].as_u64()? as u16))),
             transport: v["transport"].as_bool().unwrap_or(false),
+            subscription: v.get("subscription").and_then(Value::as_object).map(|s| {
+                let text = |k: &str| s.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+                Subscription { url: text("url"), title: Some(text("title")).filter(|t| !t.is_empty()), text: text("text") }
+            }),
         })
     }
 

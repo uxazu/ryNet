@@ -32,6 +32,7 @@ import dev.yzewe.rynet.data.ServerView
 import dev.yzewe.rynet.data.Settings
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -55,20 +56,20 @@ class RemoteTest {
     }
 
     @Test fun backMovesIntoSettingsAndSelectsCategory() {
-        var opened: SettingsPage? = null
+        var opened = false
         rule.mainClock.autoAdvance = false
         rule.setContent {
             LocalInputModeManager.current.requestInputMode(InputMode.Keyboard)
-            RynetTheme(false) { Surface { SettingsScreen("1", onPage = { opened = it }, onDiag = {}, onBack = {}) } }
+            RynetTheme(false) { Surface { SettingsScreen("1", onRoutes = { opened = true }, onPage = {}, onAbout = {}, onBack = {}) } }
         }
         rule.mainClock.advanceTimeBy(1600)
         rule.onNodeWithContentDescription(ctx.getString(R.string.settings_back)).performSemanticsAction(SemanticsActions.RequestFocus)
         rule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
-        rule.onNodeWithText(ctx.getString(SettingsPage.Network.title)).assertIsFocused()
+        rule.onNodeWithText(ctx.getString(R.string.routes_title)).assertIsFocused()
         rule.mainClock.advanceTimeBy(500)
         capture("remote_settings_focused")
         rule.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
-        rule.runOnIdle { assertEquals(SettingsPage.Network, opened) }
+        rule.runOnIdle { assertTrue(opened) }
     }
 
     @Test fun backMovesIntoSettingsPage() {
@@ -76,7 +77,7 @@ class RemoteTest {
         rule.mainClock.autoAdvance = false
         rule.setContent {
             LocalInputModeManager.current.requestInputMode(InputMode.Keyboard)
-            RynetTheme(false) { Surface { SettingsPageScreen(SettingsPage.Servers, settings, "", { settings = it }, {}, {}) } }
+            RynetTheme(false) { Surface { SettingsPageScreen(SettingsPage.Servers, settings, "", { settings = it }, {}) } }
         }
         rule.mainClock.advanceTimeBy(1600)
         rule.onNodeWithContentDescription(ctx.getString(R.string.settings_back)).performSemanticsAction(SemanticsActions.RequestFocus)

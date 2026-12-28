@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,13 +22,12 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -55,6 +55,7 @@ import kotlinx.coroutines.withContext
 private const val POLL_MS = 1500L
 private const val APPS_MAX = 5
 private const val INTO_MAX = 12
+private const val CLIMB_MS = 380L
 
 private fun browsers(ctx: Context): Set<String> {
     val open = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE)
@@ -74,46 +75,74 @@ fun TrafficScreen(settings: Settings, onChange: (Settings) -> Unit, onBack: () -
     val servers = remember(now) { Routes.servers(now.routes).entries.associate { (list, tag) -> tag to list } }
     var flows by remember { mutableStateOf(preview) }
     var on by remember { mutableStateOf(preview != null) }
+    var climber by remember { mutableStateOf<String?>(null) }
+    val list = rememberLazyListState()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     if (preview == null) {
-        LaunchedEffect(lifecycle) {
+        LaunchedEffect(lifecycle, now) {
             val web = withContext(Dispatchers.IO) { runCatching { browsers(ctx) }.getOrDefault(emptySet()) }
+            flows?.takeIf { it.isNotEmpty() }?.let { list ->
+                flows = list.map { it.copy(old = true) }
+                delay(POLL_MS)
+            }
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 while (true) {
-                    on = VpnState.load(ctx).status == Status.On
-                    flows = if (on) withContext(Dispatchers.IO) { runCatching { Traffic.group(Traffic.parse(RynetService.traffic(ctx)), web) }.getOrDefault(emptyList()) } else emptyList()
+                    val status = VpnState.load(ctx).status
+                    on = status.active
+                    if (status == Status.On) {
+                        val was = flows.orEmpty()
+                        val found = withContext(Dispatchers.IO) { runCatching { Traffic.group(Traffic.parse(RynetService.traffic(ctx)), web) }.getOrDefault(emptyList()) }
+                        val next = Traffic.order(was, found, list.isScrollInProgress)
+                        climber = Traffic.climber(was, next)
+                        flows = next
+                    } else if (!on || flows == null) {
+                        flows = emptyList()
+                    }
                     delay(POLL_MS)
                 }
             }
         }
     }
+    LaunchedEffect(climber) {
+        delay(CLIMB_MS)
+        climber = null
+    }
+    val past = flows.orEmpty().filter { it.old }.mapNotNull { it.piece }
+    val moved by produceState(emptyMap<Piece, Verdict>(), past, now) { value = withContext(Dispatchers.IO) { verdicts(ctx, now, sel, past) { res.look(it, labels) } } }
     var query by rememberSaveable { mutableStateOf("") }
     var picked by remember { mutableStateOf<Verdict?>(null) }
     val checked by produceState(emptyList<Verdict>(), query, now, apps) { value = withContext(Dispatchers.IO) { check(ctx, now, sel, query, apps) { res.look(it, labels) } } }
-    PageScaffold(stringResource(R.string.traffic_title), onBack = onBack) {
-        item(key = "find") { FindField(query, stringResource(R.string.traffic_find), Modifier.padding(bottom = 12.dp)) { query = it } }
+    PageScaffold(stringResource(R.string.traffic_title), onBack = onBack, list = list) {
+        item(key = "find") { SearchField(query, { query = it }, Modifier.padding(bottom = 12.dp).fillMaxWidth(), stringResource(R.string.traffic_find), MaterialTheme.colorScheme.card) }
         if (query.isNotBlank()) {
             itemsIndexed(checked, key = { _, v -> v.look.pieces[0].value }) { i, v ->
                 val by = if (v.route != null) res.title(v.route, res.looks(v.route.what, labels)) else null
                 TrafficLine(v.look, if (by != null) stringResource(R.string.traffic_by, by) else if (v.rest) stringResource(R.string.traffic_by_rest) else stringResource(R.string.traffic_by_sub), v, i, checked.size) { picked = v }
             }
-            if (checked.isEmpty()) item(key = "nothing") { Hint(stringResource(R.string.routes_found_nothing), stringResource(R.string.traffic_find_text)) }
+            if (checked.isEmpty()) item(key = "nothing") { EmptyPage(Glyph.Search, stringResource(R.string.routes_found_nothing), stringResource(R.string.traffic_find_text), top = 48.dp) }
             return@PageScaffold
         }
-        val list = flows ?: return@PageScaffold
-        if (list.isEmpty()) {
-            item(key = "empty") { if (on) Hint(stringResource(R.string.traffic_empty), stringResource(R.string.traffic_empty_text)) else Hint(stringResource(R.string.traffic_off_title), stringResource(R.string.traffic_off_text)) }
+        val rows = flows
+        if (rows == null) {
+            item(key = "loading") { LateLoading() }
+            return@PageScaffold
         }
-        itemsIndexed(list, key = { _, f -> "${f.app}|${f.host}|${f.to}" }) { i, f ->
+        if (rows.isEmpty()) {
+            item(key = "empty") { EmptyPage(Glyph.Pulse, stringResource(if (on) R.string.traffic_empty else R.string.traffic_off_title), stringResource(if (on) R.string.traffic_empty_text else R.string.traffic_off_text), top = 48.dp) }
+        }
+        itemsIndexed(rows, key = { _, f -> f.key }) { i, f ->
             val piece = f.piece
             val look = piece?.let { res.look(it, labels) } ?: Named(f.host, emptyList())
-            val server = servers[f.to]
-            val action = if (server != null) RuleAction.Server else RuleAction.of(f.to) ?: RuleAction.Proxy
-            val note = listOfNotNull(bytes(res, f.bytes).takeIf { f.bytes >= 1024 }, f.app.takeIf { it.isNotEmpty() && f.host.isNotEmpty() }?.let { labels[it] ?: it }).joinToString(" · ").ifEmpty { null }
-            val v = Verdict(look, action, server.orEmpty(), null, false)
-            TrafficLine(look, note, v, i, list.size, Modifier.animateItem()) { if (piece != null) picked = v }
+            fun way(to: String) = if (to in servers) RuleAction.Server else RuleAction.of(to) ?: RuleAction.Proxy
+            val part = f.also.map(::way).minus(way(f.to)).firstOrNull()?.let { a ->
+                if (a == RuleAction.Block) stringResource(R.string.traffic_part_block) else stringResource(R.string.traffic_part, stringResource(a.title).replaceFirstChar { it.lowercase() })
+            }
+            val note = listOfNotNull(bytes(res, f.bytes).takeIf { f.bytes >= 1024 }, f.app.takeIf { it.isNotEmpty() && f.host.isNotEmpty() }?.let { labels[it] ?: it }, part).joinToString(" · ").ifEmpty { null }
+            val v = moved[piece]?.takeIf { f.old } ?: Verdict(look, way(f.to), servers[f.to].orEmpty(), null, false)
+            val climbs = f.key == climber
+            TrafficLine(look, note, v, i, rows.size, Modifier.animateItem(fadeInSpec = Springs.effects(), placementSpec = Springs.spatial(), fadeOutSpec = Springs.effects()).zIndex(if (climbs) 1f else 0f), climbs) { if (piece != null) picked = v }
         }
-        if (now.directApps().isNotEmpty() && list.isNotEmpty()) {
+        if ((now.directApps().isNotEmpty() || now.vpnOnlyApps().isNotEmpty()) && rows.isNotEmpty()) {
             item(key = "direct") { Text(stringResource(R.string.traffic_direct_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 12.dp)) }
         }
     }
@@ -125,12 +154,16 @@ private fun check(ctx: Context, s: Settings, sel: Selection?, query: String, app
     if (q.isEmpty()) return emptyList()
     val site = Routes.guess(q.substringAfter("://").substringBefore('/'))?.takeIf { it.part == Part.Site || it.part == Part.Net && !it.value.startsWith(Routes.GEOIP) }
     val pieces = listOfNotNull(site) + apps.filter { it.label.contains(q, true) }.sortedBy { it.system }.take(APPS_MAX).map { Piece(Part.App, it.pkg) }
-    if (pieces.isEmpty()) return emptyList()
+    return verdicts(ctx, s, sel, pieces, look).values.toList()
+}
+
+private fun verdicts(ctx: Context, s: Settings, sel: Selection?, pieces: List<Piece>, look: (Piece) -> Named): Map<Piece, Verdict> {
+    if (pieces.isEmpty()) return emptyMap()
     val subscription = RuleCover.subscription(ctx, sel)
     val sources = RuleCover.of(s.routes) + RuleCover.of(s.routing, subscription)
     val found: Map<Piece, CoverSource> = runCatching { RuleCover.find(ctx, s.geoSources, pieces, sources) }.getOrDefault(emptyMap())
     val only = s.vpnOnlyApps()
-    return pieces.map { p ->
+    return pieces.associateWith { p ->
         val by = found[p]
         when {
             p.part == Part.App && only.isNotEmpty() && p.value !in only -> Verdict(look(p), RuleAction.Direct, emptyList(), null, true)
@@ -141,28 +174,19 @@ private fun check(ctx: Context, s: Settings, sel: Selection?, query: String, app
 }
 
 @Composable
-private fun TrafficLine(look: Named, note: String?, v: Verdict, index: Int, count: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Line(index, count, { Mark(look, 40.dp) }, look.name, note, modifier, onClick = onClick) { DestPill(rememberDest(v.action, v.servers), Modifier.widthIn(max = 168.dp)) }
-}
-
-@Composable
-private fun Hint(title: String, text: String) {
-    val c = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, style = PageType.rowTitle, color = c.onSurface, textAlign = TextAlign.Center)
-        Text(text, style = PageType.rowSummary, color = c.onSurfaceVariant, textAlign = TextAlign.Center)
-    }
+private fun TrafficLine(look: Named, note: String?, v: Verdict, index: Int, count: Int, modifier: Modifier = Modifier, held: Boolean = false, onClick: () -> Unit) {
+    Line(index, count, { Mark(look, 40.dp) }, look.name, note, modifier, held = held, onClick = onClick) { DestPill(rememberDest(v.action, v.servers), Modifier.widthIn(max = 168.dp)) }
 }
 
 @Composable
 private fun SendSheet(v: Verdict, settings: Settings, labels: Map<String, String>, onDismiss: () -> Unit, onChange: (Settings) -> Unit) {
     val res = LocalResources.current
-    val old = remember { settings.routes.firstOrNull { it.what == What.of(v.look.pieces) && it.except.size == 0 && it.rows.isEmpty() } }
+    val old = remember { settings.routes.firstOrNull { it.what == What.of(v.look.pieces) && it.except.size == 0 && it.rows.isEmpty() && it.scope.isEmpty() } }
     var chosen by remember { mutableStateOf<Pair<RuleAction, List<Selection>>?>(null) }
     WhereSheet(v.action, v.servers, title = v.look.name, onDismiss = {
         chosen?.let { (action, servers) ->
             val route = (old ?: Route(Routes.newId(), icon = if (v.look.app != null) 4 else 1, what = What.of(v.look.pieces))).copy(action = action, servers = servers, enabled = true)
-            onChange(settings.copy(routes = Routes.put(settings.routes, route)))
+            onChange(settings.copy(routes = listOf(route) + settings.routes.filter { it.id != route.id }))
         }
         onDismiss()
     }, top = { close ->

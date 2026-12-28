@@ -5,6 +5,7 @@ import dev.yzewe.rynet.R
 import dev.yzewe.rynet.core.CaRoots
 import dev.yzewe.rynet.core.Native
 import dev.yzewe.rynet.core.SpeedSink
+import dev.yzewe.rynet.data.Profile
 import dev.yzewe.rynet.data.Selection
 import dev.yzewe.rynet.data.Settings
 import dev.yzewe.rynet.data.SpeedResult
@@ -27,7 +28,7 @@ internal fun RynetService.speedtest(sel: Selection, startId: Int) {
         var shownAt = 0L
         try {
             val file = subFile(sel.sub)
-            val profile = Subs.servers(this, sel.sub).byRemarks(sel.profile) ?: error(getString(R.string.vpn_no_server_named, sel.profile))
+            val profile = Subs.servers(this, sel.sub).byRemarks(sel.profile) ?: error(getString(R.string.vpn_no_server_named, Profile.label(sel.profile)))
             val settings = Settings.load(this)
             if (tunnelUp()) {
                 val hosts = profile.hosts + (Tune.entry(this, settings, sel)?.hosts ?: emptyList())

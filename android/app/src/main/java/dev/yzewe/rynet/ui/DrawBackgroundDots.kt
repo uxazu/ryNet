@@ -1,15 +1,23 @@
 package dev.yzewe.rynet.ui
 
+import android.app.ActivityManager
+import android.app.Application
+import android.app.ApplicationExitInfo
+import android.content.Context
+import android.os.Build
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import dev.yzewe.rynet.data.HomeBg
+import dev.yzewe.rynet.data.Settings
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.sqrt
 
-internal class DotGrid {
+internal class DotGrid(private val corner: Float = 0f, private val hole: Float = 0f) {
     private var key: List<Any>? = null
     var count = 0
         private set
@@ -55,12 +63,13 @@ internal class DotGrid {
         val columns = (width / pitch).toInt()
         val rows = (height / pitch).toInt()
         val start = (width - (columns - 1) * pitch) / 2f
+        val first = if (corner > 0f) (height - (rows - 1) * pitch) / 2f else pitch / 2f
         val n = columns * rows
         val samples = arrayOfNulls<Color>(n)
         val diffs = FloatArray(n)
         var top = 0f
         for (row in 0 until rows) {
-            val y = (row + 0.5f) * pitch
+            val y = first + row * pitch
             val sy = ((y - destinationOffset.y) * sourceSize.height / destinationSize.height).toInt().coerceIn(0, sourceSize.height - 1)
             for (column in 0 until columns) {
                 val x = start + column * pitch
@@ -88,8 +97,10 @@ internal class DotGrid {
                 val s = samples[i]!!
                 val strength = ((diffs[i] / top - 0.12f) / 0.78f).coerceIn(0f, 1f)
                 nx[i] = start + column * pitch
-                ny[i] = (row + 0.5f) * pitch
-                nr[i] = if (strength > 0.04f) pitch * (0.1f + 0.36f * strength) else 0f
+                ny[i] = first + row * pitch
+                val whole = if (strength > 0.04f) pitch * (0.1f + 0.36f * strength) else 0f
+                val fits = minOf(whole, room(nx[i], ny[i], width, height, density))
+                nr[i] = if (fits < whole * 0.75f) 0f else fits
                 na[i] = if (strength > 0.04f) 0.3f + 0.6f * strength else 0f
                 cr[i] = (base.red + (s.red - base.red) * gain).coerceIn(0f, 1f)
                 cg[i] = (base.green + (s.green - base.green) * gain).coerceIn(0f, 1f)
@@ -108,6 +119,17 @@ internal class DotGrid {
         seed = js
         count = n
         distFrom = Offset.Unspecified
+    }
+
+    private fun room(x: Float, y: Float, width: Float, height: Float, density: Float): Float {
+        if (corner <= 0f) return Float.MAX_VALUE
+        val r = corner * density
+        val dx = abs(x - width / 2f)
+        val dy = abs(y - height / 2f)
+        val qx = dx - width / 2f + r
+        val qy = dy - height / 2f + r
+        val edge = r - hypot(maxOf(qx, 0f), maxOf(qy, 0f)) - minOf(maxOf(qx, qy), 0f)
+        return if (hole > 0f) minOf(edge, hypot(dx, dy) - hole * density) else edge
     }
 
     var old: DotGrid? = null
@@ -249,11 +271,33 @@ private class VertexSink : DotSink {
     }
 }
 
-private val batched = android.os.Build.VERSION.SDK_INT >= 29
+private var batched = Build.VERSION.SDK_INT >= 29
+
+private const val CRASH_AT = "crash_at"
+
+private fun drawPrefs(ctx: Context) = ctx.getSharedPreferences("draw", Context.MODE_PRIVATE)
+
+internal fun leaveDotsAfterCrash(app: Application) {
+    if (Build.VERSION.SDK_INT < 30 || Application.getProcessName() != app.packageName) return
+    val last = app.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(app.packageName, 0, 0)
+        .filter { it.reason == ApplicationExitInfo.REASON_CRASH_NATIVE && it.processName == app.packageName }
+        .maxOfOrNull { it.timestamp } ?: return
+    val prefs = drawPrefs(app)
+    if (last <= prefs.getLong(CRASH_AT, 0L)) return
+    val settings = Settings.load(app)
+    if (settings.homeBg == HomeBg.Dots) Settings.save(app, settings.copy(homeBg = HomeBg.Smooth))
+    prefs.edit().putLong(CRASH_AT, last).apply()
+}
+
+internal fun pickDotSink(ctx: Context) {
+    if (batched && drawPrefs(ctx).contains(CRASH_AT)) batched = false
+}
+
 private val vertexSink by lazy { VertexSink() }
 private val circleSink = CircleSink(null)
 
 internal fun DotGrid.warm(from: Offset, core: Float, density: Float) {
+    if (!batched) return
     val sink = VertexSink()
     val canvas = android.graphics.Canvas(android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888))
     var t = 0.05f

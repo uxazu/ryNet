@@ -25,7 +25,7 @@ pub struct State {
     install: String,
     worked: i64,
     offset: usize,
-    sent_at: i64,
+    pub sent_at: i64,
     mark: Vec<u8>,
     sends: Vec<i64>,
 }
@@ -186,7 +186,7 @@ fn platform_time() -> (u16, u16) {
     (time, ((y - 1980).max(0) << 9 | mo << 5 | d) as u16)
 }
 
-pub fn send(info: Value) -> bool {
+pub fn send(info: Value, proxy: Option<i64>) -> bool {
     let s = {
         let _held = LOCK.lock();
         state()
@@ -204,7 +204,7 @@ pub fn send(info: Value) -> bool {
         let body = zip(&[("core.log", bytes), ("info.json", &info)]);
         let version = format!("desktop {} ({})", platform::VERSION, if cfg!(windows) { "windows" } else { "linux" });
         let headers = [("Content-Type", "application/zip"), ("X-Rynet-Install", &s.install), ("X-Rynet-Version", &version)];
-        match net::post(&format!("{API}/v1/reports"), &headers, &body, 60) {
+        match net::through_vpn(proxy, |p| net::post(&format!("{API}/v1/reports"), &headers, &body, 60, p)) {
             Some(201) => {
                 let now = now_ms();
                 next.sent_at = now;

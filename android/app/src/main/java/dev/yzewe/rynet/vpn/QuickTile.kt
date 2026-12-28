@@ -12,6 +12,7 @@ import android.service.quicksettings.TileService
 import androidx.core.content.ContextCompat
 import dev.yzewe.rynet.R
 import dev.yzewe.rynet.data.AppIcon
+import dev.yzewe.rynet.data.Profile
 import dev.yzewe.rynet.data.Status
 import dev.yzewe.rynet.data.Subs
 import dev.yzewe.rynet.data.VpnState
@@ -81,10 +82,12 @@ open class QuickTile : TileService() {
             else -> Tile.STATE_INACTIVE
         }
         if (Build.VERSION.SDK_INT >= 29) {
-            tile.subtitle = when (state.status) {
-                Status.Connecting -> getString(R.string.status_connecting)
-                Status.Error -> getString(R.string.status_error)
-                else -> state.profile ?: Subs.selection(this)?.profile
+            tile.subtitle = when {
+                state.blocked -> getString(R.string.notif_blocked)
+                state.failing -> getString(R.string.notif_server_down)
+                state.status == Status.Connecting -> getString(R.string.status_connecting)
+                state.status == Status.Error -> getString(R.string.status_error)
+                else -> (state.profile ?: Subs.selection(this)?.profile)?.let(Profile::label)
             }
         }
         tile.updateTile()

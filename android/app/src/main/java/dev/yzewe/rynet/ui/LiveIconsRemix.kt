@@ -37,13 +37,13 @@ internal fun wave(time: Float, delay: Float, length: Float, depth: Float): Float
 
 private val lines = HashMap<androidx.compose.ui.graphics.vector.ImageVector, List<Path>>()
 
-private fun lineOf(icon: androidx.compose.ui.graphics.vector.ImageVector): List<Path> = lines.getOrPut(icon) { icon.subpaths() }
+internal fun lineOf(icon: androidx.compose.ui.graphics.vector.ImageVector): List<Path> = lines.getOrPut(icon) { icon.subpaths() }
 
 private val joins = HashMap<String, Path>()
 
-private fun joined(key: String, parts: () -> List<Path>): Path = joins.getOrPut(key) { Path().apply { parts().forEach { addPath(it) } } }
+internal fun joined(key: String, parts: () -> List<Path>): Path = joins.getOrPut(key) { Path().apply { parts().forEach { addPath(it) } } }
 
-private fun whole(icon: androidx.compose.ui.graphics.vector.ImageVector): Path = joined(icon.hashCode().toString()) { lineOf(icon) }
+internal fun whole(icon: androidx.compose.ui.graphics.vector.ImageVector): Path = joined(icon.hashCode().toString()) { lineOf(icon) }
 
 private fun DrawScope.innerStroke(shape: Path, tint: Color, fill: Float, w: Float = 2f) {
     clipPath(shape) { drawPath(shape, tint, style = Stroke(2f * w + fill * 22f, join = StrokeJoin.Round)) }
@@ -96,14 +96,14 @@ internal val PowerLive = Live(
 internal val AwakeLive = Live(
     toggle = { on, p ->
         if (on) {
-            launch { p.fill.animateTo(1f, tween(460, easing = Decel)) }
+            launch { p.fill.animateTo(1f, tween(440, easing = FastOutSlowInEasing)) }
             launch {
                 delay(360)
                 p.e.play(380)
             }
             p.d.dip(-0.08f, ms = 90, damping = 0.35f, stiffness = 480f)
         } else {
-            launch { p.fill.animateTo(0f, tween(260, easing = Accel)) }
+            launch { p.fill.animateTo(0f, tween(300, easing = FastOutSlowInEasing)) }
             p.d.dip(0.06f, ms = 100, damping = 0.45f, stiffness = 420f)
         }
     },
@@ -299,12 +299,11 @@ internal val LinkLive = Live(
         val parts = lineOf(Glyph.Link)
         if (parts.size < 3) return@Live
         val f = p.fill.value
-        burst(tint, Offset(12f, 12f), p.c.value, 5.2f, 6.8f, floatArrayOf(-80f, -10f, 100f, 170f), length = 1.4f)
+        burst(tint, Offset(12f, 12f), p.c.value, 7.4f, 9.4f, floatArrayOf(-150f, -120f, 30f, 60f), length = 1.6f)
         val apart = (1f - f).coerceAtLeast(-1f) * 1.1f - 1f * p.press.value
-        val fade = if (f < 0f) (0.35f + 0.65f * (1f + f / 1.4f)).coerceIn(0f, 1f) else 1f
         val ux = 0.7071f * apart
-        translate(ux, -ux) { rotate(-p.a.value * 0.1f, Offset(15f, 9f)) { drawPath(parts[0], tint, alpha = fade) } }
-        translate(-ux, ux) { rotate(-p.a.value * 0.1f, Offset(9f, 15f)) { drawPath(parts[1], tint, alpha = fade) } }
+        translate(ux, -ux) { rotate(-p.a.value * 0.1f, Offset(15f, 9f)) { drawPath(parts[0], tint) } }
+        translate(-ux, ux) { rotate(-p.a.value * 0.1f, Offset(9f, 15f)) { drawPath(parts[1], tint) } }
         val bar = f.coerceIn(0f, 1.15f)
         if (bar > 0.08f) {
             withTransform({
@@ -422,8 +421,7 @@ internal val LockLive = Live(
             layer {
                 drawPath(LockShape.body, tint, style = Stroke(2f * (2f + f * 6f), join = StrokeJoin.Round))
                 keepInside(LockShape.body)
-                drawRect(tint, Offset(11f, 14f), Size(2f, 4f))
-                if (f > 0f) drawRect(Black, Offset(12f - f, 16f - 2f * f), Size(2f * f, 4f * f), blendMode = BlendMode.DstOut)
+                drawRect(tint, Offset(11f, 14f), Size(2f, 4f), blendMode = BlendMode.Xor)
             }
         }
     }
@@ -494,7 +492,7 @@ internal val PulseLive = Live(
             val w = p.a.value
             val n = PulseX.size
             val ys = FloatArray(n) {
-                val bump = if (w > 0f && w < 1f) 0.9f * hump(((w - it * 0.12f) / 0.5f).coerceIn(0f, 1f)) else 0f
+                val bump = if (w > 0f && w < 1f) 0.3f * hump(((w - it * 0.12f) / 0.5f).coerceIn(0f, 1f)) else 0f
                 12f + (PulseY[it] - 12f) * (base + bump)
             }
             val line = Path().apply {
@@ -544,7 +542,7 @@ internal val UploadLive = Live(
     }
 )
 
-private suspend fun launchArrow(p: Parts) = coroutineScope {
+internal suspend fun launchArrow(p: Parts) = coroutineScope {
     launch { p.a.animateTo(1.2f, tween(90, easing = Decel)) }
     p.e.animateTo(-0.14f, tween(90, easing = Decel))
     launch { p.e.animateTo(0.1f, tween(100)) }
@@ -690,7 +688,7 @@ internal val SpeedLive = Live(
             launch { p.fill.animateTo(1f, tween(380, easing = Decel)) }
             launch {
                 delay(260)
-                p.b.dip(0.1f, ms = 80, damping = 0.4f, stiffness = 500f)
+                p.b.dip(0.04f, ms = 80, damping = 0.5f, stiffness = 500f)
             }
             p.a.animateTo(0f, spring(dampingRatio = 0.34f, stiffness = 300f))
         } else {
@@ -798,38 +796,9 @@ private suspend fun swapPlaces(p: Parts) = coroutineScope {
     p.b.snapTo(0f)
 }
 
-private val PaletteDots = listOf(Offset(7.5f, 10.5f), Offset(12f, 7.5f), Offset(16.5f, 10.5f))
-
-internal val PaletteLive = Live(
-    toggle = { _, _ -> },
-    tap = { p ->
-        launch { p.e.kick(-260f, damping = 0.4f, stiffness = 380f) }
-        for ((i, ch) in listOf(p.a, p.b, p.c).withIndex()) {
-            launch {
-                delay(i * 70L)
-                ch.play(380)
-            }
-        }
-    },
-    draw = { p, tint ->
-        val glow = floatArrayOf(p.a.value, p.b.value, p.c.value)
-        rotate(-24f * p.press.value + p.e.value, Offset(12f, 13f)) {
-            drawPath(whole(Glyph.Palette), tint)
-            for (i in 0..2) {
-                val g = hump(glow[i])
-                if (g > 0f) drawCircle(tint, 1.5f + 1.4f * g, PaletteDots[i], alpha = g)
-            }
-        }
-    }
-)
-
 internal val GlobeLive = Live(
-    toggle = { _, _ -> },
-    tap = { p ->
-        p.a.snapTo(0f)
-        p.a.animateTo(1f, spring(dampingRatio = 0.7f, stiffness = 90f))
-        p.a.snapTo(0f)
-    },
+    toggle = { on, p -> spin(p, if (on) 90f else 160f) },
+    tap = { p -> spin(p, 90f) },
     draw = { p, tint ->
         val k = 1f - 0.12f * p.press.value
         val c = Offset(12f, 12f)
@@ -849,6 +818,12 @@ internal val GlobeLive = Live(
         }
     }
 )
+
+private suspend fun spin(p: Parts, stiffness: Float) {
+    p.a.snapTo(0f)
+    p.a.animateTo(1f, spring(dampingRatio = 0.7f, stiffness = stiffness))
+    p.a.snapTo(0f)
+}
 
 private val FlagOutline = listOf(
     Offset(5f, 4f),
@@ -910,49 +885,6 @@ internal val FlagLive = Live(
         val still = p.a.value == 0f && p.c.value == 0f && p.press.value == 0f
         val shape = if (still) FlagStill else cloth(p.a.value, p.b.value, p.c.value + 1.2f * p.press.value)
         innerStroke(shape, tint, p.fill.value.coerceIn(0f, 1f))
-    }
-)
-
-internal val WifiLive = Live(
-    toggle = { on, p ->
-        val parts = listOf(p.a, p.b, p.c, p.d)
-        if (on) {
-            coroutineScope { for (ch in parts) launch { ch.animateTo(0.75f, tween(70, easing = Accel)) } }
-            for ((i, ch) in parts.withIndex()) {
-                launch {
-                    delay(i * 70L)
-                    ch.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 480f))
-                }
-            }
-        } else {
-            for ((i, ch) in parts.reversed().withIndex()) {
-                launch {
-                    delay(i * 60L)
-                    ch.dip(0.6f, ms = 110, damping = 0.6f, stiffness = 420f)
-                }
-            }
-        }
-    },
-    tap = { p ->
-        for ((i, ch) in listOf(p.a, p.b, p.c, p.d).withIndex()) {
-            launch {
-                delay(i * 55L)
-                ch.dip(0.35f, ms = 90, damping = 0.45f, stiffness = 480f)
-            }
-        }
-    },
-    draw = { p, tint ->
-        val parts = lineOf(Glyph.Wifi)
-        if (parts.size < 4) return@Live
-        val pivot = Offset(12f, 21f)
-        val k = 1f - 0.1f * p.press.value
-        scale(k, k, pivot) {
-            val hidden = floatArrayOf(p.d.value, p.c.value, p.b.value, p.a.value)
-            for (i in 0..3) {
-                val s = 1f - 0.4f * hidden[i]
-                scale(s, s, pivot) { drawPath(parts[i], tint, alpha = (1f - hidden[i]).coerceIn(0f, 1f)) }
-            }
-        }
     }
 )
 
@@ -1048,36 +980,6 @@ private fun DrawScope.pingArcs(tint: Color, center: Offset, r: Float, width: Flo
     drawArc(tint, 135f, 90f, false, tl, sz, alpha = alpha, style = Stroke(width))
 }
 
-internal val PingLive = Live(
-    toggle = { _, _ -> },
-    tap = { p ->
-        launch { p.a.dip(-0.35f, ms = 70, damping = 0.4f, stiffness = 520f) }
-        for ((i, ch) in listOf(p.b, p.d).withIndex()) {
-            launch {
-                delay(50L + i * 70L)
-                ch.dip(1.3f, ms = 90, damping = 0.42f, stiffness = 460f)
-            }
-        }
-        delay(150)
-        p.c.play(460)
-    },
-    draw = { p, tint ->
-        val parts = lineOf(Glyph.Ping)
-        if (parts.size < 6) return@Live
-        val c = Offset(12f, 10f)
-        val t = p.c.value
-        if (t > 0f && t < 1f) pingArcs(tint, c, 10.2f + 2.4f * easeOut(t), width = 1.6f * (1f - 0.5f * t), alpha = 0.7f * (1f - t))
-        val pull = 0.9f * p.press.value
-        drawPath(parts[5], tint)
-        val s = 1f + p.a.value
-        scale(s, s, c) { drawPath(parts[4], tint) }
-        translate(-p.b.value + pull, 0f) { drawPath(parts[2], tint) }
-        translate(p.b.value - pull, 0f) { drawPath(parts[3], tint) }
-        translate(-p.d.value + pull, 0f) { drawPath(parts[0], tint) }
-        translate(p.d.value - pull, 0f) { drawPath(parts[1], tint) }
-    }
-)
-
 internal val TowerLive = Live(
     toggle = { on, p ->
         if (on) {
@@ -1119,29 +1021,6 @@ internal val TowerLive = Live(
     }
 )
 
-internal val IpCheckLive = Live(
-    toggle = { _, _ -> },
-    tap = { p ->
-        launch {
-            delay(150)
-            p.c.play(460)
-        }
-        p.a.animateTo(-3.2f, tween(130, easing = Decel))
-        p.a.animateTo(0f, tween(120, easing = Accel))
-        launch { p.b.dip(0.16f, ms = 60, damping = 0.35f, stiffness = 520f) }
-    },
-    draw = { p, tint ->
-        val t = p.c.value
-        if (t > 0f && t < 1f) {
-            val w = 3f + 6f * easeOut(t)
-            drawOval(tint, Offset(12f - w, 22f - w * 0.3f), Size(2f * w, w * 0.6f), alpha = 0.6f * (1f - t), style = Stroke(1.4f))
-        }
-        translate(0f, p.a.value + 1.2f * p.press.value) {
-            scale(1f + 0.5f * p.b.value, 1f - p.b.value, Offset(12f, 23f)) { drawPath(whole(Glyph.IpCheck), tint) }
-        }
-    }
-)
-
 internal val RulerLive = Live(
     toggle = { _, _ -> },
     tap = { p ->
@@ -1169,32 +1048,3 @@ internal val RulerLive = Live(
     }
 )
 
-internal val EditLive = Live(
-    toggle = { _, _ -> },
-    tap = { p ->
-        p.a.snapTo(0f)
-        p.a.animateTo(1f, tween(520, easing = FastOutSlowInEasing))
-        launch { p.b.play(360) }
-        p.a.animateTo(0f, spring(dampingRatio = 0.6f, stiffness = 260f))
-    },
-    draw = { p, tint ->
-        val t = p.a.value.coerceIn(0f, 1f)
-        val fade = 1f - p.b.value
-        if (t > 0.02f) {
-            val trail = Path().apply {
-                moveTo(3f, 21f)
-                var x = 3f
-                while (x <= 3f + 9f * t) {
-                    lineTo(x, 21f - 0.9f * sin((x - 3f) * 0.9f))
-                    x += 0.5f
-                }
-            }
-            drawPath(trail, tint, alpha = 0.9f * fade, style = Stroke(1.6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        }
-        val dx = 9f * t
-        val dy = -0.9f * sin(dx * 0.9f) - 1.2f * p.press.value
-        translate(dx, dy) {
-            rotate(-8f * hump(t), Offset(4f, 20f)) { drawPath(whole(Glyph.Edit), tint) }
-        }
-    }
-)

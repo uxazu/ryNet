@@ -1,5 +1,5 @@
 use crate::app::{App, Phase};
-use crate::list::{C, ping_text};
+use crate::list::{C, SEP, ping_text};
 use crate::model::by_remarks;
 use crate::util::*;
 use crate::view::{S, Ui};
@@ -20,9 +20,25 @@ fn sub_shown(app: &App) -> String {
     app.sub_name(&id)
 }
 
-fn place(app: &App) -> String {
-    let name = sub_shown(app);
+fn place(app: &App, split: bool) -> String {
+    if app.phase == Phase::Off && app.pause.on {
+        return crate::pause::about();
+    }
+    let set = &app.settings;
+    if app.phase == Phase::On && set.conn_mode == "proxy" && !set.system_proxy {
+        return t("Локальный прокси 127.0.0.1:%1 (системный выкл)", "Local proxy 127.0.0.1:%1 (system proxy off)")
+            .replace("%1", &set.port.to_string());
+    }
+    let name = if split && !set.chain && !set.auto_select { card(app).name } else { sub_shown(app) };
     if name.chars().count() > 24 { left(&name, 23) + "…" } else { name }
+}
+
+pub fn port_busy(message: &str) -> bool {
+    let low = message.trim().to_lowercase();
+    (low.starts_with("порт ") && low.ends_with(" занят"))
+        || (low.starts_with("port ") && low.ends_with(" is busy"))
+        || low.starts_with("не удалось открыть порт")
+        || low.starts_with("couldn't open port")
 }
 
 pub fn reason(message: &str) -> Reason {
@@ -32,7 +48,7 @@ pub fn reason(message: &str) -> Reason {
     let update = || t("Обновите подписку или выберите другой сервер", "Update the subscription or choose another server");
     let other = || t("Выберите другой сервер", "Choose another server");
     let net = || t("Проверьте интернет или выберите другой сервер", "Check the internet or choose another server");
-    let failed = || t("Не удалось подключиться", "Could not connect");
+    let failed = || t("Не удалось подключиться", "Couldn't connect");
     let made = |title: String, hint: String| {
         let details = if m != title { m.to_string() } else { String::new() };
         Reason { title, hint, details }
@@ -44,10 +60,18 @@ pub fn reason(message: &str) -> Reason {
         let (title, hint) = (t("Сервер не выбран", "No server selected"), t("Выберите сервер в списке", "Choose a server in the list"));
         return Reason { title, hint, details: String::new() };
     }
-    if (low.starts_with("порт ") && low.ends_with(" занят")) || (low.starts_with("port ") && low.ends_with(" is busy")) {
+    if port_busy(m) {
+        let hint = if low.starts_with("не удалось") || low.starts_with("couldn't") {
+            t("Смените порт в настройках", "Change the port in settings")
+        } else {
+            t("Закройте другую программу или смените порт в настройках", "Close the other program or change the port in settings")
+        };
+        return made(before(m, ": ").to_string(), hint);
+    }
+    if m.starts_with("Цепочка:") || m.starts_with("Chain:") {
         return made(
-            m.to_string(),
-            t("Закройте другую программу или смените порт в настройках", "Close the other program or change the port in settings"),
+            t("Цепочка не работает", "The chain isn't working"),
+            t("Выберите другой входной сервер или отключите цепочку", "Choose another entry server or turn off the chain"),
         );
     }
     if has(&["ключ REALITY", "REALITY key"]) {
@@ -62,6 +86,10 @@ pub fn reason(message: &str) -> Reason {
     if has(&[
         "отказал в TLS",
         "не по TLS",
+        "чужим TLS",
+        "Маска не подошла",
+        "foreign TLS",
+        "mask did not match",
         "ошибкой HTTP",
         "HTTP/2",
         "не так, как ждали",
@@ -79,7 +107,7 @@ pub fn reason(message: &str) -> Reason {
         );
     }
     if has(&["Таймаут", "Timeout"]) {
-        return made(t("Сервер не отвечает", "The server does not respond"), net());
+        return made(t("Сервер не отвечает", "The server isn't responding"), net());
     }
     if has(&["отклонил соединение", "refused the connection"]) {
         return made(t("Сервер не принимает соединения", "The server refuses connections"), other());
@@ -97,8 +125,26 @@ pub fn reason(message: &str) -> Reason {
     if has(&["Нет сети", "Нет доступа к сети", "No network"]) {
         return made(t("Нет сети", "No network"), t("Проверьте подключение к интернету", "Check your internet connection"));
     }
+    if has(&["Нет прав на режим", "No permission for"]) {
+        return made(
+            t("Нужны права для режима «Весь трафик»", "“All traffic” mode needs permission"),
+            t("Разрешите режим в настройках или включите прокси", "Allow the mode in settings or switch to proxy"),
+        );
+    }
+    if has(&["на macOS пока", "on macOS yet"]) {
+        return made(
+            t("На macOS работает только режим прокси", "Only proxy mode is available on macOS"),
+            t("Включите прокси на главной", "Switch to proxy on the home screen"),
+        );
+    }
+    if has(&["уже подключён в другом сеансе", "already connected in another"]) {
+        return made(
+            t("ryNet уже подключён в другом сеансе", "ryNet is already connected in another session"),
+            t("Сначала отключите его там", "Disconnect it there first"),
+        );
+    }
     if has(&["недоступен", "unreachable", "not available"]) {
-        return made(t("Нет связи с сервером", "Cannot reach the server"), net());
+        return made(t("Нет связи с сервером", "Can't reach the server"), net());
     }
     if has(&["(DNS)"]) {
         return made(
@@ -112,13 +158,21 @@ pub fn reason(message: &str) -> Reason {
     if has(&["Не поддерживается", "not supported"]) {
         return made(t("Сервер не поддерживается", "The server is not supported"), other());
     }
-    if has(&["Ядро остановилось", "Core stopped"]) {
+    if has(&["адаптер", "интерфейс", "adapter", "interface"]) {
+        let hint = t("Перезапустите приложение или компьютер", "Restart the app or the computer");
+        return made(before(before(m, " ("), ": ").to_string(), hint);
+    }
+    if has(&["Служба VPN остановилась", "VPN service stopped", "режим «Весь трафик» остановился", "mode stopped"])
+    {
         return made(t("Подключение прервалось", "The connection was interrupted"), t("Попробуйте ещё раз", "Try again"));
     }
-    let head = before(m, ": ");
-    let head = head.strip_prefix("Ошибка").or_else(|| head.strip_prefix("Error")).unwrap_or(head).trim();
+    let head = before(m, ": ").trim();
     let mut c = head.chars();
-    let title = c.next().map_or_else(failed, |f| f.to_uppercase().chain(c).collect());
+    let title = match c.next() {
+        Some(_) if head.starts_with("ryNet") => head.to_string(),
+        Some(f) if !head.starts_with("Ошибка") && !head.starts_with("Error") => f.to_uppercase().chain(c).collect(),
+        _ => failed(),
+    };
     made(title, net())
 }
 
@@ -144,12 +198,13 @@ fn card(app: &App) -> C {
     };
     let (ping, tone) = ping_text(app.pings_of(&sub).get(&remarks));
     let waiting = own && app.waiting.contains(&remarks);
-    C { id: remarks, name, line, flag, ping, tone, waiting, ..Default::default() }
+    let id = if own { remarks } else { format!("{sub}{SEP}{remarks}") };
+    C { id, name, line, flag, ping, tone, waiting, ..Default::default() }
 }
 
 fn chain(app: &App) -> C {
     match app.chain_name() {
-        Some((flag, name)) => C { flag, name, line: t("через", "via"), ..Default::default() },
+        Some((flag, name)) => C { flag, name, line: t("Вход:", "Entry:"), ..Default::default() },
         None => C { line: t("Выберите вход цепочки", "Choose chain entry"), ..Default::default() },
     }
 }
@@ -170,8 +225,9 @@ pub fn fill(app: &App, ui: &mut Ui, s: &S) {
         s.set_place(r.title.into());
         s.set_why(if app.blocked { closed() } else { r.hint }.into());
         s.set_details(r.details.into());
+        s.set_port_busy(!app.blocked && port_busy(&app.failure));
     } else {
-        s.set_place(place(app).into());
+        s.set_place(place(app, ui.split).into());
     }
     if status == 1 {
         s.set_why(app.retry_text().into());
@@ -180,8 +236,18 @@ pub fn fill(app: &App, ui: &mut Ui, s: &S) {
     s.set_exit_known(!app.exit_flag.is_empty());
     s.set_exit_flag(ui.pic(&app.exit_flag));
     s.set_mode((app.settings.conn_mode == "proxy") as i32);
-    let alert = app.expiry_alert();
-    s.set_alert(if alert == ui.alert_hidden { String::new() } else { alert }.into());
+    let lost = app.lists.missing;
+    let alert = if lost {
+        t(
+            "Списки российских сайтов не загружены\u{a0}— пока они идут через VPN",
+            "Russian site lists aren't loaded — those sites go through the VPN for now",
+        )
+    } else {
+        Some(app.expiry_alert()).filter(|a| *a != ui.alert_hidden).unwrap_or_default()
+    };
+    s.set_alert(alert.into());
+    s.set_alert_lists(lost);
+    s.set_alert_busy(app.lists.busy);
     let set = &app.settings;
     s.set_card_used(set.chain || set.auto_select);
     s.set_card(ui.cell(&card(app)));
@@ -197,8 +263,12 @@ mod tests {
     fn reasons() {
         set_ru(true);
         assert_eq!(reason("Таймаут подключения").title, "Сервер не отвечает");
-        assert_eq!(reason("Ошибка чтения: код 5").title, "Чтения");
+        assert_eq!(reason("Ошибка чтения: код 5").title, "Не удалось подключиться");
+        assert_eq!(reason("Ошибка чтения: код 5").details, "Ошибка чтения: код 5");
         assert_eq!(reason("").details, "");
+        assert_eq!(reason("Нет прав на режим «Весь трафик»: разрешите его в настройках").title, "Нужны права для режима «Весь трафик»");
+        assert_eq!(reason("ryNet уже подключён в другом сеансе Windows или в терминале").title, "ryNet уже подключён в другом сеансе");
+        assert_eq!(reason("ryNet не отвечает").title, "ryNet не отвечает");
         assert!(reason("Не выбран сервер").details.is_empty());
         assert!(reason("Порт 10808 занят").hint.contains("смените порт"));
     }

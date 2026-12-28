@@ -29,7 +29,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,7 +44,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.yzewe.rynet.R
+import dev.yzewe.rynet.data.AppIcon
 import dev.yzewe.rynet.data.Endpoints
+import dev.yzewe.rynet.data.Profiling
 import dev.yzewe.rynet.data.appBuild
 import dev.yzewe.rynet.data.appVersion
 
@@ -69,10 +74,15 @@ fun AboutScreen(onBack: () -> Unit) {
     }
     val version = remember { "${ctx.appVersion().orEmpty()} (${ctx.appBuild() ?: 0L})" }
     val open: (String) -> Unit = { link -> runCatching { uri.openUri(link) } }
+    var taps by remember { mutableIntStateOf(0) }
     val copy: () -> Unit = {
         ctx.copyText("ryNet $version · Android ${Build.VERSION.RELEASE}")
         if (Build.VERSION.SDK_INT < 33) Toast.makeText(ctx, R.string.plugins_copied, Toast.LENGTH_SHORT).show()
         view.haptic(Haptic.Confirm)
+        if (++taps == 7 && !Profiling.shown(ctx)) {
+            Profiling.show(ctx)
+            Toast.makeText(ctx, R.string.about_dev_tools, Toast.LENGTH_LONG).show()
+        }
     }
     Box(Modifier.fillMaxSize().background(pageColor()).dotTouches(field)) {
         DotField(field, Modifier.fillMaxSize())
@@ -87,7 +97,7 @@ fun AboutScreen(onBack: () -> Unit) {
                 stringResource(R.string.about_title),
                 style = PageType.title,
                 color = c.onSurface,
-                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 34.dp, bottom = 11.dp)
+                modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 34.dp, bottom = 11.dp)
             )
             val src = remember { MutableInteractionSource() }
             Box(
@@ -98,13 +108,13 @@ fun AboutScreen(onBack: () -> Unit) {
                         scaleY = pop.value
                     }
                     .size(136.dp)
-                    .pressSquish(src, 0.9f)
+                    .pressSquish(src, Springs.PRESS_SMALL)
                     .clip(CircleShape)
                     .background(c.surfaceContainerHigh)
                     .clickable(src, null) { view.haptic(Haptic.Confirm) },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(painterResource(R.drawable.ic_shield), null, tint = c.primary, modifier = Modifier.size(76.dp))
+                Icon(painterResource(remember { AppIcon.notif(ctx) }), null, tint = c.primary, modifier = Modifier.size(76.dp))
             }
             Box(
                 Modifier.padding(top = 24.dp).graphicsLayer {
@@ -130,7 +140,7 @@ fun AboutScreen(onBack: () -> Unit) {
                         Item(Glyph.Globe, stringResource(R.string.about_site), "rynet.app") { open(SITE) },
                         Item(Glyph.Megaphone, stringResource(R.string.about_channel), "@ryNetApp") { open(CHANNEL) },
                         Item(Glyph.Code, stringResource(R.string.about_source), "GitHub") { open(SOURCE) },
-                        Item(Glyph.Shield, stringResource(R.string.about_privacy), null) { open(Endpoints.PRIVACY) }
+                        Item(Glyph.Shield, stringResource(R.string.about_privacy), "rynet.app/privacy") { open(Endpoints.PRIVACY) }
                     )
                 )
             }

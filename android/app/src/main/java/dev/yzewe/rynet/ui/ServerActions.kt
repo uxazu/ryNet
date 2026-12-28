@@ -27,7 +27,7 @@ import dev.yzewe.rynet.data.Services
 
 class ServerEdit(val rename: (Profile, String) -> Unit, val remove: (Profile) -> Unit)
 
-class ServerPrefs(val pinned: List<String>, val dns: Map<String, String>, val onPin: (Profile, Boolean) -> Unit, val onDns: (Profile, String) -> Unit, val source: (() -> String?)? = null, val sub: String? = null, val services: List<Service> = Services.DEFAULT)
+class ServerPrefs(val pinned: List<String>, val dns: Map<String, String>, val onPin: (Profile, Boolean) -> Unit, val onDns: (Profile, String) -> Unit, val source: (() -> String?)? = null, val sub: String? = null, val services: List<Service> = Services.DEFAULT, val last: (Profile) -> Boolean = { false })
 
 @Composable
 private fun RowScope.Tool(icon: ImageVector, text: String, container: Color = MaterialTheme.colorScheme.inner, content: Color = MaterialTheme.colorScheme.onSurface, onClick: () -> Unit) =
@@ -61,7 +61,7 @@ internal fun EditActions(p: Profile, edit: ServerEdit, then: () -> Unit) {
         }, onDismiss = { renaming = false })
     }
     if (removing) {
-        DeleteDialog(stringResource(R.string.servers_delete_server_q), stringResource(R.string.servers_will_be_deleted, p.name), stringResource(R.string.servers_delete), onConfirm = {
+        DeleteDialog(stringResource(R.string.servers_delete_server_q), stringResource(R.string.servers_will_be_deleted, p.name), stringResource(R.string.servers_delete_server), onConfirm = {
             edit.remove(p)
             then()
         }, onDismiss = { removing = false })

@@ -11,6 +11,7 @@ pub struct O {
     pub off: bool,
     pub bad: bool,
     pub color: u32,
+    pub fill: f32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -31,6 +32,8 @@ pub struct R {
     pub of: i32,
     pub first: bool,
     pub last: bool,
+    pub nest: bool,
+    pub open: bool,
     pub opts: Vec<O>,
 }
 
@@ -228,15 +231,21 @@ impl R {
     }
 
     fn card(&self) -> bool {
-        matches!(self.kind, "nav" | "entry" | "check" | "radio" | "switch" | "pick" | "seg" | "steps" | "route" | "server" | "flow" | "dest")
+        matches!(self.kind, "nav" | "entry" | "check" | "radio" | "switch" | "pick" | "route" | "server" | "flow" | "dest")
+    }
+
+    pub fn nest(mut self) -> R {
+        self.nest = true;
+        self
     }
 }
 
 pub fn joined(mut rows: Vec<R>) -> Vec<R> {
     for i in 0..rows.len() {
         let card = rows[i].card();
-        rows[i].first = card && (i == 0 || !rows[i - 1].card());
+        rows[i].first = i == 0 || card && !rows[i - 1].card();
         rows[i].last = card && rows.get(i + 1).is_none_or(|r| !r.card());
+        rows[i].open = card && rows.get(i + 1).is_some_and(|r| r.nest);
     }
     rows
 }
@@ -249,7 +258,13 @@ mod tests {
     fn cards_join() {
         let rows = joined(vec![head("a"), nav("1", "", ""), switch("2", "", "", true), gap(), nav("3", "", "")]);
         let ends: Vec<(bool, bool)> = rows.iter().map(|r| (r.first, r.last)).collect();
-        assert_eq!(ends, [(false, false), (true, false), (false, true), (false, false), (true, true)]);
+        assert_eq!(ends, [(true, false), (true, false), (false, true), (false, false), (true, true)]);
+    }
+
+    #[test]
+    fn nested_rows_open_the_one_above() {
+        let rows = joined(vec![switch("1", "", "", true), nav("2", "", "").nest(), nav("3", "", "").nest(), nav("4", "", "")]);
+        assert_eq!(rows.iter().map(|r| r.open).collect::<Vec<_>>(), [true, true, false, false]);
     }
 
     #[test]

@@ -36,9 +36,10 @@ impl Tray {
         let words = Words {
             connect: t("Подключить", "Connect"),
             disconnect: t("Отключить", "Disconnect"),
+            unblock: t("Снять блокировку", "Unblock traffic"),
             servers: t("Серверы", "Servers"),
             open: t("Открыть ryNet", "Open ryNet"),
-            quit: t("Выход", "Quit"),
+            quit: t("Выйти", "Quit"),
         };
         let icons = || Icons { on: icons(icons!("app")), off: icons(icons!("tray-off")) };
         self.icon = rv_tray::Tray::start(words, state, icons, |e| rt::post(move |app| app.tray_event(e))).ok();

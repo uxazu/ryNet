@@ -217,8 +217,10 @@ fn counts_and_names_see_own_lists() {
     let d = Dir::new("counts");
     d.put(A, &sites()).unwrap();
     std::fs::write(d.0.join("geosite-chatgpt.list"), "one.example\n# note\n").unwrap();
-    let items = json!([{ "kind": "geosite", "name": "ChatGPT", "user": true }, { "kind": "geosite", "name": "chatgpt" }, { "kind": "geoip", "name": "ru" }]);
-    assert_eq!(call(&d.0, "counts", &json!({ "geo": [A], "items": items })), Ok(json!([4, 1, -1])));
+    let items = json!([{ "kind": "geosite", "name": "ChatGPT", "user": true }, { "kind": "geosite", "name": "chatgpt" }, { "kind": "geoip", "name": "ru" }, { "kind": "geoip", "name": "private" }]);
+    assert_eq!(call(&d.0, "counts", &json!({ "geo": [A], "items": items })), Ok(json!([4, 1, -1, 18])));
+    let lan = json!({ "kind": "ip", "values": ["192.168.1.0/24", "8.8.8.8"], "sources": [{ "k": "geoip", "v": "private" }] });
+    assert_eq!(call(&d.0, "cover", &lan), Ok(json!([0, -1])));
     let req = json!({ "kind": "domain", "values": ["api.openai.com", "one.example"], "geo": [A],
         "sources": [{ "k": "geosite", "v": "chatgpt", "user": true }, { "k": "geosite", "v": "chatgpt" }] });
     assert_eq!(call(&d.0, "cover", &req), Ok(json!([0, 1])));

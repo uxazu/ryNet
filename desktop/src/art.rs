@@ -7,6 +7,8 @@ const LOBES: usize = 20;
 const INNER: f64 = 0.9;
 const ROUND: f64 = 0.1;
 const PITCH: f32 = 7.0;
+const HAZE: usize = 8;
+const BAYER: [[f32; 4]; 4] = [[0.5, 8.5, 2.5, 10.5], [12.5, 4.5, 14.5, 6.5], [3.5, 11.5, 1.5, 9.5], [15.5, 7.5, 13.5, 5.5]];
 
 pub fn wave(phase: f64, size: f64) -> String {
     use std::f64::consts::{PI, TAU};
@@ -121,7 +123,15 @@ fn soft(x: f32) -> f32 {
     x * x * (3.0 - 2.0 * x)
 }
 
-fn grid(f: &Field) -> Grid {
+struct Glow {
+    edge: f32,
+    blobs: [(f32, f32, f32); 3],
+    tones: [[f32; 3]; 3],
+    left: bool,
+    right: Option<f32>,
+}
+
+fn glow(f: &Field, edge: f32) -> Glow {
     let (hue, sat) = hue_sat(f.accent);
     let tone = |hue: f32, s: f32, v: f32| hsv(hue, s * (sat * 3.6).min(1.0), v * if f.dark { 1.0 } else { 0.92 });
     let tones = [tone(hue, 0.52, 0.98), tone(hue, 0.63, 0.75), tone(warm(hue), 0.52, 0.9)];
@@ -131,27 +141,64 @@ fn grid(f: &Field) -> Grid {
         (60.0, f.h - 60.0 * unit, 330.0 * unit),
         (f.x + 310.0 * unit, 30.0, 260.0 * unit),
     ];
+    Glow { edge, blobs, tones, left: f.inset > 0.0, right: (f.full > f.w).then_some(f.w) }
+}
+
+impl Glow {
+    fn at(&self, x: f32, y: f32) -> Option<([f32; 3], f32)> {
+        let parts = self.blobs.map(|(bx, by, r)| 1.0 - (x - bx).hypot(y - by) / r);
+        if parts.iter().all(|p| *p <= 0.0) {
+            return None;
+        }
+        let left = if self.left { soft(x / self.edge) } else { 1.0 };
+        let right = self.right.map_or(1.0, |w| soft((w - x) / self.edge));
+        let part = parts.map(|p| if p > 0.0 { p.powf(1.6) * left * right } else { 0.0 });
+        let sum: f32 = part.iter().sum();
+        (sum > 0.0).then(|| (std::array::from_fn(|i| (0..3).map(|k| self.tones[k][i] * part[k]).sum::<f32>() / sum), sum))
+    }
+}
+
+pub fn haze(f: &Field) -> Image {
+    let glow = glow(f, f.w * 0.45);
+    let bg = f.bg.map(|x| x as f32);
+    let (wide, high) = ((f.w * f.scale / 2.0).ceil().max(1.0) as usize, (f.h * f.scale / 2.0).ceil().max(1.0) as usize);
+    let step = 2.0 / f.scale;
+    let across = wide / HAZE + 2;
+    let nodes: Vec<[f32; 3]> = (0..(high / HAZE + 2) * across)
+        .map(|i| {
+            let (x, y) = ((i % across * HAZE) as f32 * step, (i / across * HAZE) as f32 * step);
+            let Some((ink, sum)) = glow.at(x, y) else { return bg };
+            let a = if f.dark { 0.3 } else { 0.42 } * sum.min(1.0);
+            std::array::from_fn(|k| bg[k] + (ink[k] - bg[k]) * a)
+        })
+        .collect();
+    let mut out = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::new(wide as u32, high as u32);
+    for (i, p) in out.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = (i % wide, i / wide);
+        let at = y / HAZE * across + x / HAZE;
+        let (u, v) = ((x % HAZE) as f32 / HAZE as f32, (y % HAZE) as f32 / HAZE as f32);
+        let noise = BAYER[y % 4][x % 4] / 16.0;
+        let c: [u8; 3] = std::array::from_fn(|k| {
+            let row = |at: usize| nodes[at][k] + (nodes[at + 1][k] - nodes[at][k]) * u;
+            let (top, low) = (row(at), row(at + across));
+            (top + (low - top) * v + noise) as u8
+        });
+        *p = c.into();
+    }
+    Image::from_rgb8(out)
+}
+
+fn grid(f: &Field) -> Grid {
+    let glow = glow(f, 90.0);
     let cols = (f.w / PITCH).ceil() as i32;
     let rows = (f.h / PITCH).ceil() as i32;
-    let far_from = |x: f32, y: f32| (x * x + y * y).sqrt();
     let mut seats = Vec::new();
     for row in 0..rows {
         for col in 0..cols {
             let (x, y) = ((col as f32 + 0.5) * PITCH, (row as f32 + 0.5) * PITCH);
-            let parts = blobs.map(|(bx, by, r)| 1.0 - far_from(x - bx, y - by) / r);
-            if parts.iter().all(|p| *p <= 0.0) {
-                continue;
-            }
-            let left = if f.inset > 0.0 { soft(x / 90.0) } else { 1.0 };
-            let right = if f.full > f.w { soft((f.w - x) / 90.0) } else { 1.0 };
-            let part = parts.map(|p| if p > 0.0 { p.powf(1.6) * left * right } else { 0.0 });
-            let sum: f32 = part.iter().sum();
-            if sum < 0.02 {
-                continue;
-            }
+            let Some((ink, sum)) = glow.at(x, y).filter(|g| g.1 >= 0.02) else { continue };
             let m = sum.min(1.0);
-            let ink = std::array::from_fn(|i| (0..3).map(|k| tones[k][i] * part[k]).sum::<f32>() / sum);
-            let d = far_from(x - f.x, y - f.y);
+            let d = (x - f.x).hypot(y - f.y);
             seats.push(Seat { x, y, r: PITCH * (0.07 + 0.24 * m), a: 0.1 + 0.42 * m, ink, d, seed: jitter(row * cols + col) });
         }
     }

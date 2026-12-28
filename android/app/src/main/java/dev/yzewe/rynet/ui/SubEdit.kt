@@ -3,6 +3,7 @@
 package dev.yzewe.rynet.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -21,10 +22,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +69,7 @@ fun SubEditDialog(
     val view = LocalView.current
     val plugin = dev.yzewe.rynet.data.Plugins.idOf(sub.info.url) != null
     val valid = plugin || Subs.validUrl(url)
+    val wrong = wrongAfterPause(url, valid)
     val nameFocus = remember { FocusRequester() }
     val urlFocus = remember { FocusRequester() }
 
@@ -94,17 +96,18 @@ fun SubEditDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         properties = DialogProperties(dismissOnClickOutside = !busy, dismissOnBackPress = !busy),
         icon = { Icon(Glyph.Edit, contentDescription = null) },
-        title = { Text(stringResource(R.string.servers_subscription)) },
+        title = { Text(stringResource(R.string.servers_edit_sub)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
+                TextField(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text(stringResource(R.string.servers_name)) },
                     placeholder = { Text(sub.panelTitle ?: host) },
                     singleLine = true,
                     enabled = !busy,
-                    shape = MaterialTheme.shapes.large,
+                    shape = Segments.Card,
+                    colors = fieldColors(),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                     trailingIcon = name.takeIf { it.isNotEmpty() }?.let {
                         {
@@ -114,9 +117,9 @@ fun SubEditDialog(
                             }, enabled = !busy) { Icon(Glyph.Close, stringResource(R.string.servers_clear)) }
                         }
                     },
-                    modifier = Modifier.fillMaxWidth().focusRequester(nameFocus).remoteField(MaterialTheme.shapes.large)
+                    modifier = Modifier.fillMaxWidth().focusRequester(nameFocus).remoteField(Segments.Card)
                 )
-                if (!plugin) OutlinedTextField(
+                if (!plugin) TextField(
                     value = url,
                     onValueChange = {
                         url = it
@@ -125,12 +128,13 @@ fun SubEditDialog(
                     label = { Text(stringResource(R.string.servers_link)) },
                     maxLines = 4,
                     enabled = !busy,
-                    isError = !valid || failed != null,
-                    supportingText = (failed ?: stringResource(R.string.servers_needs_http).takeIf { !valid })?.let { t -> { Text(t) } },
-                    shape = MaterialTheme.shapes.large,
+                    isError = wrong || failed != null,
+                    supportingText = (failed ?: stringResource(R.string.servers_needs_http).takeIf { wrong })?.let { t -> { Text(t) } },
+                    shape = Segments.Card,
+                    colors = fieldColors(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
                     keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { save() }),
-                    modifier = Modifier.fillMaxWidth().focusRequester(urlFocus).remoteField(MaterialTheme.shapes.large)
+                    modifier = Modifier.fillMaxWidth().focusRequester(urlFocus).remoteField(Segments.Card)
                 )
                 if (balancers) SwitchRow(stringResource(R.string.servers_expand_balancers), stringResource(R.string.servers_expand_balancers_hint), splitOn, !busy) { splitOn = it }
                 SwitchRow(stringResource(R.string.servers_hide_duplicates), stringResource(R.string.servers_hide_duplicates_hint), dedupeOn, !busy) { dedupeOn = it }
@@ -138,7 +142,7 @@ fun SubEditDialog(
         },
         confirmButton = {
             TextButton(onClick = ::save, enabled = valid && !busy) {
-                AnimatedContent(busy, transitionSpec = { fadeIn() togetherWith fadeOut() }, contentAlignment = Alignment.Center, label = "save") { b ->
+                AnimatedContent(busy, transitionSpec = { fadeIn() togetherWith fadeOut() using SizeTransform(clip = false) }, contentAlignment = Alignment.Center, label = "save") { b ->
                     if (b) LoadingIndicator(Modifier.size(24.dp)) else Text(stringResource(R.string.servers_save))
                 }
             }
@@ -150,8 +154,8 @@ fun SubEditDialog(
 @Composable
 private fun SwitchRow(title: String, hint: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
-            .padding(vertical = 8.dp),
+        Modifier.bleed(12.dp).fillMaxWidth().clip(Segments.Card).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {

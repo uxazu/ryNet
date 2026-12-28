@@ -13,6 +13,7 @@ import dev.yzewe.rynet.R
 import dev.yzewe.rynet.data.AppIcon
 import dev.yzewe.rynet.data.Diag
 import dev.yzewe.rynet.data.LiveChip
+import dev.yzewe.rynet.data.Profile
 import dev.yzewe.rynet.data.Selection
 import dev.yzewe.rynet.data.Settings
 import dev.yzewe.rynet.ui.HomeActivity
@@ -104,7 +105,7 @@ internal fun RynetService.notifyPaused(sel: Selection, elapsed: Long = 0, title:
     getSystemService(NotificationManager::class.java).notify(PAUSE_ID, pausedNotification(sel, wifi = false, elapsed = elapsed, title = title))
 }
 
-internal fun RynetService.pausedNotification(sel: Selection, wifi: Boolean, elapsed: Long = 0, title: String = ""): Notification {
+internal fun RynetService.pausedNotification(sel: Selection, wifi: Boolean, elapsed: Long = 0, title: String = "", until: Long = 0): Notification {
     channel(PAUSED, R.string.notif_pause_channel, NotificationManager.IMPORTANCE_LOW)
     val b = builder(PAUSED)
         .setSmallIcon(notifIcon())
@@ -114,12 +115,20 @@ internal fun RynetService.pausedNotification(sel: Selection, wifi: Boolean, elap
         .setShowWhen(true)
         .setUsesChronometer(true)
         .addAction(action(R.string.notif_resume, reconnect(3, sel)))
-    val off = action(R.string.notif_turn_off, turnOff(4))
+    val off = action(if (wifi || until > 0) R.string.notif_turn_off else R.string.notif_dismiss, turnOff(4))
     val settings = Settings.load(this)
     val live = !wifi && Build.VERSION.SDK_INT >= 36 && settings.requestsLiveUpdate(Build.VERSION.SDK_INT)
     if (wifi) {
         b.setContentText(getString(R.string.notif_paused_wifi_text))
         b.addAction(off)
+    } else if (until > 0) {
+        b.setContentText(getString(R.string.notif_paused_until, android.text.format.DateFormat.getTimeFormat(this).format(until)))
+            .setWhen(until)
+            .setChronometerCountDown(true)
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            .addAction(off)
+        if (live) b.promote()
     } else if (live && Build.VERSION.SDK_INT >= 36) {
         if (title.isNotBlank()) b.setContentText(title)
         val flag = if (settings.liveChip == LiveChip.Flag) FlagPair.find(title)?.value else null
@@ -134,7 +143,7 @@ internal fun RynetService.pausedNotification(sel: Selection, wifi: Boolean, elap
     return b.build()
 }
 
-internal fun RynetService.notifySwitched(from: String, to: String, why: String) = alert(ALERT_ID, getString(R.string.notif_switched, from, to), why, big = false)
+internal fun RynetService.notifySwitched(from: String, to: String, why: String) = alert(ALERT_ID, getString(R.string.notif_switched, Profile.label(from), Profile.label(to)), why, big = false)
 
 internal fun RynetService.notifyStillFailing(l: Live) {
     val pick = openHome(9, HomeActivity.EXTRA_SERVERS)
@@ -146,7 +155,7 @@ internal fun RynetService.notifyStillFailing(l: Live) {
     )
 }
 
-internal fun RynetService.notifyDead(why: String) = alert(ALERT_ID, getString(R.string.notif_dead), why)
+internal fun RynetService.notifyDead(why: String, reconnects: Boolean = true) = alert(ALERT_ID, getString(if (reconnects) R.string.notif_dead else R.string.notif_server_down), why)
 
 internal fun RynetService.details(l: Live): Details {
     val stats = coreStats()
@@ -158,7 +167,7 @@ internal fun RynetService.details(l: Live): Details {
     } else {
         0L to 0L
     }
-    val ping = lastPing?.let { getString(R.string.notif_ping, it) }.orEmpty()
+    val ping = lastPing?.takeIf { it > 0 }?.let { getString(R.string.notif_ping, it) }.orEmpty()
     val text = "↓ ${speed(down)} · ↑ ${speed(up)}$ping"
     val big = stats?.let { text + "\n" + getString(R.string.notif_traffic, size(it.down), size(it.up)) }
     return Details(l.title, text, big)
@@ -177,7 +186,8 @@ internal fun RynetService.notification(connected: Boolean, blocked: Boolean = fa
     if (connected && !blocked) {
         b.addAction(action(R.string.notif_pause, PendingIntent.getService(this, 2, RynetService.intent(this, ACTION_PAUSE), PendingIntent.FLAG_IMMUTABLE)))
     }
-    b.addAction(action(R.string.disconnect, turnOff(1)))
+    if (blocked) b.setContentText(getString(R.string.notif_blocked_text))
+    b.addAction(action(if (blocked) R.string.home_unblock else R.string.disconnect, turnOff(1)))
     val l = live
     val settings = Settings.load(this)
     promoted = connected && !blocked && settings.requestsLiveUpdate(Build.VERSION.SDK_INT)

@@ -38,13 +38,46 @@ fn number(text: &str, lo: i64, hi: i64) -> bool {
     text.bytes().all(|b| b.is_ascii_digit()) && int_strict(text).is_some_and(|v| (lo..=hi).contains(&v))
 }
 
+fn links(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';')).filter(|x| !x.is_empty())
+}
+
 pub fn good_url(text: &str) -> bool {
     re!(r"^https?://[^\s/]+(/\S*)?$").is_match(text)
 }
 
+pub fn port_rule() -> String {
+    t("Порт от 1024 до 65535", "Port from 1024 to 65535")
+}
+
+pub fn url_rule() -> String {
+    t("Ссылка должна начинаться с http:// или https://", "The link must start with http:// or https://")
+}
+
+pub fn field_rule(field: &str) -> String {
+    match field {
+        "port" => port_rule(),
+        "mtu" => t("MTU от 1280 до 9000", "MTU from 1280 to 9000"),
+        "fragment" => t(
+            "Два диапазона через пробел, например 10-30 10-20. Пауза — до 1000 мс",
+            "Two ranges with a space between them, e.g. 10-30 10-20. Pause up to 1000 ms",
+        ),
+        "dns" | "serverDnsCustom" => {
+            t("IP-адрес или ссылка https://, tls:// — по одному в строке", "An IP address or an https://, tls:// link, one per line")
+        }
+        "pingUrl" | "ipUrl" => url_rule(),
+        "hwid" => t("От 4 до 64 знаков без пробелов", "4 to 64 characters, no spaces"),
+        "autoHome" | "autoFree" => {
+            t("Адреса сайтов вроде example.com, по одному в строке", "Site addresses like example.com, one per line")
+        }
+        f if f.starts_with("serverName:") => t("До 80 знаков", "Up to 80 characters"),
+        _ => t("Проверьте формат", "Check the format"),
+    }
+}
+
 pub fn mode_name(mode: &str) -> String {
     match mode {
-        "smart" => t("Умно", "Smart"),
+        "smart" => t("Умный режим", "Smart mode"),
         "subscription" => t("Как в подписке", "As in the subscription"),
         "direct" => t("Напрямую", "Direct"),
         _ => t("Через VPN", "Through VPN"),
@@ -56,14 +89,14 @@ impl App {
         let mut next = self.settings.with(key, value);
         let was = &self.settings;
         let bad = |now: i64, old: i64, lo: i64, hi: i64| now != old && !(lo..=hi).contains(&now);
-        if bad(next.port, was.port, 1, 65535)
-            || bad(next.ping_parallel, was.ping_parallel, 1, 64)
-            || bad(next.ping_timeout, was.ping_timeout, 1, 60)
-        {
-            return self.say(t("Неверный порт или параметры пинга", "Invalid port or ping settings"));
+        if bad(next.port, was.port, 1024, 65535) {
+            return self.say(port_rule());
+        }
+        if bad(next.ping_parallel, was.ping_parallel, 1, 64) || bad(next.ping_timeout, was.ping_timeout, 1, 60) {
+            return self.say(t("Неверные параметры пинга", "Invalid ping settings"));
         }
         if next.mtu != 0 && bad(next.mtu, was.mtu, 1280, 9000) {
-            return self.say("MTU: 1280–9000");
+            return self.say(field_rule("mtu"));
         }
         if next.fragment && !(valid_range(&next.fragment_length, 65535) && valid_range(&next.fragment_interval, 1000)) {
             if was.fragment {
@@ -77,6 +110,9 @@ impl App {
         self.apply(next, reconnect);
         if picks && self.phase == Phase::On {
             self.auto_pick(false, false, false, false);
+        }
+        if key == "wifiPause" || key == "lockOff" {
+            self.pause_setting();
         }
         if flags {
             if !self.settings.exit_flags {
@@ -148,9 +184,13 @@ impl App {
     }
 
     pub fn set_debug_log(&mut self, on: bool) {
-        self.change_settings(Settings { debug_log: on, ..self.settings.clone() });
+        self.change_settings(Settings { debug_log: on, send_logs: on && self.settings.send_logs, ..self.settings.clone() });
         if matches!(self.phase, Phase::On | Phase::Wait) {
-            self.say(t("Журнал станет подробным после переподключения", "The log becomes verbose after reconnecting"));
+            self.say(if on {
+                t("Подробные логи включатся после переподключения", "Verbose logs will turn on after reconnecting")
+            } else {
+                t("Подробные логи отключатся после переподключения", "Verbose logs will turn off after reconnecting")
+            });
             self.restart_after_stop = true;
             return;
         }
@@ -183,15 +223,14 @@ impl App {
         );
     }
 
-    pub fn server_dns(&self, remarks: &str) -> String {
-        self.settings.per_server_dns.get(&self.current_id()).and_then(|m| m.get(remarks)).cloned().unwrap_or_default()
+    pub fn server_dns(&self, sub: &str, remarks: &str) -> String {
+        self.settings.per_server_dns.get(sub).and_then(|m| m.get(remarks)).cloned().unwrap_or_default()
     }
 
-    pub fn set_server_dns(&mut self, remarks: &str, dns: &str) {
-        let id = self.current_id();
+    pub fn set_server_dns(&mut self, sub: &str, remarks: &str, dns: &str) {
         let mut next = self.settings.clone();
-        next.set_server_dns(&id, remarks, dns);
-        self.apply(next, self.settings.profile.as_deref() == Some(remarks));
+        next.set_server_dns(sub, remarks, dns);
+        self.apply(next, self.is_current(sub) && self.settings.profile.as_deref() == Some(remarks));
     }
 
     pub fn is_entry(&self, sub: &str, remarks: &str) -> bool {
@@ -334,7 +373,7 @@ impl App {
             "mtu" => s.mtu.to_string(),
             "port" => s.port.to_string(),
             "fragment" => format!("{} {}", s.fragment_length, s.fragment_interval),
-            "pingUrl" => s.ping_url.clone(),
+            "pingUrl" => links(&s.ping_url).collect::<Vec<_>>().join("\n"),
             "ipUrl" => s.ip_url.clone(),
             "serverDnsCustom" => lines(&s.server_dns_custom),
             "subHeaders" => s.sub_headers.clone(),
@@ -342,8 +381,6 @@ impl App {
             "autoHome" => lines(&s.auto_home),
             "autoFree" => lines(&s.auto_free),
             "routeText" => self.ui.pane.text(self),
-            "processes" => s.processes.clone(),
-            "directPorts" => s.direct_ports.clone(),
             _ => field.strip_prefix("serverName:").unwrap_or_default().to_string(),
         }
     }
@@ -357,9 +394,11 @@ impl App {
             "port" => number(text, 1024, 65535),
             "fragment" => matches!(words(text)[..], [a, b] if valid_range(a, 65535) && valid_range(b, 1000)),
             "serverDnsCustom" => !words(text).is_empty() && words(text).iter().all(hop),
-            "pingUrl" | "ipUrl" => text.is_empty() || good_url(text),
+            "pingUrl" => links(text).all(good_url),
+            "ipUrl" => text.is_empty() || good_url(text),
             "hwid" => text.is_empty() || (4..=64).contains(&text.chars().count()) && !text.contains(char::is_whitespace),
             "autoHome" | "autoFree" => auto_hosts(text).is_some(),
+            "routeText" => rules::wrong_row(text).is_none(),
             f if f.starts_with("serverName:") => !text.is_empty() && text.chars().count() <= 80,
             _ => true,
         }
@@ -383,8 +422,8 @@ impl App {
                 let next = Settings { server_dns: "custom".into(), server_dns_custom: words(text).join(" "), ..self.settings.clone() };
                 self.apply(next, true);
             }
-            "processes" | "directPorts" => self.set(field, json!(text), true),
-            "pingUrl" | "ipUrl" | "subHeaders" | "hwid" => self.set(field, json!(text), false),
+            "pingUrl" => self.set(field, json!(links(text).collect::<Vec<_>>().join("\n")), false),
+            "ipUrl" | "subHeaders" | "hwid" => self.set(field, json!(text), false),
             f => {
                 if let Some(remarks) = f.strip_prefix("serverName:") {
                     self.rename_local(&remarks.to_string(), text);

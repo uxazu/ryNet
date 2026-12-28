@@ -1,4 +1,4 @@
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use crate::art;
 use crate::hct;
@@ -81,13 +81,24 @@ pub fn seed(s: &Settings, sys: &System) -> u32 {
     if s.wallpaper_colors { sys.seed } else { None }.or_else(own).unwrap_or(BRAND)
 }
 
+static FLUENT: AtomicBool = AtomicBool::new(cfg!(windows));
+
 pub fn fluent() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| match std::env::var("RYNET_LOOK").as_deref() {
+    FLUENT.load(Relaxed)
+}
+
+pub fn restyle(s: &Settings) -> bool {
+    let on = match std::env::var("RYNET_LOOK").as_deref() {
         Ok("fluent") => true,
         Ok("own") => false,
-        _ => cfg!(windows),
-    })
+        Ok("windows") => s.style == "windows",
+        _ => cfg!(windows) && s.style == "windows",
+    };
+    FLUENT.swap(on, Relaxed) != on
+}
+
+pub fn styled() -> bool {
+    cfg!(windows) || std::env::var("RYNET_LOOK").as_deref() == Ok("windows")
 }
 
 fn mix(under: u32, over: u32, alpha: f64) -> u32 {
@@ -125,7 +136,7 @@ fn windows(s: &Settings, sys: &System, dark: bool, black: bool) -> Colors {
         line: by(0x1c1c1c, 0x1d1d1d, 0xe5e5e5),
         text: mix(bg, text, on(1.0, 0.896)),
         text2: mix(bg, text, on(0.786, 0.606)),
-        text3: mix(bg, text, on(0.544, 0.5)),
+        text3: mix(bg, text, on(0.6, 0.57)),
         accent,
         on_accent: if dark { 0 } else { 0xffffff },
         soft: mix(bg, accent, on(0.26, 0.16)),
@@ -151,7 +162,15 @@ pub fn colors(s: &Settings, sys: &System) -> Colors {
     }
     let h = hct::hue(seed(s, sys));
     let flat = |tone: f64| hct::from(h, 4.0, tone);
-    let shade = |tone: f64| flat(if !black { tone } else if tone > 6.0 { tone * 0.85 } else { 0.0 });
+    let shade = |tone: f64| {
+        flat(if !black {
+            tone
+        } else if tone > 6.0 {
+            tone * 0.85
+        } else {
+            0.0
+        })
+    };
     if dark {
         Colors {
             dark,
@@ -163,7 +182,7 @@ pub fn colors(s: &Settings, sys: &System) -> Colors {
             line: shade(23.0),
             text: flat(93.0),
             text2: flat(72.0),
-            text3: flat(56.0),
+            text3: flat(67.0),
             accent: hct::from(h, 40.0, 80.0),
             on_accent: hct::from(h, 36.0, 18.0),
             soft: hct::from(h, 16.0, 26.0),
@@ -186,7 +205,7 @@ pub fn colors(s: &Settings, sys: &System) -> Colors {
             line: flat(86.0),
             text: flat(12.0),
             text2: flat(38.0),
-            text3: flat(52.0),
+            text3: flat(42.0),
             accent: hct::from(h, 40.0, 40.0),
             on_accent: 0xffffff,
             soft: hct::from(h, 16.0, 90.0),

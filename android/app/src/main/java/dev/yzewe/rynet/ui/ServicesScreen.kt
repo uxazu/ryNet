@@ -2,6 +2,7 @@
 
 package dev.yzewe.rynet.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -133,8 +134,9 @@ fun ServicesScreen(settings: Settings, onChange: (Settings) -> Unit, onBack: () 
             }
         }
         itemsIndexed(list, key = { _, s -> s.key }) { i, s ->
-            val held = order.held == s.key || grabbed == s.key
-            val shape = if (held) Segments.animated(0, 1) else Segments.animated(i, list.size)
+            val held = order.dragged == s.key || grabbed == s.key
+            val shape = Segments.animated(if (held) 0 else i, if (held) 1 else list.size)
+            val color by animateColorAsState(if (held) c.surfaceContainerHighest else c.card, Springs.effects(), label = "serviceRow")
             SettingsRow(
                 shape = shape,
                 onClick = if (s.ready == null) ({ editing = s.key }) else null,
@@ -142,8 +144,8 @@ fun ServicesScreen(settings: Settings, onChange: (Settings) -> Unit, onBack: () 
                 title = s.title,
                 summary = s.host,
                 oneLine = true,
-                color = if (held) c.surfaceContainerHighest else c.card,
-                modifier = order.row(s.key, Modifier.animateItem()).padding(bottom = Segments.Gap).then(if (held) Modifier.raised(shape) else Modifier)
+                color = color,
+                modifier = order.row(s.key, Modifier.animateItem()).padding(bottom = Segments.Gap).lifted(held, shape)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val src = remember { MutableInteractionSource() }
@@ -170,7 +172,7 @@ fun ServicesScreen(settings: Settings, onChange: (Settings) -> Unit, onBack: () 
         }
     }
     deleting?.let { s ->
-        DeleteDialog(stringResource(R.string.services_delete), s.title, stringResource(R.string.rules_delete), { save(list.filter { it.key != s.key }) }, { deleting = null })
+        DeleteDialog(stringResource(R.string.services_delete), stringResource(R.string.services_delete_text, s.title), stringResource(R.string.services_delete_confirm), { save(list.filter { it.key != s.key }) }, { deleting = null })
     }
 }
 
@@ -236,7 +238,7 @@ private fun AddServiceSheet(list: List<Service>, onChange: (List<Service>) -> Un
                     s,
                     cell,
                     container = if (on) c.secondaryContainer else c.surfaceContainerHighest,
-                    content = if (on) c.onSecondaryContainer else c.onSurface,
+                    chosen = c.onSecondaryContainer,
                     dim = !on && full,
                     height = 48.dp,
                     onClick = if (on || !full) {
@@ -257,18 +259,18 @@ private fun AddServiceSheet(list: List<Service>, onChange: (List<Service>) -> Un
 @Composable
 private fun OwnServiceSheet(initial: Service, fresh: Boolean, onDismiss: () -> Unit, onSave: (Service) -> Unit) {
     val c = MaterialTheme.colorScheme
-    val shape = MaterialTheme.shapes.large
+    val shape = Segments.Card
     var address by rememberSaveable { mutableStateOf(initial.url.removePrefix("https://").removeSuffix("/")) }
     var name by rememberSaveable { mutableStateOf(initial.name.ifEmpty { null }) }
     var icon by rememberSaveable { mutableIntStateOf(initial.icon) }
     var deny by rememberSaveable { mutableStateOf(initial.deny) }
-    var typing by remember { mutableStateOf(false) }
     var close by remember { mutableLongStateOf(0L) }
     val url = remember(address) { Services.address(address) }
+    val wrong = wrongAfterPause(address, url != null)
     val auto = remember(url) { url?.let(Services::nameOf).orEmpty() }
     val draft = Service(initial.key, name.orEmpty().trim().ifEmpty { auto }, url.orEmpty(), icon, deny.trim())
     AppSheet(
-        stringResource(R.string.services_own),
+        stringResource(if (fresh) R.string.services_own else R.string.services_edit),
         onDismiss,
         dismissRequestId = close,
         imePadding = true,
@@ -287,11 +289,12 @@ private fun OwnServiceSheet(initial: Service, fresh: Boolean, onDismiss: () -> U
                 { address = it },
                 singleLine = true,
                 label = { Text(stringResource(R.string.services_address)) },
-                isError = !typing && address.isNotBlank() && url == null,
+                isError = wrong,
+                supportingText = if (wrong) ({ Text(stringResource(R.string.services_rule_address)) }) else null,
                 shape = shape,
                 colors = fieldColors(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                modifier = Modifier.fillMaxWidth().onFocusChanged { typing = it.hasFocus }.remoteField(shape)
+                modifier = Modifier.fillMaxWidth().remoteField(shape)
             )
             Reveal(url != null) { Trial(draft) }
             LookCard(name ?: auto, icon, SET_ICONS.size + 1, { name = it.take(Services.MAX_NAME) }, { icon = it }) { i, tint, size ->
@@ -339,14 +342,14 @@ private fun Trial(s: Service) {
                     null -> LoadingIndicator(Modifier.size(24.dp), color = c.primary)
                     Access.Open -> ServiceBadge(Glyph.Check, c.primary, c.onPrimary, null, 24.dp)
                     Access.Blocked, Access.Silent -> ServiceBadge(Glyph.Close, c.errorContainer, c.onErrorContainer, null, 24.dp)
-                    Access.Unknown -> ServiceBadge(null, c.outlineVariant, c.onSurfaceVariant, null, 24.dp)
+                    Access.Unknown -> ServiceBadge(null, c.outline, c.surfaceContainerLowest, null, 24.dp)
                 }
             }
         },
         title = stringResource(
             when (access) {
                 null -> R.string.services_checking
-                Access.Open -> R.string.services_opens
+                Access.Open -> R.string.servers_services_open
                 Access.Blocked -> R.string.servers_services_blocked
                 Access.Silent -> R.string.services_silent
                 Access.Unknown -> R.string.servers_services_unknown

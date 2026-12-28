@@ -1,5 +1,12 @@
 package dev.yzewe.rynet.ui
 
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.runtime.CompositionLocalProvider
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
@@ -37,6 +44,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.currentStateAsState
+import androidx.compose.ui.focus.FocusRequester
 import dev.yzewe.rynet.R
 import dev.yzewe.rynet.data.Countries
 import dev.yzewe.rynet.data.ExitIp
@@ -45,6 +53,8 @@ import dev.yzewe.rynet.data.GeoWarn
 import dev.yzewe.rynet.data.Local
 import dev.yzewe.rynet.data.Pings
 import dev.yzewe.rynet.data.Profile
+import dev.yzewe.rynet.data.RoutingMode
+import dev.yzewe.rynet.data.AutoSelect
 import dev.yzewe.rynet.data.Selection
 import dev.yzewe.rynet.data.Settings
 import dev.yzewe.rynet.data.Status
@@ -71,6 +81,7 @@ internal fun App(s: UiState, only: Screen? = null) {
 
     var iconEpoch by remember { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf<Sub?>(null) }
+    var checking by remember { mutableStateOf<Sub?>(null) }
 
     fun fetch(url: String, id: String? = null, auto: Boolean = false, then: (Sub) -> Unit = {}) {
         if (id == null) s.loading = true else s.refreshing += id
@@ -90,8 +101,8 @@ internal fun App(s: UiState, only: Screen? = null) {
                 if (id != null && s.settings.refreshNotices) {
                     val n = list.count { it.supported }
                     val servers = ctx.resources.getQuantityString(R.plurals.servers_count, n, n)
-                    val title = (s.subs.firstOrNull { it.id == sub.id } ?: sub).info.title
-                    snackbars.notice(ctx.getString(R.string.servers_sub_updated, title ?: ctx.getString(R.string.servers_subscription), servers))
+                    val title = (s.subs.firstOrNull { it.id == sub.id } ?: sub).title
+                    snackbars.notice(ctx.getString(R.string.servers_sub_updated, title, servers))
                 }
                 then(sub)
             }.onFailure {
@@ -187,21 +198,33 @@ internal fun App(s: UiState, only: Screen? = null) {
         }
     }
 
+    var dropping by remember { mutableStateOf<Set<Int>?>(null) }
     fun removeDead(x: Sub) {
         if (!Local.isLocal(x)) return
         scope.launch {
             val results = s.pingsFor(ctx, x.id)?.results.orEmpty()
+            if (results.isEmpty()) {
+                snackbars.notice(ctx.getString(R.string.servers_check_first))
+                return@launch
+            }
             val list = s.profilesNow(Local.ID)
             val dead = list.indices.filter { (results[list[it].remarks] ?: 0) < 0 }.toSet()
             if (dead.isEmpty()) {
                 snackbars.notice(ctx.getString(R.string.servers_no_dead))
                 return@launch
             }
+            dropping = dead
+        }
+    }
+
+    fun dropDead(dead: Set<Int>) {
+        scope.launch {
+            val list = s.profilesNow(Local.ID)
             val selected = s.selection?.takeIf { it.sub == Local.ID }?.profile
             val wasSelected = dead.any { list[it].remarks == selected }
             withContext(Dispatchers.IO) { Local.removeAll(ctx, dead) }
             s.reloadSubs(ctx, Local.ID)
-            snackbars.notice(ctx.getString(R.string.servers_deleted_count, dead.size))
+            snackbars.notice(ctx.getString(R.string.servers_deleted_count, ctx.resources.getQuantityString(R.plurals.servers_count, dead.size, dead.size)))
             if (emptied()) return@launch
             if (!wasSelected) return@launch
             s.subs.firstNotNullOfOrNull { s.profilesNow(it.id).first(it.id) }?.let { s.select(ctx, it) }
@@ -210,7 +233,7 @@ internal fun App(s: UiState, only: Screen? = null) {
     val localEdit = remember { ServerEdit(rename = { p, name -> editLocal(p, name) }, remove = { p -> editLocal(p, null) }) }
 
     val vpnConsent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (it.resultCode == Activity.RESULT_OK) connect()
+        if (it.resultCode == Activity.RESULT_OK) connect() else snackbars.error(ctx.getString(R.string.servers_vpn_denied))
     }
     askConsent = { vpnConsent.launch(it) }
     val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { connect() }
@@ -283,7 +306,8 @@ internal fun App(s: UiState, only: Screen? = null) {
             onDns = { p, dns -> updateSettings(s.settings.serverDns(id, p.remarks, dns)) },
             source = { Subs.source(ctx, id) },
             sub = id,
-            services = s.settings.services
+            services = s.settings.services,
+            last = { p -> s.settings.lastInList(id, p) }
         )
     }
 
@@ -304,6 +328,10 @@ internal fun App(s: UiState, only: Screen? = null) {
     }
 
     fun pickSub(target: Sub) {
+        if (s.vpn.status.active) {
+            s.shown = target.id
+            return
+        }
         if (s.shown != null && s.shown != Usage.ALL_TAB) s.shown = target.id
         if (s.selection?.sub == target.id) return manual()
         manual()
@@ -316,6 +344,21 @@ internal fun App(s: UiState, only: Screen? = null) {
         }
     }
 
+    checking?.let { x ->
+        val now = s.auto?.chosen?.takeIf { s.settings.autoSelect } ?: s.selection
+        SubServicesSheet(
+            x,
+            AutoSelect.pickable(s.profiles(ctx, x.id)),
+            s.settings.services,
+            now?.takeIf { it.sub == x.id }?.profile,
+            onPick = {
+                checking = null
+                choose(Selection(x.id, it.remarks))
+                reconnect()
+            },
+            onServices = { ctx.startActivity(SettingsActivity.intent(ctx, SettingsActivity.SERVICES)) }
+        ) { checking = null }
+    }
     editing?.let { e ->
         val balancers by produceState(false, e.id) {
             value = withContext(Dispatchers.IO) { runCatching { Subs.servers(ctx, e.id).any { it.members.isNotEmpty() } }.getOrDefault(false) }
@@ -382,7 +425,7 @@ internal fun App(s: UiState, only: Screen? = null) {
     val expanded = isWide()
     val chainEntry = s.settings.chainEntry()?.takeIf { it != sel }?.let { e -> s.profiles(ctx, e.sub).byRemarks(e.profile) }
     var alertEpoch by remember { mutableIntStateOf(0) }
-    val exitIp by produceState<ExitIp?>(null, s.vpn.status == Status.On, s.vpn.since) {
+    val exitIp by produceState<ExitIp?>(null, s.vpn.status == Status.On, s.vpn.since, s.vpn.profile) {
         value = null
         if (s.vpn.status != Status.On) return@produceState
         repeat(3) { attempt ->
@@ -391,7 +434,7 @@ internal fun App(s: UiState, only: Screen? = null) {
             if (r != null) {
                 value = r
                 val x = asked?.takeIf { it == s.selection && s.vpn.status == Status.On }
-                if (x != null && s.settings.exitFlags && s.settings.chainEntry()?.takeIf { it != x } == null && r.flag.isNotEmpty()) {
+                if (x != null && s.settings.exitFlags && s.settings.mode(x.sub) != RoutingMode.Direct && s.settings.chainEntry()?.takeIf { it != x } == null && r.flag.isNotEmpty()) {
                     withContext(Dispatchers.IO) {
                         val p = Subs.profiles(ctx, x.sub).byRemarks(x.profile)?.takeIf { it.members.isEmpty() }
                         if (p != null) Countries.put(ctx, x.sub, mapOf(x.profile to r.country), mapOf(x.profile to Countries.endpoint(p)))
@@ -429,7 +472,7 @@ internal fun App(s: UiState, only: Screen? = null) {
         }
     }
     val alert = remember(s.subs, alertEpoch, resumed.value) { ExpiryAlert.pick(ctx, s.subs) }
-    val clock = rememberClock(s.vpn.status == Status.On)
+    val clock = rememberClock(s.vpn.status == Status.On || s.vpn.paused)
     val icon by produceState<ImageBitmap?>(null, sub?.id, iconEpoch) {
         value = sub?.let { withContext(Dispatchers.IO) { SubIcon.load(ctx, it.id)?.asImageBitmap() } }
     }
@@ -441,7 +484,8 @@ internal fun App(s: UiState, only: Screen? = null) {
     LaunchedEffect(Unit) {
         if (s.settings.pingOnStart && !s.pings.running) pingSub(sub?.id)
     }
-    BackHandler(enabled = s.screen == Screen.AddSub && s.subs.isNotEmpty()) { s.screen = Screen.Home }
+    val leaveAdd = { s.screen = if (serversOnly) Screen.Servers else Screen.Home }
+    BackHandler(enabled = s.screen == Screen.AddSub && s.subs.isNotEmpty()) { leaveAdd() }
     fun openSpeed(target: Selection?) {
         if (target == null) return
         s.sheet = Sheet.None
@@ -480,6 +524,11 @@ internal fun App(s: UiState, only: Screen? = null) {
 
     @Composable
     fun ServersPage(pane: Boolean) {
+        LaunchedEffect(s.subs.isEmpty()) {
+            if (pane || s.subs.isEmpty() || !Usage.firstHint(ctx)) return@LaunchedEffect
+            delay(600)
+            snackbars.notice(ctx.getString(R.string.servers_hold_hint))
+        }
         fun take(x: Selection) {
             choose(x)
             if (!pane) closeServers()
@@ -494,6 +543,7 @@ internal fun App(s: UiState, only: Screen? = null) {
             subs = s.subs,
             shown = shown.takeUnless { all && s.shown == Usage.ALL_TAB },
             servers = s.subs.associate { x -> x.id to s.profiles(ctx, x.id).count { it.supported } },
+            bare = s.subs.map { it.id }.filterTo(HashSet(), s::bare),
             refreshing = s.refreshing,
             auto = s.settings.autoFeature,
             autoActive = s.settings.autoSelect,
@@ -504,6 +554,8 @@ internal fun App(s: UiState, only: Screen? = null) {
             onAuto = { if (s.settings.autoSelect) s.sheet = Sheet.AutoWhy else autoOn() },
             onAdd = { openAdd() },
             onRefreshAll = { refreshAll() },
+            sort = s.settings.sort,
+            onSort = { updateSettings(s.settings.copy(sort = it)) },
             actions = SubActions(
                 onReorder = { ids ->
                     Subs.reorder(ctx, ids)
@@ -518,7 +570,7 @@ internal fun App(s: UiState, only: Screen? = null) {
                             snackbars.error(ctx.getString(R.string.servers_no_servers_to_copy))
                         } else {
                             ctx.copyText(links.joinToString("\n"))
-                            snackbars.notice(ctx.getString(R.string.servers_copied_count, links.size))
+                            if (Build.VERSION.SDK_INT < 33) snackbars.notice(ctx.getString(R.string.servers_copied_count, ctx.resources.getQuantityString(R.plurals.servers_count, links.size, links.size)))
                         }
                     }
                 },
@@ -531,7 +583,8 @@ internal fun App(s: UiState, only: Screen? = null) {
                     if (s.shown == it.id) s.shown = null
                     if (s.subs.isEmpty()) s.screen = Screen.AddSub
                 },
-                onAddServer = { openAdd() }
+                onAddServer = { openAdd() },
+                onServices = if (s.settings.services.isEmpty()) null else { x -> checking = x }
             ),
             onBack = { closeServers() },
             pane = pane,
@@ -555,12 +608,12 @@ internal fun App(s: UiState, only: Screen? = null) {
                 }
             },
             allPage = { query ->
-                var details by remember { mutableStateOf<AllEntry?>(null) }
+                var details by rememberKept("server:all")
                 val queued = s.pingAll?.let { list -> list.drop(list.indexOf(s.pings.sub) + 1).toSet() }.orEmpty()
                 val entries = s.subs.flatMap { x ->
                     val pp = s.pingsFor(ctx, x.id)
                     s.profiles(ctx, x.id).filter { it.usable }.map { p ->
-                        AllEntry(x.id, p, pp?.results?.get(p.remarks), pp?.errors?.get(p.remarks), pp?.waiting(p.remarks) == true || x.id in queued)
+                        AllEntry(x.id, p, pp?.results?.get(p.remarks), pp?.errors?.get(p.remarks), pp?.waiting(p.remarks) == true || x.id in queued, subTitle(x))
                     }
                 }
                 val pinned = s.subs.flatMap { x -> s.settings.pinned(x.id).map { x.id + "\u001f" + it } }.toSet()
@@ -576,7 +629,7 @@ internal fun App(s: UiState, only: Screen? = null) {
                 } else {
                     null
                 }
-                details?.let { d -> entries.firstOrNull { it.key == d.key } ?: d }?.let { e ->
+                entries.firstOrNull { it.key == details }?.let { e ->
                     val active = s.vpn.status.active && !s.vpn.blocked && e.selection == activeSel()
                     ServerDetails(
                         e.p, e.ping, e.error, s.pingsFor(ctx, e.sub)?.running == true, e.selection == sel,
@@ -588,7 +641,7 @@ internal fun App(s: UiState, only: Screen? = null) {
                 AllServersContent(
                     entries, pinned, sel?.takeIf { !s.settings.autoSelect }, s.settings.autoFeature, s.settings.autoSelect, autoPick,
                     s.settings.sort, s.settings.serverInfo, query,
-                    columns = columns, navInset = !pane,
+                    columns = columns, last = remember(entries, s.settings.autoWl, s.settings.autoWlSubs) { entries.filter { s.settings.lastInList(it.sub, it.p) }.mapTo(HashSet()) { it.selection } }, navInset = !pane,
                     onAuto = {
                         if (s.settings.autoSelect) {
                             s.sheet = Sheet.AutoWhy
@@ -598,7 +651,7 @@ internal fun App(s: UiState, only: Screen? = null) {
                             if (!pane) closeServers()
                         }
                     },
-                    onLongClick = { details = it }
+                    onLongClick = { details = it.key }
                 ) { e -> take(e.selection) }
             }
         ) { page, query, onFound ->
@@ -628,10 +681,12 @@ internal fun App(s: UiState, only: Screen? = null) {
                 onFound = onFound,
                 prefs = prefsFor(shown),
                 connectedProfile = activeProfile,
-                onDisconnect = { RynetService.disconnect(ctx, "server sheet") }
+                onDisconnect = { RynetService.disconnect(ctx, "server sheet") },
+                kept = shown
             ) { p -> take(Selection(shown, p.remarks)) }
         }
     }
+    val cta = if (s.vpn.status != Status.Off) R.string.servers_connect else R.string.servers_select
     LaunchedEffect(s.screen) { if (only != null && s.screen == Screen.Home) (ctx as? Activity)?.finish() }
     AnimatedContent(
         targetState = s.screen,
@@ -664,8 +719,13 @@ internal fun App(s: UiState, only: Screen? = null) {
                             fetch(url) { s.screen = Screen.Home }
                         }
                     },
-                    onBack = if (s.subs.isNotEmpty()) ({ s.screen = Screen.Home }) else null,
+                    onBack = if (s.subs.isNotEmpty()) leaveAdd else null,
                     onSettings = if (s.subs.isEmpty()) ({ ctx.startActivity(SettingsActivity.intent(ctx)) }) else null,
+                    onRestored = { new ->
+                        s.settings = new
+                        s.reloadSubs(ctx)
+                        if (s.subs.isNotEmpty()) s.screen = Screen.Home
+                    },
                     onTvOffer = { s.tvOffer = it },
                     tvReceive = if (isTv(ctx)) ::receiveTv else null,
                     onSubmit = { text -> if (Local.isServers(text)) addServers(text) { celebrate() } else fetch(text) { celebrate() } }
@@ -679,13 +739,14 @@ internal fun App(s: UiState, only: Screen? = null) {
                         profile = t?.let { s.profiles(ctx, it.sub).byRemarks(it.profile) },
                         onStart = { t?.let { RynetService.speedtest(ctx, it) } },
                         onCancel = { RynetService.cancelSpeedtest(ctx) },
-                        onBack = { (ctx as? Activity)?.finish() }
+                        onBack = { (ctx as? Activity)?.finish() },
+                        onPick = { s.screen = Screen.Servers }
                     )
                 }
                 if (expanded) WideFrame(RailTab.Speed) { Pane(Modifier.weight(1f), content = page) } else page()
             }
 
-            Screen.Servers -> ServersPage(pane = false)
+            Screen.Servers -> CompositionLocalProvider(LocalServerCta provides cta) { ServersPage(pane = false) }
 
             Screen.Settings, Screen.SettingsPage, Screen.Rules, Screen.RulesText, Screen.Diag -> {}
 
@@ -696,6 +757,7 @@ internal fun App(s: UiState, only: Screen? = null) {
                     icon = icon,
                     vpn = s.vpn,
                     profile = s.profiles(ctx, sel?.sub).byRemarks(sel?.profile),
+                    pending = sel != null && s.unread(sel.sub),
                     ping = s.vpn.ping.takeIf { s.vpn.status == Status.On && it > 0 } ?: sel?.let { x ->
                         s.pingsFor(ctx, x.sub)?.results?.get(x.profile)
                             ?: s.auto?.candidates?.firstOrNull { it.sub == x.sub && it.profile == x.profile && it.ms >= 0 }?.ms
@@ -703,6 +765,7 @@ internal fun App(s: UiState, only: Screen? = null) {
                     pingWaiting = !(s.vpn.status == Status.On && s.vpn.ping > 0) && sel?.let { s.pingsFor(ctx, it.sub)?.waiting(it.profile) } == true,
                     info = s.settings.serverInfo,
                     bg = s.settings.homeBg,
+                    button = s.settings.homeButton,
                     alert = alert,
                     geoWarn = geoWarn,
                     geoBusy = geoBusy,
@@ -718,11 +781,11 @@ internal fun App(s: UiState, only: Screen? = null) {
                         val used = id?.let { Usage.top(ctx, it) }.orEmpty().mapNotNull { list.byRemarks(it) }
                         val best = list.filter { (pings[it.remarks] ?: -1) >= 0 }.sortedBy { pings[it.remarks] }
                         (listOfNotNull(list.byRemarks(sel?.profile)) + pinned + used + best + list).distinctBy { it.remarks }.take(6).map { p ->
-                            SlideItem(p.remarks, p.name, p.kind, p.flag, pings[p.remarks]?.takeIf { it >= 0 }?.toString(), p.remarks == sel?.profile)
+                            SlideItem(p.remarks, p.name, p.kind, p.flag, pings[p.remarks]?.takeIf { it >= 0 }?.let { ctx.getString(R.string.auto_ms, it) }, p.remarks == sel?.profile)
                         }
                     },
                     autoOn = s.settings.autoSelect,
-                    autoSub = sub?.info?.title
+                    autoSub = sub?.let { subTitle(it) }
                 )
                 val actions = HomeActions(
                     onToggle = ::toggle,
@@ -730,11 +793,16 @@ internal fun App(s: UiState, only: Screen? = null) {
                     onServers = { if (!expanded) openServers() },
                     onSettings = { ctx.startActivity(SettingsActivity.intent(ctx)) },
                     onSpeed = { openSpeed(sel) },
+                    onRoutes = { ctx.startActivity(SettingsActivity.traffic(ctx)) },
+                    onPause = { RynetService.pause(ctx, it) },
                     onChain = {
                         s.entryShown = s.settings.chainEntry()?.sub?.takeIf { id -> s.subs.any { it.id == id } } ?: sel?.sub
                         s.sheet = Sheet.Entry
                     },
-                    onChainSwitch = { on -> updateSettings(s.settings.copy(chain = on)) },
+                    onChainSwitch = { on ->
+                        updateSettings(s.settings.copy(chain = on))
+                        if (s.settings.copy(chain = true).chainEntry() != null) reconnect()
+                    },
                     onGeoDownload = geoDownload,
                     onDismissAlert = { id ->
                         ExpiryAlert.dismiss(ctx, id)
@@ -751,10 +819,12 @@ internal fun App(s: UiState, only: Screen? = null) {
                 if (!expanded) {
                     GrainHomeScreen(data, actions, clock)
                 } else {
-                    GrainHomeScreen(data, actions, clock, pane = true) { backdrop, hero ->
-                        WideFrame(RailTab.Home, backdrop, sel) {
-                            hero(Modifier.weight(1f))
-                            Pane(Modifier.width((LocalConfiguration.current.screenWidthDp * 0.36f).dp.coerceIn(340.dp, 480.dp))) { ServersPage(pane = true) }
+                    CompositionLocalProvider(LocalRail provides remember { FocusRequester() }) {
+                        GrainHomeScreen(data, actions, clock, pane = true) { backdrop, hero ->
+                            WideFrame(RailTab.Home, backdrop, sel) {
+                                hero(Modifier.weight(1f))
+                                Pane(Modifier.width((LocalConfiguration.current.screenWidthDp * 0.36f).dp.coerceIn(340.dp, 480.dp))) { CompositionLocalProvider(LocalServerCta provides cta) { ServersPage(pane = true) } }
+                            }
                         }
                     }
                 }
@@ -762,8 +832,18 @@ internal fun App(s: UiState, only: Screen? = null) {
         }
     }
 
+    dropping?.let { dead ->
+        DeleteDialog(
+            stringResource(R.string.servers_dead_title),
+            stringResource(R.string.servers_dead_text, pluralStringResource(R.plurals.servers_count, dead.size, dead.size)),
+            stringResource(R.string.servers_dead_confirm),
+            onConfirm = { dropDead(dead) },
+            onDismiss = { dropping = null },
+            dismissText = stringResource(R.string.servers_cancel)
+        )
+    }
     when (s.sheet) {
-        Sheet.Entry -> {
+        Sheet.Entry -> CompositionLocalProvider(LocalServerCta provides R.string.servers_use_as_entry) {
             val shown = s.entryShown?.takeIf { id -> s.subs.any { it.id == id } } ?: sub?.id
             val pings = s.pingsFor(ctx, shown)
             val entry = s.settings.chainEntry()
@@ -789,7 +869,23 @@ internal fun App(s: UiState, only: Screen? = null) {
                 },
                 onDismiss = { s.sheet = Sheet.None },
                 title = stringResource(R.string.servers_chain_first),
-                header = { SubChips(s.subs, shown) { s.entryShown = it } },
+                header = {
+                    if (s.settings.chain && entry != null) {
+                        PillButton(
+                            stringResource(R.string.servers_chain_remove),
+                            {
+                                updateSettings(s.settings.copy(chain = false))
+                                s.sheet = Sheet.None
+                                reconnect()
+                            },
+                            Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp).fillMaxWidth(),
+                            accent = false,
+                            container = MaterialTheme.colorScheme.inner,
+                            leading = { Icon(Glyph.Close, null, Modifier.size(20.dp)) }
+                        )
+                    }
+                    SubChips(s.subs, shown) { s.entryShown = it }
+                },
                 contentKey = shown
             )
         }

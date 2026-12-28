@@ -256,6 +256,7 @@ impl App {
             self.auto_net.once(NET_MS, App::auto_net_pick);
         }
         self.net_change.once(1500, App::network_changed);
+        self.settle_medium();
     }
 
     pub fn auto_net_pick(&mut self) {
@@ -336,7 +337,7 @@ impl App {
             for x in members {
                 let covers = |l: &[String]| l.contains(&x.remarks) || (group && l.contains(&p.remarks));
                 let entry = chain.as_ref().is_some_and(|(a, b)| *a == sub && *b == x.remarks);
-                if !x.usable() || covers(skip) || entry {
+                if !x.usable() || covers(skip) || entry || s.auto_skips(&x) {
                     continue;
                 }
                 let sig = auto::sig(&x);
@@ -574,10 +575,10 @@ impl App {
     }
 
     fn auto_lead(&mut self, id: u64, round: u32) {
+        let margin = self.settings.auto_margin;
         let Some(run) = self.run(id) else { return };
-        let mut lead: Vec<usize> = (0..run.all.len()).filter(|i| run.all[*i].answered()).collect();
-        lead.sort_by_key(|i| (!run.prefers(&run.all[*i]), run.all[*i].samples[0]));
-        lead.truncate(3);
+        let passed: Vec<usize> = (0..run.all.len()).filter(|i| run.all[*i].answered()).collect();
+        let mut lead = auto::leading(&passed, margin, |i| run.prefers(&run.all[i]), |i| run.all[i].samples[0]);
         for i in 0..run.all.len() {
             if run.is_current(i) && run.all[i].answered() && !lead.contains(&i) {
                 lead.push(i);
@@ -643,6 +644,10 @@ impl App {
         for h in speed_history() {
             speeds.entry(h.name).or_insert(((h.download / 1e6 / 5.0) as i64).clamp(0, 40));
         }
+        let avoid = self.flaps.avoid(now_ms());
+        for e in &mut run.all {
+            e.avoid = avoid.contains(&e.target());
+        }
         let pick = auto::choose(&run.all, run.mode, &self.settings, run.current.as_ref(), run.failed, run.initial, &speeds);
         if run.mode == Net::Whitelist {
             let sigs = |f: fn(&Entry) -> bool| uniq(run.all.iter().filter(|e| e.tried() && f(e)).map(|e| auto::sig(&e.server)).collect());
@@ -654,7 +659,7 @@ impl App {
             let p = if ms >= 0 {
                 Ping { ms: Some(ms), error: String::new() }
             } else {
-                Ping { ms: None, error: run.errors.remove(&i).unwrap_or_else(|| t("Не проходит", "Fails")) }
+                Ping { ms: None, error: run.errors.remove(&i).unwrap_or_else(|| t("Недоступен", "Unreachable")) }
             };
             let here = self.settings.sub.as_ref() == Some(&e.sub);
             let to = if here { &mut self.pings } else { self.pings_by_sub.entry(e.sub.clone()).or_default() };
@@ -690,6 +695,7 @@ impl App {
             chosen: pick.chosen.map(|i| run.all[i].target()),
         };
         let was = std::mem::replace(&mut self.auto_info, info);
+        let planned = !run.initial && !run.failed && (run.mode == Net::Free || run.mode.key() == was.mode);
         self.auto_info.save();
         if run.look {
             return;
@@ -740,7 +746,7 @@ impl App {
             if initial {
                 app.phase = Phase::Off;
             }
-            app.connect_selected();
+            if planned { app.move_to_selected() } else { app.connect_selected() }
         })));
     }
 
@@ -761,9 +767,9 @@ impl App {
         let from_ms = old.map_or(-1, |c| c.ms);
         let name = format!("{} {}", to.server.flag, to.server.name).trim().to_string();
         let ms = if to.ms() >= 0 { t(" (%1 мс)", " (%1 ms)").replace("%1", &to.ms().to_string()) } else { String::new() };
-        let to = format!("{}{ms}", t("«%1»", "\"%1\"").replace("%1", &name));
-        let from = t("«%1»", "\"%1\"").replace("%1", &from_name);
-        let switched = t("Переключился на %1.", "Switched to %1.").replace("%1", &to);
+        let to = format!("{}{ms}", t("«%1»", "“%1”").replace("%1", &name));
+        let from = t("«%1»", "“%1”").replace("%1", &from_name);
+        let switched = t("Переключено на %1.", "Switched to %1.").replace("%1", &to);
         let mode = self.auto_info.mode.as_str();
         let (title, text) = if mode == "whitelist" && was.mode != "whitelist" {
             let why = t("Зарубежные сайты не открываются напрямую.", "Foreign sites don't open directly.");
@@ -774,14 +780,14 @@ impl App {
         } else if failed {
             (t("%1 не отвечает", "%1 isn't responding").replace("%1", &from), switched)
         } else if from_ms >= 0 {
-            let text = t("%1 против %2 мс у %3. Переключился.", "%1 vs %2 ms on %3. Switched.");
+            let text = t("Переключено на %1 — было %2 мс (%3).", "Switched to %1 (was %2 ms on %3).");
             let text = text.replace("%2", &from_ms.to_string()).replace("%3", &from).replace("%1", &to);
             (t("Нашёлся сервер быстрее", "Found a faster server"), text)
         } else {
             (t("Нашёлся сервер быстрее", "Found a faster server"), switched)
         };
         self.alert(&title, &text);
-        self.say(title);
+        self.say(format!("{title}. {}", t("Переключено на «%1»", "Switched to “%1”").replace("%1", &name)));
     }
 
     pub fn cancel_auto_pick(&mut self) {
@@ -795,7 +801,7 @@ impl App {
         }
     }
 
-    pub fn auto_choose(&mut self, sub: &str, remarks: &str) {
+    pub fn auto_choose(&mut self, sub: &str, remarks: &str, start: bool) {
         let same = self.settings.sub.as_deref() == Some(sub) && self.settings.profile.as_deref() == Some(remarks);
         let connecting = self.phase == Phase::Wait;
         if connecting && same && !self.settings.auto_select {
@@ -804,7 +810,7 @@ impl App {
         if connecting {
             self.disconnect();
         }
-        let reconnect = connecting || matches!(self.phase, Phase::On | Phase::Fail) || self.blocked;
+        let reconnect = start || connecting || matches!(self.phase, Phase::On | Phase::Fail) || self.blocked;
         self.choose_target(sub, remarks, false);
         self.load_servers(Some(Box::new(move |app| {
             if reconnect {
@@ -822,9 +828,9 @@ impl App {
                 let mut l = load.borrow_mut();
                 (std::mem::take(&mut l.1), l.2.take())
             };
-            let have: HashSet<&str> = by_sub.values().flatten().map(auto::transport).collect();
+            let have: HashSet<&str> = by_sub.values().flat_map(|l| each_server(l)).map(auto::transport).collect();
             let transports = auto::TRANSPORTS.iter().filter(|x| have.contains(*x)).map(|x| x.to_string()).collect();
-            app.auto_servers = by_sub.iter().map(|(s, l)| (s.clone(), l.iter().map(|x| x.remarks.clone()).collect())).collect();
+            app.auto_servers = by_sub.iter().map(|(s, l)| (s.clone(), each_server(l).map(|x| x.remarks.clone()).collect())).collect();
             let mut next = app.settings.clone();
             next.auto_skip.retain(|sub, l| {
                 l.retain(|r| app.auto_servers.get(sub).is_some_and(|k| k.contains(r)));
@@ -845,10 +851,14 @@ impl App {
             let load = load.clone();
             self.describe(&body, move |app, r| {
                 let all = app.parse_servers(&r, &sub);
-                let each = all.into_iter().flat_map(|p| if p.members.is_empty() { vec![p] } else { p.members });
+                let each = all.into_iter().filter_map(|mut p| {
+                    let group = !p.members.is_empty();
+                    p.members.retain(Server::usable);
+                    if group { !p.members.is_empty() } else { p.usable() }.then_some(p)
+                });
                 let left = {
                     let mut l = load.borrow_mut();
-                    l.1.insert(sub, each.filter(Server::usable).collect());
+                    l.1.insert(sub, each.collect());
                     l.0 -= 1;
                     l.0
                 };
@@ -875,7 +885,7 @@ impl App {
         self.mark(AUTO);
     }
 
-    pub fn auto_mark_server(&mut self, sub: &str, remarks: &str, whitelist: bool, on: bool) {
+    pub fn auto_mark_servers(&mut self, sub: &str, names: &[String], whitelist: bool, on: bool) {
         let known = self.auto_servers.get(sub).cloned().unwrap_or_default();
         let mut next = self.settings.clone();
         let (subs, servers) = marks(&mut next, whitelist);
@@ -884,9 +894,9 @@ impl App {
             subs.retain(|s| s != sub);
             now = known;
         }
-        now.retain(|r| r != remarks);
+        now.retain(|r| !names.contains(r));
         if on {
-            now.push(remarks.into());
+            now.extend_from_slice(names);
         }
         if !now.is_empty() {
             servers.insert(sub.into(), now);
@@ -894,6 +904,10 @@ impl App {
         self.change_settings(next);
         self.mark(AUTO);
     }
+}
+
+pub fn each_server(list: &[Server]) -> impl Iterator<Item = &Server> {
+    list.iter().flat_map(|p| if p.members.is_empty() { std::slice::from_ref(p) } else { &p.members })
 }
 
 fn marks(s: &mut Settings, whitelist: bool) -> (&mut Vec<String>, &mut BTreeMap<String, Vec<String>>) {

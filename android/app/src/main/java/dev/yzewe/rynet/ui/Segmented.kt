@@ -6,7 +6,6 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,7 +43,6 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
@@ -147,13 +144,9 @@ fun <T> Choice(
                     tween(220, easing = FastOutSlowInEasing),
                     label = "chipBg"
                 )
-                val fg by animateColorAsState(
-                    if (isActive) c.onPrimary else c.onSurfaceVariant,
-                    tween(220, easing = FastOutSlowInEasing),
-                    label = "chipFg"
-                )
+                val fg = inkOn(bg, c.onSurfaceVariant, c.onPrimary)
                 val corner by animateDpAsState(
-                    if (isActive) 100.dp else 8.dp,
+                    if (isActive) 100.dp else 4.dp,
                     tween(220, easing = FastOutSlowInEasing),
                     label = "chipCorner"
                 )
@@ -194,34 +187,10 @@ fun <T> Choice(
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
                         softWrap = false,
-                        autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 14.sp, stepSize = 0.5.sp)
+                        autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = with(density) { 10.dp.toSp() }, maxFontSize = 14.sp, stepSize = 0.5.sp)
                     )
                 }
             }
         }
-    }
-}
-
-@Composable
-fun SmallChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val c = MaterialTheme.colorScheme
-    val view = LocalView.current
-    val bg by animateColorAsState(if (selected) c.primary else c.card, label = "smallChipBg")
-    val fg by animateColorAsState(if (selected) c.onPrimary else c.onSurfaceVariant, label = "smallChipFg")
-    Row(
-        modifier
-            .heightIn(min = 32.dp)
-            .clip(MaterialTheme.shapes.small)
-            .background(bg)
-            .clickable {
-                view.haptic(Haptic.Segment)
-                onClick()
-            }
-            .padding(horizontal = 12.dp)
-            .semantics { this.selected = selected },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
-    ) {
-        Text(text, color = fg, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, softWrap = false)
     }
 }

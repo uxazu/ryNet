@@ -51,7 +51,7 @@ impl Part {
     pub fn read(self, v: &str) -> Option<String> {
         match self {
             Part::Category => geosite(v),
-            Part::App => Some(v.trim().to_string()).filter(|t| valid_process(t)),
+            Part::App => app(v),
             Part::Site => domain(v),
             Part::Word => word(v),
             Part::Net => net(v),
@@ -162,6 +162,35 @@ impl Default for Route {
 
 pub fn rows(text: &str) -> impl Iterator<Item = &str> {
     lines(text).map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'))
+}
+
+pub fn wrong_row(text: &str) -> Option<usize> {
+    lines(text).position(|l| !rows(l).all(sound)).map(|i| i + 1)
+}
+
+fn sound(row: &str) -> bool {
+    let row = before(bare(row), " #").trim().trim_matches(['\'', '"']);
+    if row.is_empty() || row == "rules:" {
+        return true;
+    }
+    let ports = |v: &str| v.split([',', '/']).all(|x| port(x).is_some());
+    if let Some(f) = fields(row) {
+        let v = f.get(1).copied().unwrap_or_default();
+        return match f[0].to_uppercase().as_str() {
+            "IP-CIDR" | "IP-CIDR6" => cidr(v).is_some(),
+            "DST-PORT" => ports(v),
+            "NETWORK" => ["tcp", "udp"].contains(&v.to_lowercase().as_str()),
+            _ => !v.is_empty(),
+        };
+    }
+    let (kind, rest) = row.split_once(',').unwrap_or((row, ""));
+    match kind.trim().to_uppercase().as_str() {
+        "MATCH" | "FINAL" => true,
+        "SRC-PORT" => ports(rest.split(',').next().unwrap_or_default().trim()),
+        "DOMAIN-REGEX" => !rest.trim().is_empty(),
+        "AND" | "OR" | "NOT" => rest.trim().starts_with("((") && rest.matches('(').count() == rest.matches(')').count(),
+        _ => false,
+    }
 }
 
 fn bare(row: &str) -> &str {
@@ -302,6 +331,11 @@ pub fn net(input: &str) -> Option<String> {
     }
 }
 
+pub fn app(input: &str) -> Option<String> {
+    let name = input.trim().trim_matches('"').rsplit(['\\', '/']).next()?.trim();
+    valid_process(name).then(|| name.to_string())
+}
+
 pub fn valid_process(s: &str) -> bool {
     !s.is_empty() && s.encode_utf16().count() <= 128 && !s.contains([',', '\n', '\r', '#'])
 }
@@ -337,13 +371,18 @@ pub fn guess(input: &str) -> Option<Piece> {
     if starts_ci(v, GEOIP) {
         return Some(piece(Part::Net, net(v)?));
     }
+    if v.contains('\\') || (v.trim_end_matches('"').to_lowercase().ends_with(".exe") && !v.contains('/')) {
+        return app(v).map(|a| piece(Part::App, a));
+    }
     let net = net(v).map(|n| piece(Part::Net, n));
     let port = || port(v).map(|p| piece(Part::Port, p));
     net.or_else(port).or_else(|| domain(v).filter(|d| d.contains('.')).map(|d| piece(Part::Site, d)))
 }
 
 pub fn split(text: &str) -> Vec<String> {
-    text.split(|c: char| c.is_whitespace() || c == ',' || c == ';').filter(|s| !s.is_empty()).map(str::to_string).collect()
+    let parts = text.split([',', ';', '\n', '\r']);
+    let words = parts.flat_map(|p| if p.contains('\\') { vec![p.trim()] } else { p.split_whitespace().collect() });
+    words.filter(|s| !s.is_empty()).map(str::to_string).collect()
 }
 
 fn targets_json(list: &[Target]) -> Value {
@@ -506,6 +545,34 @@ fn old_rules(o: &Obj) -> Vec<Route> {
     out
 }
 
+pub fn old_lists(o: &Obj) -> Vec<Route> {
+    let list = |key: &str, part: Part| -> What {
+        let text = str_of(o, key);
+        tidy(text.split([',', ';', '\r', '\n']).filter_map(|v| part.read(v.trim())).map(|v| piece(part, v)).collect())
+    };
+    let only = str_of(o, "processesMode") == "include";
+    let apps = if only {
+        t("Программы через VPN", "Apps via VPN")
+    } else {
+        t("Программы мимо VPN", "Apps that skip the VPN")
+    };
+    let one = |id: &str, name: String, action: &str, what: What| Route {
+        id: id.into(),
+        name,
+        icon: icon(&what),
+        action: action.into(),
+        what,
+        ..Default::default()
+    };
+    [
+        one("oldports", t("Порты напрямую", "Ports that go direct"), "direct", list("directPorts", Part::Port)),
+        one("oldapps", apps, if only { "proxy" } else { "direct" }, list("processes", Part::App)),
+    ]
+    .into_iter()
+    .filter(|r| !r.what.is_empty())
+    .collect()
+}
+
 pub fn icon(what: &[Piece]) -> i64 {
     match what.first().map(|p| p.part) {
         Some(Part::App) => 4,
@@ -532,7 +599,7 @@ pub fn routes_from(o: &Obj, text: String) -> Vec<Route> {
     let mut out = old_rules(o);
     out.extend(objects(o.get("sets")).map(stored));
     out.push(Route {
-        id: "oldtext".into(), name: t("Мои правила mihomo", "My mihomo rules"), icon: 17, text, ..Default::default()
+        id: "oldtext".into(), name: t("Свои правила mihomo", "Custom mihomo rules"), icon: 17, text, ..Default::default()
     });
     if out[out.len() - 1].empty() {
         out.pop();
@@ -743,6 +810,16 @@ mod tests {
         (sub.into(), profile.into())
     }
 
+    #[test]
+    fn wrong_rows() {
+        let good = "# note\nrules:\n- DOMAIN-SUFFIX,example.com,DIRECT\n'GEOSITE,youtube'\nIP-CIDR,10.0.0.0/8,DIRECT,no-resolve\n\
+            DST-PORT,80/443,PROXY\nAND,((DOMAIN,a.b),(NETWORK,udp)),REJECT\nDOMAIN-REGEX,^a(b|c)$,DIRECT\nMATCH,PROXY # rest\n";
+        assert_eq!(wrong_row(good), None);
+        for bad in ["bad line", "DOMAIN", "DOMAIN,", "IP-CIDR,300.1.1.1/8", "DST-PORT,http", "NETWORK,icmp", "AND,(DOMAIN,a", "IP-ASN,1"] {
+            assert_eq!(wrong_row(&format!("DOMAIN,a.b\n\n{bad}\nDOMAIN,c.d")), Some(3), "{bad}");
+        }
+    }
+
     fn work() -> Route {
         let sites = what(Part::Site, &["slack.com", "notion.so"]);
         let more = [what(Part::App, &["slack.exe"]), what(Part::Net, &["10.0.0.0/8"]), what(Part::Category, &["github"])].concat();
@@ -781,6 +858,7 @@ mod tests {
         assert_eq!(port("27000 - 27100 udp").as_deref(), Some("udp:27000-27100"));
         assert_eq!((port("443").as_deref(), port("tcp:22").as_deref()), (Some("443"), Some("tcp:22")));
         assert!(["70000", "90-80", "tcp 5 udp", "0", "x"].iter().all(|p| port(p).is_none()));
+        assert_eq!(Part::App.read("\"C:\\Program Files (x86)\\Steam\\steam.exe\"").as_deref(), Some("steam.exe"));
         assert!(word("a").is_none() && word("a b").is_none() && word("Vk").as_deref() == Some("vk"));
     }
 
@@ -793,6 +871,10 @@ mod tests {
         assert_eq!(kind("geosite:YouTube"), Some((Part::Category, "youtube".into())));
         assert_eq!(kind("443"), Some((Part::Port, "443".into())));
         assert_eq!(kind("телеграм"), None);
+        assert_eq!(kind("steam.exe"), Some((Part::App, "steam.exe".into())));
+        assert_eq!(kind("\"C:\\Program Files (x86)\\Steam\\steam.exe\""), Some((Part::App, "steam.exe".into())));
+        assert_eq!(kind("https://example.com/setup.exe"), Some((Part::Site, "example.com".into())));
+        assert_eq!(split("a.com b.com,C:\\Program Files\\x.exe\n443"), ["a.com", "b.com", "C:\\Program Files\\x.exe", "443"]);
     }
 
     #[test]
@@ -885,6 +967,36 @@ mod tests {
         let saved = s.to_json();
         assert!(!saved.contains_key("rules") && !saved.contains_key("userRules"));
         assert_eq!(Settings::from(&saved), s);
+    }
+
+    #[test]
+    fn old_programs_and_ports_become_routes() {
+        let old = json!({
+            "routingMode": "smart", "routingFor": {"a": "global"}, "directPorts": "443, 8000-8100; bad",
+            "processes": "chrome.exe, My App.exe", "sets": [{"id": "x", "name": "X", "action": "block", "domains": ["a.com"]}],
+        });
+        let s = settings(old.clone());
+        assert_eq!(s.routes.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["oldports", "oldapps", "x"]);
+        assert_eq!((s.routing.as_str(), s.routing_for.len()), ("smart", 1));
+        let want = [
+            "DST-PORT,443,DIRECT",
+            "DST-PORT,8000-8100,DIRECT",
+            "PROCESS-NAME,chrome.exe,DIRECT",
+            "PROCESS-NAME,My App.exe,DIRECT",
+            "DOMAIN-SUFFIX,a.com,REJECT",
+        ];
+        assert_eq!(all(&s), want);
+        assert_eq!(Settings::from(&s.to_json()), s);
+        assert_eq!(settings(json!({"processes": "", "directPorts": "", "routingMode": "smart"})).routes, []);
+        let mut only = object(old);
+        only.insert("processesMode".into(), json!("include"));
+        let s = Settings::from(&only);
+        assert_eq!((s.routing.as_str(), s.routing_for.len()), ("direct", 0));
+        assert!(all(&s).contains(&"PROCESS-NAME,chrome.exe,PROXY".to_string()));
+        let mut again = s.to_json();
+        again.insert("processes".into(), json!("steam.exe"));
+        let ids = Settings::from(&again).routes.iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids, ["oldapps", "oldports", "x"]);
     }
 
     #[test]

@@ -15,9 +15,9 @@ object Backup {
         Subs("subs", R.string.settings_backup_part_subs, emptyList()),
         Routing("routing", R.string.settings_backup_part_routing, listOf("routingMode", "routingFor", "rules", "sets", "rest", "userRules", "geoSources", "fakeDns")),
         Network("network", R.string.settings_backup_part_network, listOf("chain", "proxyMode", "proxyPort", "chainSub", "chainProfile", "fragment", "fragmentLength", "fragmentInterval", "mtu", "killSwitch", "background", "serverDns", "serverDnsCustom", "dnsServers", "perServerDns", "vpnAppsOnly")),
-        Ping("ping", R.string.settings_backup_part_ping, listOf("pingOnStart", "pingMode", "pingParallel", "pingTimeout", "pingUrl", "ipUrl", "services", "healthCheck", "healthSec", "healthNotify", "autoSwitch", "healthIdle", "autoSelect", "autoFeature", "autoInterval", "autoSkipSubs", "autoSkip", "autoWlSubs", "autoWl", "autoPins", "autoTransports", "autoWhitelist", "autoHome", "autoFree", "autoMargin", "autoSpeed", "autoSaveData", "autoNotify", "reserveOnlyOnWhitelists")),
-        SubSettings("subSettings", R.string.settings_backup_part_sub_settings, listOf("autoUpdate", "sendHwid", "subClient", "subHeaders", "hwid", "refreshNotices")),
-        App("app", R.string.settings_backup_part_app, listOf("theme", "wallpaperColors", "seedColor", "orbStyle", "sort", "view", "grid", "homeBg", "sectionRadius", "sectionDivider", "serverInfo", "exitFlags", "pins", "notifyDetails", "liveUpdate", "liveChip", "autostart", "wifiPause", "lockOff", "debugLog", "sendLogs"))
+        Ping("ping", R.string.settings_backup_part_ping, listOf("pingOnStart", "pingMode", "pingParallel", "pingTimeout", "pingUrl", "ipUrl", "services", "healthCheck", "healthSec", "healthNotify", "autoSwitch", "healthIdle", "autoSelect", "autoFeature", "autoInterval", "autoSkipSubs", "autoSkip", "autoSkipCountries", "autoSkipNames", "autoWlSubs", "autoWl", "autoPins", "autoTransports", "autoWhitelist", "autoHome", "autoFree", "autoMargin", "autoSpeed", "autoSaveData", "autoNotify", "reserveOnlyOnWhitelists")),
+        SubSettings("subSettings", R.string.settings_backup_part_sub_settings, listOf("autoUpdate", "subRenew", "sendHwid", "subClient", "subHeaders", "hwid", "refreshNotices", "subPlugins")),
+        App("app", R.string.settings_backup_part_app, listOf("theme", "wallpaperColors", "seedColor", "orbStyle", "sort", "view", "grid", "homeBg", "homeButton", "cardRadius", "sectionDivider", "serverInfo", "exitFlags", "pins", "notifyDetails", "liveUpdate", "liveChip", "autostart", "wifiPause", "lockOff", "debugLog", "sendLogs"))
         ;
 
         companion object : ByKey<Part>({ entries })
@@ -90,6 +90,10 @@ object Backup {
                 importSubs(ctx, src)
             } else {
                 for (k in p.settingsKeys) if (src.has(k)) merged.put(k, src.get(k))
+                if (p == Part.App && src.has("sectionRadius") && !src.has("cardRadius")) {
+                    merged.remove("cardRadius")
+                    merged.put("sectionRadius", src.get("sectionRadius"))
+                }
             }
         }
         val new = Settings.fromJson(merged)

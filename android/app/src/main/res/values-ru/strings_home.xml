@@ -1,13 +1,19 @@
 <resources>
-    <string name="home_geo_missing">Списки российских сайтов не загружены: российские сайты пока идут через сервер</string>
+    <string name="home_geo_missing">Списки российских сайтов не загружены — пока они идут через VPN</string>
     <string name="home_geo_loading">Загрузка…</string>
     <string name="home_geo_download">Скачать</string>
     <string name="rail_home">Главная</string>
     <string name="home_speed">Скорость</string>
+    <string name="home_paused">На паузе</string>
+    <string name="home_resumes">Включится через</string>
+    <string name="home_pause_minutes">На %1$d минут</string>
+    <string name="home_pause_hour">На 1 час</string>
     <string name="home_settings">Настройки</string>
     <string name="home_no_response">Сервер не отвечает</string>
-    <string name="home_waiting_network">Жду сеть…</string>
-    <string name="home_failed">Не удалось подключиться</string>
+    <string name="home_waiting_network">Ожидание сети…</string>
+    <string name="home_failed">Ошибка подключения</string>
+    <string name="home_blocked">Трафик заблокирован</string>
+    <string name="home_unblock">Снять блокировку</string>
     <string name="home_not_connected">Не подключено</string>
     <string name="home_choose_server">Выберите сервер</string>
     <string name="home_auto">авто</string>

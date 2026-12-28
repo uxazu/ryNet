@@ -1,6 +1,8 @@
 package dev.yzewe.rynet.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
@@ -19,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -29,17 +32,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
 internal class Reorder(private val list: LazyListState, private val scope: CoroutineScope) {
     var held by mutableStateOf<String?>(null)
         private set
-    private var dragged by mutableStateOf<String?>(null)
+    var dragged by mutableStateOf<String?>(null)
+        private set
     private var top by mutableFloatStateOf(0f)
     private val rest = Animatable(0f)
     internal var keys: List<String> = emptyList()
     internal var onMove: (Int, Int) -> Unit = { _, _ -> }
     internal var onDrop: () -> Unit = {}
+    internal var onGrab: () -> Unit = {}
 
     private fun row(key: String) = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
 
@@ -50,7 +56,7 @@ internal class Reorder(private val list: LazyListState, private val scope: Corou
     }
 
     private fun start(key: String) {
-        top = row(key)?.offset?.toFloat() ?: return
+        top = (row(key)?.offset ?: return) + shift(key)
         dragged = key
         held = key
     }
@@ -64,22 +70,23 @@ internal class Reorder(private val list: LazyListState, private val scope: Corou
     private fun drop() {
         val key = dragged ?: return
         val from = shift(key)
-        dragged = null
-        onDrop()
-        scope.launch {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             rest.snapTo(from)
             rest.animateTo(0f, Springs.spatial())
             if (dragged == null && held == key) held = null
         }
+        dragged = null
+        onDrop()
     }
 
     private fun settle() {
         val key = dragged ?: return
         val from = keys.indexOf(key)
-        val middle = top + (row(key)?.size ?: return) / 2f
-        val rows = list.layoutInfo.visibleItemsInfo.mapNotNull { r -> keys.indexOf(r.key).takeIf { it >= 0 && it != from }?.let { it to r.offset + r.size / 2f } }
-        val to = rows.filter { (i, center) -> i > from && center < middle }.maxOfOrNull { it.first }
-            ?: rows.filter { (i, center) -> i < from && center > middle }.minOfOrNull { it.first }
+        val bottom = top + (row(key)?.size ?: return)
+        val rows = list.layoutInfo.visibleItemsInfo.mapNotNull { r -> keys.indexOf(r.key).takeIf { it >= 0 }?.let { it to r.offset + r.size / 2f } }
+        if (rows.zipWithNext().any { (a, b) -> a.first > b.first }) return
+        val to = rows.filter { (i, center) -> i > from && center < bottom }.maxOfOrNull { it.first }
+            ?: rows.filter { (i, center) -> i < from && center > top }.minOfOrNull { it.first }
             ?: return
         val first = list.firstVisibleItemIndex
         val offset = list.firstVisibleItemScrollOffset
@@ -91,7 +98,10 @@ internal class Reorder(private val list: LazyListState, private val scope: Corou
     fun row(key: String, animated: Modifier): Modifier = if (held == key) Modifier.zIndex(1f).graphicsLayer { translationY = shift(key) } else animated
 
     fun handle(key: String): Modifier = Modifier.pointerInput(key) {
-        detectDragGestures(onDragStart = { start(key) }, onDragEnd = ::drop, onDragCancel = ::drop) { change, by ->
+        detectDragGestures(onDragStart = {
+            start(key)
+            onGrab()
+        }, onDragEnd = ::drop, onDragCancel = ::drop) { change, by ->
             change.consume()
             drag(by.y)
         }
@@ -126,19 +136,35 @@ internal class Reorder(private val list: LazyListState, private val scope: Corou
 
     internal suspend fun follow(margin: Float) {
         val key = dragged ?: return
-        while (dragged == key) {
-            withFrameNanos { }
-            val size = row(key)?.size ?: 0
-            val info = list.layoutInfo
-            val step = when {
-                top + size > info.viewportEndOffset - margin && list.canScrollForward -> 14f
-                top < info.viewportStartOffset + margin && list.canScrollBackward -> -14f
-                else -> 0f
-            }
-            if (step != 0f) list.scrollBy(step)
-            settle()
-        }
+        list.creep(margin, { dragged == key }, { top to top + (row(key)?.size ?: 0) }, ::settle)
     }
+}
+
+internal suspend fun LazyListState.creep(margin: Float, active: () -> Boolean, edges: () -> Pair<Float, Float>, onStep: () -> Unit) {
+    var last = withFrameNanos { it }
+    while (active()) {
+        val now = withFrameNanos { it }
+        val (start, end) = edges()
+        val down = ((end - layoutInfo.viewportEndOffset) / margin + 1f).coerceIn(0f, 1f)
+        val up = ((layoutInfo.viewportStartOffset - start) / margin + 1f).coerceIn(0f, 1f)
+        val step = (down - up) * margin * CREEP * ((now - last) / 1e9f).coerceAtMost(0.05f)
+        last = now
+        if (step > 0f && canScrollForward || step < 0f && canScrollBackward) scrollBy(step)
+        onStep()
+    }
+}
+
+private const val CREEP = 14f
+
+@Composable
+internal fun Modifier.lifted(held: Boolean, shape: Shape): Modifier {
+    val lift by animateDpAsState(if (held) 6.dp else 0.dp, Springs.effects(), label = "lift")
+    val grow by animateFloatAsState(if (held) 1.02f else 1f, Springs.spatial(), label = "grow")
+    if (!held && lift == 0.dp && grow == 1f) return this
+    return graphicsLayer {
+        scaleX = grow
+        scaleY = grow
+    }.raised(shape, lift)
 }
 
 @Composable
@@ -156,7 +182,8 @@ internal fun rememberReorder(list: LazyListState, keys: List<String>, onMove: (I
         view.haptic(Haptic.Segment)
     }
     order.onDrop = { drop() }
-    LaunchedEffect(order.held) { order.follow(margin) }
+    order.onGrab = { view.haptic(Haptic.Tap) }
+    LaunchedEffect(order.dragged) { order.follow(margin) }
     return order
 }
 

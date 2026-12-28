@@ -30,6 +30,8 @@ ClientHello совпадает с uTLS: Chrome, Firefox, Safari, iOS, Edge.
 
 Работает через TUN или как локальный SOCKS5/HTTP-прокси, для серверов есть `rynet-cli`.
 
+На роутер MikroTik или OpenWrt ставится по инструкции: [rynet.app/docs/router](https://rynet.app/docs/router/).
+
 ## Сборка
 
 | Папка | Что внутри |
@@ -37,6 +39,7 @@ ClientHello совпадает с uTLS: Chrome, Firefox, Safari, iOS, Edge.
 | [`core`](core) | ядро на Rust |
 | [`android`](android) | приложение для Android и Android TV (Kotlin, Jetpack Compose) |
 | [`desktop`](desktop) | приложение для Windows и Linux (Rust, Slint) |
+| [`router`](router) | ryNet для роутеров MikroTik и OpenWrt (Rust) |
 | [`plugins`](plugins) | SDK плагинов и сами плагины (WebAssembly) |
 
 Нужен Rust (stable). Для Android ещё nightly с `rust-src`, JDK 21, Android SDK и NDK 29.0.14206865,
@@ -47,6 +50,7 @@ cd core && cargo test --workspace --locked
 cd android && ./gradlew assembleRelease
 cd core && cargo build --release -p rv-desktop --features plugins
 cd desktop && cargo build --release
+cd router && cargo build --release
 ```
 
 Пакеты для Linux и Windows собирает [`desktop/packaging/build.sh`](desktop/packaging/build.sh): `desktop/packaging/build.sh out linux windows`.

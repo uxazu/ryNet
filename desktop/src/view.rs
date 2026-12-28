@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -11,7 +11,7 @@ use slint::{
 use crate::acts;
 use crate::app::*;
 use crate::list::{self, C, St};
-use crate::model::{Ping, Server};
+use crate::model::{HOME_BGS, Ping};
 use crate::routes::{self, Pane, View};
 use crate::rows::{O, R, joined};
 use crate::rt::{self, Alarm};
@@ -26,7 +26,11 @@ static SERVICES: &[(&str, &str)] = &include!(concat!(env!("OUT_DIR"), "/services
 const KEEP_MS: u64 = 30_000;
 const LOG_MS: u64 = 700;
 const FLOW_MS: u64 = 1500;
+const USAGE_MS: u64 = 2000;
 const SWEEP_MS: u64 = 400;
+const CUT_MS: u64 = 100;
+const WAY: &str = "\u{3}";
+const HOLDS: [&str; 11] = ["field", "area", "secret", "check", "radio", "seg", "pick", "tiles", "grounds", "hue", "swatches"];
 
 pub struct Feed<S, M: Clone + 'static> {
     seen: Vec<S>,
@@ -62,12 +66,22 @@ impl<S: PartialEq, M: Clone + 'static> Feed<S, M> {
         self.fold(next, same, make, None);
     }
 
+    fn turn(&mut self, next: Vec<S>, same: impl Fn(&S, &S) -> bool, mut make: impl FnMut(&S) -> M) {
+        if self.seen.len() != next.len() || !next.iter().all(|x| self.seen.iter().any(|y| same(x, y))) {
+            return self.set(next, same, |x, _| make(x));
+        }
+        for (i, x) in next.iter().enumerate().filter(|(i, x)| self.seen[*i] != **x) {
+            self.model.set_row_data(i, make(x));
+        }
+        self.seen = next;
+    }
+
     fn fold(
         &mut self,
         next: Vec<S>,
         same: impl Fn(&S, &S) -> bool,
         mut make: impl FnMut(&S, Option<(&S, M)>) -> M,
-        leave: Option<fn(&mut M)>,
+        leave: Option<(fn(&mut M), fn(&mut M, Option<M>, i32))>,
     ) {
         if self.seen == next {
             return;
@@ -90,14 +104,18 @@ impl<S: PartialEq, M: Clone + 'static> Feed<S, M> {
         let (old, new) = (&self.seen[head..a - tail], &next[head..b - tail]);
         if leave.is_some() && old.len() == new.len() && new.iter().all(|x| old.iter().any(|y| same(x, y))) {
             for (i, x) in new.iter().enumerate() {
-                self.model.set_row_data(head + i, make(x, None));
+                let mut m = make(x, None);
+                if let (Some((_, hop)), Some(was)) = (leave, old.iter().position(|y| same(x, y))) {
+                    hop(&mut m, self.model.row_data(head + i), was as i32 - i as i32);
+                }
+                self.model.set_row_data(head + i, m);
             }
             self.seen = next;
             return;
         }
         self.leaving = head..a - tail;
         match leave {
-            Some(leave) if head + tail == b => {
+            Some((leave, _)) if head + tail == b => {
                 for i in self.leaving.clone() {
                     if let Some(mut m) = self.model.row_data(i) {
                         leave(&mut m);
@@ -109,6 +127,44 @@ impl<S: PartialEq, M: Clone + 'static> Feed<S, M> {
         }
         for (j, s) in next.iter().enumerate().take(b - tail).skip(head) {
             self.model.insert(j, make(s, None));
+        }
+        self.seen = next;
+    }
+}
+
+impl Feed<R, Row> {
+    fn shuffle(&mut self, next: Vec<R>, mut make: impl FnMut(&R, Option<(&R, Row)>) -> Row) {
+        if self.seen == next {
+            return;
+        }
+        self.settle();
+        let same = |a: &R, b: &R| a.kind == b.kind && before(&a.id, WAY) == before(&b.id, WAY);
+        let from: Vec<Option<usize>> = next.iter().map(|x| self.seen.iter().position(|y| same(x, y))).collect();
+        let glide = from.iter().flatten().count() > 1;
+        let left: Vec<usize> = (0..self.seen.len()).filter(|i| from.contains(&Some(*i))).collect();
+        let kept: Vec<usize> = from.iter().flatten().copied().collect();
+        let moves: Vec<i32> = kept.iter().enumerate().map(|(i, was)| left.binary_search(was).unwrap_or(i) as i32 - i as i32).collect();
+        let (up, down) = (moves.iter().max().copied().unwrap_or(0), moves.iter().min().copied().unwrap_or(0));
+        let climber = moves.iter().position(|m| up > 0 && up >= -down && *m == up).map(|i| kept[i]);
+        let old: Vec<Row> = self.model.iter().collect();
+        while self.model.row_count() > next.len() {
+            self.model.remove(self.model.row_count() - 1);
+        }
+        for (i, x) in next.iter().enumerate() {
+            let turn = old.get(i).map_or(0, |m| m.turn);
+            let mut m = match from[i].filter(|_| from[i] == Some(i)) {
+                Some(_) if self.seen[i] == *x => continue,
+                Some(_) => make(x, Some((&self.seen[i], old[i].clone()))),
+                None => make(x, None),
+            };
+            (m.turn, m.hop, m.up) = (turn, 0, false);
+            if x.kind == "flow" && glide && from[i] != Some(i) {
+                m.turn += 1;
+                m.fresh = from[i].is_none();
+                m.hop = from[i].map_or(0, |was| was as i32 - i as i32);
+                m.up = from[i].is_some() && from[i] == climber;
+            }
+            if i < self.model.row_count() { self.model.set_row_data(i, m) } else { self.model.push(m) }
         }
         self.seen = next;
     }
@@ -201,6 +257,7 @@ fn opt_of(o: &O) -> Opt {
         off: o.off,
         bad: o.bad,
         color: color(o.color),
+        fill: o.fill,
     }
 }
 
@@ -224,7 +281,7 @@ fn row_of(pics: &mut Pics, r: &R, was: Option<(&R, Row)>) -> Row {
     let flag = match old {
         Some((o, m)) if o.flag == r.flag => m.flag.clone(),
         _ if r.kind == "image" => qr(&r.flag),
-        _ if matches!(r.kind, "server" | "entry") => pics.sized(&r.flag, 32),
+        _ if matches!(r.kind, "server" | "entry") && !theme::fluent() => pics.sized(&r.flag, 32),
         _ => pics.flag(&r.flag),
     };
     Row {
@@ -244,7 +301,13 @@ fn row_of(pics: &mut Pics, r: &R, was: Option<(&R, Row)>) -> Row {
         of: r.of,
         first: r.first,
         last: r.last,
+        nest: r.nest,
+        open: r.open,
         gone: false,
+        hop: 0,
+        turn: 0,
+        up: false,
+        fresh: false,
         opts,
     }
 }
@@ -286,8 +349,15 @@ fn rows_into(feed: &mut Feed<R, Row>, pics: &mut Pics, rows: Vec<R>) {
     feed.set(joined(rows), |a, b| a.kind == b.kind && a.id == b.id, |r, was| row_of(pics, r, was));
 }
 
+fn hop(m: &mut Row, was: Option<Row>, by: i32) {
+    if m.kind == "entry" && by.abs() == 1 {
+        m.hop = by;
+        m.turn = was.map_or(0, |w| w.turn) + 1;
+    }
+}
+
 fn page_into(feed: &mut Feed<R, Row>, pics: &mut Pics, rows: Vec<R>) -> bool {
-    feed.fold(joined(rows), |a, b| a.kind == b.kind && a.id == b.id, |r, was| row_of(pics, r, was), Some(|m| m.gone = true));
+    feed.fold(joined(rows), |a, b| a.kind == b.kind && a.id == b.id, |r, was| row_of(pics, r, was), Some((|m| m.gone = true, hop)));
     !feed.leaving.is_empty()
 }
 
@@ -323,13 +393,11 @@ pub struct Ui {
     pub cols: usize,
     pub query: String,
     pub all: bool,
-    pub every: BTreeMap<String, Vec<Server>>,
+    pub arranging: bool,
     pub every_waits: usize,
     pub alert_hidden: String,
     pub pane: Pane,
     pub pane_wait: Alarm,
-    pub auto_groups: BTreeMap<String, Vec<Server>>,
-    pub auto_transports: Vec<String>,
     pub ping_total: usize,
     pub frozen: Option<(String, HashMap<String, Ping>)>,
     stamp: i32,
@@ -341,9 +409,11 @@ pub struct Ui {
     drop: Alarm,
     log_tick: Alarm,
     flow_tick: Alarm,
+    usage_tick: Alarm,
     size_tick: Alarm,
     theme_tick: Alarm,
     sweep: Alarm,
+    cut: Alarm,
     clip: RefCell<Option<arboard::Clipboard>>,
 }
 
@@ -369,6 +439,26 @@ impl Ui {
         }
     }
 
+    pub fn rest(&self) {
+        if let Some(w) = &self.win {
+            w.invoke_rest();
+        }
+    }
+
+    pub fn leave(&self) {
+        if let Some(w) = &self.win {
+            w.invoke_leave();
+        }
+    }
+
+    pub fn held(&self) -> bool {
+        self.win.as_ref().is_some_and(|w| w.global::<Pop>().get_open() || w.global::<S>().get_pane_moving())
+    }
+
+    pub fn narrow(&self) -> bool {
+        self.win.as_ref().is_some_and(Main::get_narrow)
+    }
+
     pub fn menu(&mut self, target: &str, items: Vec<O>, x: f32, y: f32, anchored: bool) {
         let Some(w) = &self.win else { return };
         if items.is_empty() {
@@ -382,6 +472,7 @@ impl Ui {
         p.set_x(x);
         p.set_y(y);
         p.set_w(if anchored { 200.0 } else { 0.0 });
+        p.set_over(false);
         p.set_open(true);
     }
 
@@ -393,6 +484,10 @@ impl Ui {
             return;
         }
         let g = w.global::<Theme>();
+        if self.look.is_some() {
+            g.set_cut(true);
+            self.cut.once(CUT_MS, |app| app.ui.uncut());
+        }
         g.set_dark(c.dark);
         g.set_bg(color(c.bg));
         g.set_side(color(c.side));
@@ -454,17 +549,21 @@ impl Ui {
         let any = |mask: u32| bits & mask != 0;
         if any(THEME | SETTINGS) {
             self.paint(app, w);
+            s.set_ground(HOME_BGS.iter().position(|k| *k == app.settings.home_bg).unwrap_or(0) as i32);
         }
         if any(NAV | SUBS | SETTINGS | ENTRY) {
             let intro = home::intro(app);
             s.set_intro(intro);
             s.set_intro_back(app.adding && !app.subs.is_empty());
             s.set_intro_hwid(!app.hwid_retry.is_empty());
+            s.set_intro_link(app.intro_link.as_str().into());
+            s.set_intro_error(app.add_error.as_str().into());
             s.set_nav(app.nav.as_str().into());
             s.set_picking(app.entry_pick);
         }
         s.set_intro_busy(app.busy());
         s.set_busy(app.busy());
+        s.set_arranging(self.arranging && app.subs.len() > 1);
         if any(NOTICE) {
             s.set_notice(app.notice.as_str().into());
         }
@@ -516,11 +615,11 @@ impl Ui {
     }
 
     fn servers(&mut self, app: &App, s: &S) {
-        let current = app.current_id();
+        let current = app.listed();
         if !app.pinging {
             self.frozen = None;
         } else if self.frozen.as_ref().is_none_or(|f| f.0 != current) {
-            self.frozen = Some((current, app.pings.clone()));
+            self.frozen = Some((current.clone(), app.pings_of(&current).clone()));
         }
         let order = format!("{}/{}", app.settings.sort, app.pinging && app.settings.sort == "ping");
         if order != self.order {
@@ -529,17 +628,18 @@ impl Ui {
             s.set_stamp(self.stamp);
         }
         let mut strips = list::strips(app, self);
-        s.set_empty(strips.is_empty());
-        if !strips.is_empty() && !self.all && !app.entry_pick {
+        let reading = if app.peeked() { !app.every.contains_key(&app.peek) } else { app.reading && !app.entry_pick };
+        s.set_empty(strips.is_empty() && !reading);
+        if !strips.is_empty() && (!self.all || app.entry_pick) {
             strips.push(St { kind: "tail", ..Default::default() });
         }
         let Ui { models, pics, .. } = self;
         models.strips.set(strips, St::same, |x, was| strip_of(pics, x, was));
-        let current = if app.entry_pick { app.entry_sub.clone() } else { app.current_id() };
         let all = self.all && !app.entry_pick;
         let subs = app.subs.iter().map(|x| O { on: !all && x.id == current, ..crate::rows::opt(x.id.as_str(), x.name()) }).collect();
-        self.models.subs.set(subs, |a, b| a.id == b.id, |o, _| opt_of(o));
+        self.models.subs.turn(subs, |a, b| a.id == b.id, opt_of);
         s.set_all(all);
+        s.set_shown(if all { "" } else { current.as_str() }.into());
         s.set_tab(if all { -1 } else { app.subs.iter().position(|x| x.id == current).map_or(0, |i| i as i32) });
         s.set_sort(["default", "ping", "name"].iter().position(|k| *k == app.settings.sort).unwrap_or(0) as i32);
         s.set_wide_cells(app.settings.grid == "1x1");
@@ -553,9 +653,11 @@ impl Ui {
     fn page(&mut self, app: &App, s: &S) {
         let key = format!("{}/{}", app.nav, app.settings_page);
         if key != self.page_key {
-            if self.page_key.starts_with("settings/") && app.nav == "settings" {
+            if let Some(was) = self.page_key.strip_prefix("settings/").filter(|_| app.nav == "settings") {
                 self.models.page.clear();
+                s.set_page_way((pages::depth(&app.settings_page) - pages::depth(was)).signum());
             }
+            s.set_page_trail(opts_of(&pages::trail(app, &app.settings_page)));
             self.page_key = key;
             self.sweep.once(SWEEP_MS, sweep);
         }
@@ -565,11 +667,13 @@ impl Ui {
             "settings" => {
                 let list = pages::sections();
                 let open = if app.settings_page.is_empty() { "Network" } else { &app.settings_page };
-                let sections = list.iter().map(|x| crate::rows::item(x.0, x.1, x.2.clone()).on(x.0 == open)).collect();
+                let lit = pages::root(open);
+                let sections = list.iter().map(|x| crate::rows::item(x.0, x.1, x.2.clone()).on(x.0 == lit)).collect();
                 models.sections.set(sections, |a, b| a.id == b.id, |o, _| opt_of(o));
+                s.set_page_deep(lit != open);
                 s.set_section(app.settings_page.as_str().into());
-                s.set_page_title(list.iter().find(|x| x.0 == open).map(|x| x.2.clone()).unwrap_or_default().into());
-                leaving |= page_into(&mut models.page, pics, pages::rows(app, &self.auto_transports, open));
+                s.set_page_title(pages::title(app, open).into());
+                leaving |= page_into(&mut models.page, pics, pages::rows(app, &app.auto_transports, open));
                 rows_into(&mut models.menu, pics, pages::menu(self.compact));
             }
             "routes" => {
@@ -584,19 +688,30 @@ impl Ui {
                 s.set_pane_title(p.title().into());
                 s.set_pane_hint(p.hint().into());
                 s.set_pane_query(p.query.as_str().into());
-                models.tools.set(p.tools(app), |a, b| a.id == b.id, |o, _| opt_of(o));
                 rows_into(&mut models.bar, pics, p.bar());
                 if p.key != self.pane_key {
                     models.pane.clear();
+                    models.tools.clear();
                     self.pane_key = p.key;
                     s.set_pane_key(p.key);
                 }
-                leaving |= page_into(&mut models.pane, pics, p.rows(app));
+                models.tools.set(p.tools(app), |a, b| a.id == b.id, |o, _| opt_of(o));
+                if p.view == View::Flows {
+                    models.pane.shuffle(joined(p.rows(app)), |r, was| row_of(pics, r, was));
+                } else {
+                    leaving |= page_into(&mut models.pane, pics, p.rows(app));
+                }
             }
             _ => {}
         }
         if leaving && !self.sweep.active() {
             self.sweep.once(SWEEP_MS, sweep);
+        }
+    }
+
+    fn uncut(&self) {
+        if let Some(w) = &self.win {
+            w.global::<Theme>().set_cut(false);
         }
     }
 
@@ -611,7 +726,12 @@ impl Ui {
         let l = &app.log;
         let lines = l.shown.clone();
         s.set_log_empty(lines.is_empty());
-        s.set_log_count(if l.total() == 0 { t("Пусто", "Empty") } else { t("Ничего не нашлось", "Nothing found") }.into());
+        let none = match l.level.as_str() {
+            _ if l.total() == 0 => t("Записей пока нет", "No log entries yet"),
+            "error" if l.errors == 0 => t("Ошибок нет", "No errors"),
+            _ => t("Ничего не найдено", "Nothing found"),
+        };
+        s.set_log_count(none.into());
         let bad = |x: &logs::Line| Line {
             time: x.time.as_str().into(),
             level: x.level.as_str().into(),
@@ -634,7 +754,6 @@ impl Ui {
         let levels = levels.into_iter().map(|(k, n)| crate::rows::opt(k, n).on(l.level == k)).collect();
         self.models.levels.set(levels, |a, b| a.id == b.id, |o, _| opt_of(o));
         s.set_log_paused(l.paused);
-        s.set_log_verbose(app.settings.debug_log);
     }
 
     fn dialog(&mut self, app: &App, s: &S) {
@@ -642,6 +761,9 @@ impl Ui {
             if self.dialog_key != 0 {
                 self.dialog_key = 0;
                 s.set_dialog(false);
+                if let Some(w) = &self.win {
+                    w.invoke_back();
+                }
                 self.sweep.once(SWEEP_MS, sweep);
             }
             return;
@@ -650,11 +772,11 @@ impl Ui {
             self.models.dialog.clear();
             self.models.buttons.clear();
             self.mono();
-            if let Some(w) = &self.win {
-                w.invoke_rest();
-            }
         }
         let h = d.head(app);
+        if key != self.dialog_key || h.title != s.get_dialog_title().as_str() {
+            s.set_dialog_key(s.get_dialog_key() + 1);
+        }
         s.set_dialog_title(h.title.into());
         s.set_dialog_sub(h.sub.into());
         s.set_dialog_icon(crate::icons::icon(h.icon).into());
@@ -662,14 +784,16 @@ impl Ui {
         s.set_dialog_tall(h.tall);
         s.set_dialog_busy(h.busy);
         let Ui { models, pics, .. } = self;
-        if page_into(&mut models.dialog, pics, d.rows(app)) && !self.sweep.active() {
+        let rows = d.rows(app);
+        s.set_dialog_holds(rows.iter().any(|r| HOLDS.contains(&r.kind)));
+        if page_into(&mut models.dialog, pics, rows) && !self.sweep.active() {
             self.sweep.once(SWEEP_MS, sweep);
         }
         models.buttons.set(d.buttons(app), |a, b| a.id == b.id, |o, _| opt_of(o));
         if key != self.dialog_key {
             self.dialog_key = key;
-            s.set_dialog_key(key);
             s.set_dialog(true);
+            self.rest();
         }
     }
 
@@ -750,6 +874,14 @@ fn refresh_watchers(app: &mut App) {
         app.log.forget();
     }
     let flows = shown && app.nav == "routes" && app.ui.pane.view == View::Flows && app.phase == Phase::On;
+    let usage = shown && app.nav == "settings" && app.settings_page == "Diag" && app.phase == Phase::On;
+    if usage && !app.ui.usage_tick.active() {
+        pages::poll_usage(app);
+        app.ui.usage_tick.every(USAGE_MS, pages::poll_usage);
+    } else if !usage && app.ui.usage_tick.active() {
+        app.ui.usage_tick.stop();
+        app.usage = None;
+    }
     if flows && !app.ui.flow_tick.active() {
         routes::poll(app);
         app.ui.flow_tick.every(FLOW_MS, routes::poll);
@@ -799,10 +931,14 @@ fn override_size() -> Option<(f32, f32)> {
     Some((w.parse().ok()?, h.parse().ok()?))
 }
 
-fn rescale(app: &App, w: &Main) -> f32 {
-    let system = w.window().with_winit_window(|x| x.scale_factor() as f32).unwrap_or(1.0);
+fn own_scale(app: &App) -> Option<f32> {
     let own = app.settings.ui_scale;
-    let k = if own > 0 { system * own as f32 / 100.0 } else { system };
+    (own > 0).then(|| own as f32 / 100.0)
+}
+
+fn rescale(app: &App, w: &Main) -> f32 {
+    let system = || w.window().with_winit_window(|x| x.scale_factor() as f32).unwrap_or(1.0);
+    let k = own_scale(app).unwrap_or_else(system);
     if (w.window().scale_factor() - k).abs() > 0.001 {
         let _ = w.window().dispatch_event_with_result(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: k });
         if let Some(size) = w.window().with_winit_window(|x| x.inner_size()) {
@@ -816,12 +952,36 @@ fn rescale(app: &App, w: &Main) -> f32 {
 pub fn scale(app: &mut App) {
     let Some(w) = app.ui.win.as_ref().map(|w| w.clone_strong()) else { return };
     let k = rescale(app, &w);
+    w.global::<Theme>().set_hair(1f32.max(1.0 / k));
     if app.ui.pics.scale != k {
         app.ui.pics = Pics { scale: k, ..Default::default() };
         app.ui.models.strips.clear();
         app.ui.page_key.clear();
         app.mark(ALL);
     }
+}
+
+fn dress(w: &Main) {
+    let (g, i) = (w.global::<Theme>(), w.global::<Icons>());
+    let font = icons::system();
+    g.set_fluent(theme::fluent());
+    g.set_glyphs(font.unwrap_or("ryNet Icons").into());
+    g.set_words(icons::text().unwrap_or_default().into());
+    i.set_system(font.is_some());
+    i.set_speed(icons::icon("speed").into());
+}
+
+pub fn restyle(app: &mut App) {
+    if !theme::restyle(&app.settings) {
+        return;
+    }
+    let Some(w) = &app.ui.win else { return };
+    dress(w);
+    app.ui.pics = Pics { scale: app.ui.pics.scale, ..Default::default() };
+    app.ui.look = None;
+    app.ui.models.strips.clear();
+    app.ui.page_key.clear();
+    app.mark(ALL);
 }
 
 fn build(app: &mut App) -> Option<Main> {
@@ -833,15 +993,8 @@ fn build(app: &mut App) -> Option<Main> {
         }
     };
     w.global::<L>().set_ru(ru());
-    w.global::<Theme>().set_fluent(theme::fluent());
-    w.global::<Icons>().set_speed(icons::icon("speed").into());
-    if let Some(f) = icons::system() {
-        w.global::<Theme>().set_glyphs(f.into());
-        w.global::<Icons>().set_system(true);
-    }
-    if let Some(f) = icons::text() {
-        w.global::<Theme>().set_words(f.into());
-    }
+    theme::restyle(&app.settings);
+    dress(&w);
     w.global::<Art>().on_wave(|phase, size| art::wave(phase as f64, size as f64).into());
     w.global::<Art>().on_letters(|text| {
         let all: Vec<SharedString> = text.chars().map(|c| c.to_string().into()).collect();
@@ -851,10 +1004,17 @@ fn build(app: &mut App) -> Option<Main> {
         Some((text, own)) => Solid { text: text.into(), own },
         None => Solid { text: glyph, own: false },
     });
-    w.global::<Art>().on_service(|key| SERVICES.iter().find(|s| s.0 == key.as_str()).map_or("", |s| s.1).into());
+    w.global::<Art>().on_service(|key| match key.len() > 20 && key.starts_with(['M', 'm']) {
+        true => key,
+        false => SERVICES.iter().find(|s| s.0 == key.as_str()).map_or("", |s| s.1).into(),
+    });
     w.global::<Art>().on_dots(|w, h, full, inset, x, y, core, scale, accent, bg, dark, shown, wave| {
         let rgb = |c: Color| [c.red(), c.green(), c.blue()];
         art::sky(&art::Field { w, h, full, inset, x, y, core, scale, accent: rgb(accent), bg: rgb(bg), dark }, shown, wave)
+    });
+    w.global::<Art>().on_haze(|w, h, full, inset, x, y, scale, accent, bg, dark| {
+        let rgb = |c: Color| [c.red(), c.green(), c.blue()];
+        art::haze(&art::Field { w, h, full, inset, x, y, core: 0.0, scale, accent: rgb(accent), bg: rgb(bg), dark })
     });
     let s = w.global::<S>();
     let m = &app.ui.models;
@@ -918,11 +1078,12 @@ fn build(app: &mut App) -> Option<Main> {
         slint::winit_030::EventResult::Propagate
     });
     let saved = store::window();
-    let (mut width, mut height) = saved.map_or((1100.0, 720.0), |(w, h, _)| (w as f32, h as f32));
-    if let Some((a, b)) = override_size() {
-        (width, height) = (a, b);
+    let (width, height) = override_size().unwrap_or_else(|| saved.map_or((1100.0, 720.0), |(w, h, _)| (w as f32, h as f32)));
+    let size = LogicalSize::new(width, height);
+    match own_scale(app).filter(|_| override_size().is_none()) {
+        Some(k) => w.window().set_size(size.to_physical(k)),
+        None => w.window().set_size(size),
     }
-    w.window().set_size(LogicalSize::new(width, height));
     if saved.is_some_and(|x| x.2) && override_size().is_none() {
         w.window().set_maximized(true);
     }
@@ -935,6 +1096,18 @@ fn see(app: &mut App, on: bool) {
     }
     app.visible = on;
     app.mark(NAV);
+    if on {
+        recheck_theme();
+        poll_theme(app);
+    } else {
+        app.ui.theme_tick.stop();
+        app.ui.second.stop();
+    }
+}
+
+fn poll_theme(app: &mut App) {
+    let every = if platform::WINDOWS { 15_000 } else { 4_000 };
+    app.ui.theme_tick.every(every, |_| recheck_theme());
 }
 
 fn remember(app: &mut App) {
@@ -968,9 +1141,12 @@ pub fn show(app: &mut App) {
     w.window().set_minimized(false);
     w.window().with_winit_window(|x| x.focus_window());
     app.ui.tint(&w);
-    rt::later(0, scale);
-    let every = if platform::WINDOWS { 15_000 } else { 4_000 };
-    app.ui.theme_tick.every(every, |_| recheck_theme());
+    let _ = slint::spawn_local(async move {
+        if w.window().winit_window().await.is_ok() {
+            rt::with(scale);
+        }
+    });
+    poll_theme(app);
 }
 
 pub fn recheck_theme() {
@@ -997,4 +1173,22 @@ pub fn hide(app: &mut App) {
             libc::malloc_trim(0);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_order_only_rewrites_the_rows() {
+        let mut feed = Feed::<(u8, bool), (u8, bool)>::default();
+        let mut turn = |next: &[(u8, bool)]| {
+            feed.turn(next.to_vec(), |a, b| a.0 == b.0, |x| *x);
+            feed.model.iter().collect::<Vec<_>>()
+        };
+        let orders: [&[(u8, bool)]; 4] = [&[(1, true), (2, false), (3, false)], &[(2, false), (3, false), (1, true)], &[(4, true)], &[]];
+        for next in orders {
+            assert_eq!(turn(next), next);
+        }
+    }
 }

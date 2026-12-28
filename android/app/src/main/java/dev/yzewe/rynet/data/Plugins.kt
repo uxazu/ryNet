@@ -41,6 +41,7 @@ object Plugins {
         val settings: List<Field>,
         val global: List<Field>,
         val servers: Boolean = false,
+        val subscriptions: Boolean = false,
         val icon: String = "",
     )
 
@@ -120,7 +121,7 @@ object Plugins {
             val k = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
             val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").apply { init(javax.crypto.Cipher.ENCRYPT_MODE, master) }
             dir(ctx).mkdirs()
-            val tmp = File(file.path + ".tmp")
+            val tmp = File(file.path + tmpSuffix)
             tmp.writeBytes(c.iv + c.doFinal(k))
             tmp.renameTo(file)
             k
@@ -136,10 +137,17 @@ object Plugins {
 
     data class Servers(val links: String, val title: String?, val expire: Long)
 
-    fun servers(id: String): Servers {
-        val o = JSONObject(call("servers", JSONObject().put("id", id)))
-        return Servers(o.optString("links"), o.optString("title").takeIf { !o.isNull("title") && it.isNotEmpty() }, if (o.isNull("expire")) 0L else o.optLong("expire"))
+    private fun hwid(ctx: Context): String? = if (Settings.load(ctx).sendHwid) Hwid.current(ctx) else null
+
+    fun servers(ctx: Context, id: String): Servers = served(JSONObject(call("servers", JSONObject().put("id", id).put("hwid", hwid(ctx)))))
+
+    fun subscription(ctx: Context, id: String, url: String, title: String?, text: String): Servers? {
+        ensure(ctx)
+        val arg = JSONObject().put("id", id).put("hwid", hwid(ctx)).put("url", url).put("title", title).put("text", text)
+        return jsonOrNull(call("subscription", arg))?.let(::served)
     }
+
+    private fun served(o: JSONObject) = Servers(o.optString("links"), o.text("title"), if (o.isNull("expire")) 0L else o.optLong("expire"))
 
     fun list(): List<Info> = JSONArray(call("list")).objects().map(::info)
 
@@ -219,6 +227,7 @@ object Plugins {
             settings = o.optJSONArray("settings").objects().map(::field),
             global = o.optJSONArray("global").objects().map(::field),
             servers = o.optBoolean("servers"),
+            subscriptions = o.optBoolean("subscriptions"),
             icon = o.optString("icon"),
         )
     }

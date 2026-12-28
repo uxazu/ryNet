@@ -105,7 +105,7 @@ fun PageScaffold(
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                 LazyColumn(
                     state = list,
-                    modifier = Modifier.widthIn(max = 640.dp).fillMaxSize().imePadding().focusRequester(contentFocus).focusGroup(),
+                    modifier = Modifier.widthIn(max = 640.dp).fillMaxSize().imePadding().remoteScroll(list).focusRequester(contentFocus).focusGroup(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = pad.calculateTopPadding(), bottom = pad.calculateBottomPadding() + bottom)
                 ) {
                     if (!root) item(key = "page-title") {
@@ -201,7 +201,7 @@ fun CircleBack(onBack: () -> Unit, modifier: Modifier = Modifier) {
         modifier
             .size(48.dp)
             .raised(CircleShape)
-            .remoteFocus(src, CircleShape)
+            .remoteFocus(src, CircleShape, inward = true)
             .clip(CircleShape)
             .background(MaterialTheme.colorScheme.card)
             .clickable(interactionSource = src, indication = ripple()) {

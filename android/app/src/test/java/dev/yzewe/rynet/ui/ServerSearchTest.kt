@@ -58,11 +58,12 @@ class ServerSearchTest {
     }
 
     @Test
-    fun balancersStayFirstWhenSorted() {
+    fun balancersSortByPingWithTheRest() {
         val auto = p("Автовыбор").copy(members = listOf(p("Германия"), p("Нидерланды")))
         val all = listOf(Section("", listOf(p("Швеция"), p("Германия"), auto)))
         val pings = mapOf("Швеция" to 40, "Германия" to 90, "Автовыбор" to 120)
-        assertEquals(listOf("Автовыбор", "Швеция", "Германия"), sorted(all, ServerSort.Ping, pings).single().items.map { it.name })
+        assertEquals(listOf("Швеция", "Германия", "Автовыбор"), sorted(all, ServerSort.Ping, pings).single().items.map { it.name })
+        assertEquals(listOf("Автовыбор", "Швеция", "Германия"), sorted(all, ServerSort.Ping, pings + ("Автовыбор" to 30)).single().items.map { it.name })
         assertEquals(listOf("Автовыбор", "Германия", "Швеция"), sorted(all, ServerSort.Name, pings).single().items.map { it.name })
     }
 }

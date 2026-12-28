@@ -65,17 +65,17 @@ object Subs {
         Store.write(ctx, INDEX, arr.toString())
     }
 
-    fun reorder(ctx: Context, ids: List<String>) {
+    fun reorder(ctx: Context, ids: List<String>) = Store.alone(ctx) {
         val pos = ids.withIndex().associate { it.value to it.index }
         save(ctx, list(ctx).sortedBy { pos[it.id] ?: Int.MAX_VALUE })
     }
 
     private fun names(ctx: Context): Map<String, String> = Store.json(ctx, NAMES).texts()
 
-    fun rename(ctx: Context, id: String, name: String?) {
+    fun rename(ctx: Context, id: String, name: String?): Unit = Store.alone(ctx) {
         val all = names(ctx)
         val now = name?.trim()?.takeIf { it.isNotEmpty() }?.let { all + (id to it) } ?: (all - id)
-        if (now == all) return
+        if (now == all) return@alone
         if (now.isEmpty()) Store.delete(ctx, NAMES) else Store.write(ctx, NAMES, JSONObject(now).toString())
     }
 
@@ -106,6 +106,8 @@ object Subs {
 
     fun rawProfile(ctx: Context, id: String, remarks: String?): String? = source(ctx, id)?.let { Native.rawProfile(it, remarks) }
 
+    fun linkOf(ctx: Context, sel: Selection): String? = profiles(ctx, sel.sub).byRemarks(sel.profile)?.link
+
     internal fun geoTexts(ctx: Context, sub: Sub, body: () -> String? = { body(ctx, sub.id) }): Sequence<String> = sequence {
         body()?.let { yield(it) }
         sub.info.routing?.let { yield(GeoDat.localize(ctx, it)) }
@@ -128,10 +130,10 @@ object Subs {
         runCatching { JSONArray(t).strings().toSet() }.getOrNull()
     }.orEmpty()
 
-    private fun setId(ctx: Context, file: String, id: String, on: Boolean) {
+    private fun setId(ctx: Context, file: String, id: String, on: Boolean): Unit = Store.alone(ctx) {
         val all = ids(ctx, file)
         val now = if (on) all + id else all - id
-        if (now == all) return
+        if (now == all) return@alone
         if (now.isEmpty()) Store.delete(ctx, file) else Store.write(ctx, file, JSONArray(now.toList()).toString())
     }
 
@@ -163,16 +165,24 @@ object Subs {
 
     private fun added(ctx: Context, sub: Sub) = IllegalStateException(ctx.getString(R.string.servers_sub_already_added_name, sub.info.title ?: ctx.getString(R.string.servers_untitled)))
 
-    fun fetch(ctx: Context, link: String, id: String? = null): Sub {
+    fun fetch(ctx: Context, link: String, id: String? = null, direct: Boolean = false): Sub {
         if (link == Local.URL) return list(ctx).first { it.id == Local.ID }
         val url = withScheme(link)
+        require(id != null || Plugins.idOf(url) != null || validUrl(url) && link.any { it in ".:" }) { ctx.getString(R.string.servers_not_link) }
         if (id == null) existing(ctx, url)?.let { throw added(ctx, it) }
-        val (info, text) = Subscription.download(ctx, url)
+        val (info, text) = Subscription.download(ctx, url, direct, id?.let { Settings.load(ctx).subPlugins[it] })
         if (id == null) existing(ctx, info.url)?.let { throw added(ctx, it) }
         val sub = Sub(id ?: UUID.randomUUID().toString(), info)
-        bodyFile(ctx, sub.id).replaceText(text)
-        val all = list(ctx).filter { it.id != sub.id } + sub
-        save(ctx, all.sortedBy { s -> list(ctx).indexOfFirst { it.id == s.id }.let { if (it < 0) Int.MAX_VALUE else it } })
+        val removed = Store.alone(ctx) {
+            val all = list(ctx)
+            val at = all.indexOfFirst { it.id == sub.id }
+            if (id == null || at >= 0) {
+                bodyFile(ctx, sub.id).replaceText(text)
+                save(ctx, if (at < 0) all + sub else all.map { if (it.id == sub.id) sub else it })
+            }
+            id != null && at < 0
+        }
+        if (removed) return sub
         val extras = Extras.run.submit {
             runCatching { info.routing?.let { GeoDat.update(ctx, it) } }
             runCatching { Geo.update(ctx, geoTexts(ctx, sub) { text }) }
@@ -189,7 +199,7 @@ object Subs {
             java.util.concurrent.Executors.newSingleThreadExecutor(daemon("rynet-sub-extras"))
     }
 
-    fun import(ctx: Context, sub: Sub, body: String) {
+    fun import(ctx: Context, sub: Sub, body: String) = Store.alone(ctx) {
         bodyFile(ctx, sub.id).replaceText(body)
         val old = list(ctx)
         val same = old.filter { it.id == sub.id || it.info.url == sub.info.url }
@@ -204,7 +214,7 @@ object Subs {
         save(ctx, rest)
     }
 
-    fun remove(ctx: Context, id: String) {
+    fun remove(ctx: Context, id: String) = Store.alone(ctx) {
         save(ctx, list(ctx).filter { it.id != id })
         rename(ctx, id, null)
         setDedupe(ctx, id, false)

@@ -4,9 +4,9 @@ import androidx.compose.ui.graphics.luminance
 import android.app.UiModeManager
 import android.content.Context
 import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import kotlin.math.cbrt
 import kotlin.math.cos
@@ -48,17 +49,17 @@ val ColorScheme.onWarningContainer: Color
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun RynetTheme(dynamic: Boolean = true, dark: Boolean = isSystemInDarkTheme(), amoled: Boolean = false, seed: Int = 0, animate: Boolean = true, content: @Composable () -> Unit) {
+fun RynetTheme(dynamic: Boolean = true, dark: Boolean = isSystemInDarkTheme(), amoled: Boolean = false, seed: Int = 0, content: @Composable () -> Unit) {
     val ctx = LocalContext.current
     val target = remember(dynamic, seed, dark, amoled) {
         val base = when {
-            dynamic && Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+            dynamic && Build.VERSION.SDK_INT >= 31 -> wallpaperScheme(ctx, dark)
             seed != 0 -> Seed.scheme(seed, dark, contrastLevel(contrast(ctx)))
             else -> staticScheme(dark, contrastLevel(contrast(ctx)))
         }
         if (amoled && dark) amoled(base) else base
     }
-    val scheme = target.crossfaded(animate)
+    val scheme = if (Build.VERSION.SDK_INT >= 26) target else target.crossfaded()
     val status = remember(target, dark) { (if (dark) DarkStatus else LightStatus).harmonizedTo(target.primary) }
     CompositionLocalProvider(LocalStatusColors provides status, LocalSchemeTarget provides target) {
         MaterialExpressiveTheme(colorScheme = scheme, motionScheme = MotionScheme.expressive(), content = content)
@@ -67,6 +68,19 @@ fun RynetTheme(dynamic: Boolean = true, dark: Boolean = isSystemInDarkTheme(), a
 
 internal val LocalSchemeTarget = staticCompositionLocalOf<ColorScheme?> { null }
 
+@RequiresApi(31)
+private fun wallpaperScheme(ctx: Context, dark: Boolean): ColorScheme {
+    val roles = if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+    val accent = ctx.getColor(if (dark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600)
+    if (Seed.akin(roles.primary.toArgb(), accent)) return roles
+    return Seed.scheme(
+        listOf(android.R.color.system_accent1_500, android.R.color.system_accent2_500, android.R.color.system_accent3_500).map(ctx::getColor),
+        listOf(android.R.color.system_neutral1_500, android.R.color.system_neutral2_500).map(ctx::getColor),
+        dark,
+        contrastLevel(contrast(ctx))
+    )
+}
+
 private fun contrastLevel(contrast: Float): Int = when {
     contrast >= 0.75f -> 2
     contrast >= 0.25f -> 1
@@ -74,10 +88,8 @@ private fun contrastLevel(contrast: Float): Int = when {
 }
 
 @Composable
-private fun ColorScheme.crossfaded(animate: Boolean): ColorScheme {
-    val smooth = remember { tween<Color>(DURATION_COLORS, easing = FastOutSlowInEasing) }
-    val instant = remember { snap<Color>() }
-    val spec = if (animate) smooth else instant
+private fun ColorScheme.crossfaded(): ColorScheme {
+    val spec = remember { tween<Color>(DURATION_COLORS, easing = FastOutSlowInEasing) }
 
     @Composable
     fun a(c: Color): Color = animateColorAsState(c, spec, label = "scheme").value
@@ -184,6 +196,8 @@ private fun lchToRgb(l: Double, c: Double, hueDeg: Double): Color? {
 }
 
 private val ColorScheme.light: Boolean get() = surface.luminance() > 0.5f
+
+internal fun ColorScheme.lifted(): ColorScheme = if (light) this else copy(surfaceContainerLow = surfaceContainerHigh, surfaceContainerHigh = surfaceContainerHighest, surfaceContainerHighest = lerp(surfaceBright, onSurface, 0.12f))
 
 val ColorScheme.page: Color get() = if (light) surfaceContainer else surface
 

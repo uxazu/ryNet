@@ -169,7 +169,7 @@ object Diag {
         }
     }
 
-    fun export(ctx: Context, root: Boolean, sub: String = "export", sent: MutableMap<String, Long>? = null): File {
+    fun export(ctx: Context, root: Boolean, sub: String = "export", sent: MutableMap<String, Long>? = null, keep: Long = Long.MAX_VALUE): File {
         val out = File(ctx.cacheDir, sub).apply {
             mkdirs()
             listFiles()?.forEach { it.delete() }
@@ -181,17 +181,24 @@ object Diag {
                 z.write(bytes)
                 z.closeEntry()
             }
-            dir(ctx).listFiles()?.sortedBy { it.name }?.forEach { f ->
+            var room = keep
+            dir(ctx).listFiles()?.sortedWith(compareBy({ it.name.endsWith(".1.log") }, { it.length() }))?.forEach { f ->
                 z.putNextEntry(ZipEntry(f.name))
                 val n = f.length()
+                val skip = (n - room).coerceAtLeast(0)
+                room -= n - skip
                 f.inputStream().use { input ->
-                    var left = n
+                    input.channel.position(skip)
+                    var left = n - skip
+                    var cut = skip > 0
                     val buf = ByteArray(64 shl 10)
                     while (left > 0) {
                         val k = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
                         if (k <= 0) break
-                        z.write(buf, 0, k)
                         left -= k
+                        val from = if (cut) (0 until k).firstOrNull { buf[it] == '\n'.code.toByte() }?.plus(1) ?: continue else 0
+                        cut = false
+                        z.write(buf, from, k - from)
                     }
                     sent?.put(f.name, n - left)
                 }
@@ -241,8 +248,32 @@ object Diag {
             .put("kind", profile?.kind)
             .put("stream", sel?.let { stream(ctx, it.sub, it.profile) })
             .put("subscriptions", Subs.list(ctx).size)
+            .put("settings", settings(s))
+            .put("battery", battery(ctx))
+    }
+
+    internal fun settings(s: Settings): JSONObject = JSONObject(s.toJson(), REPORTED).put("ownDns", s.dnsServers.isNotBlank())
+
+    private fun battery(ctx: Context): JSONObject {
+        val pm = ctx.getSystemService(PowerManager::class.java)
+        return JSONObject()
+            .put("unrestricted", pm.isIgnoringBatteryOptimizations(ctx.packageName))
+            .put("saver", pm.isPowerSaveMode)
+            .apply {
+                if (Build.VERSION.SDK_INT >= 28) {
+                    put("restricted", ctx.getSystemService(ActivityManager::class.java).isBackgroundRestricted)
+                    put("bucket", ctx.getSystemService(UsageStatsManager::class.java).appStandbyBucket)
+                }
+            }
     }
 }
+
+private val REPORTED = arrayOf(
+    "autoSelect", "autoFeature", "autoInterval", "autoMargin", "autoSpeed", "autoSaveData", "autoWhitelist", "autoTransports", "autoPins",
+    "reserveOnlyOnWhitelists", "healthCheck", "healthSec", "healthIdle", "autoSwitch", "fakeDns", "serverDns", "pingOnStart", "pingParallel",
+    "pingTimeout", "mtu", "fragment", "fragmentLength", "fragmentInterval", "chain", "killSwitch", "vpnAppsOnly", "proxyMode", "wifiPause",
+    "lockOff", "autostart", "autoUpdate", "subRenew", "subClient"
+)
 
 object Root {
     fun run(cmd: String, timeoutSec: Long = 60): String? = runCatching {

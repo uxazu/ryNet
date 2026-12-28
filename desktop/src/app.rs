@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::autopick::{AutoInfo, Run};
 use crate::corelink::Core;
-use crate::dialogs::Dialogs;
+use crate::dialogs::{Dialogs, Plugins};
 use crate::fmt;
 use crate::logs::Log;
 use crate::model::{self, Ping, Server, Settings, Sub, by_remarks};
@@ -39,6 +39,7 @@ pub const ALL: u32 = u32::MAX;
 
 const COUNTRY_TTL: i64 = 7 * 24 * 3600 * 1000;
 const START_GUARD: u64 = 120_000;
+const RETRY_MS: u64 = 30_000;
 const EXPIRY: u64 = 6 * 3600 * 1000;
 pub const CLOCK: u64 = 60_000;
 
@@ -61,10 +62,12 @@ pub struct Picked {
     pub remarks: String,
     pub name: String,
     pub flag: String,
+    pub link: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Speed {
+    pub sub: String,
     pub profile: String,
     pub name: String,
     pub kind: String,
@@ -89,6 +92,9 @@ pub struct App {
     pub servers: Vec<Server>,
     pub servers_sub: String,
     pub loading: u64,
+    pub reading: bool,
+    pub peek: String,
+    pub every: BTreeMap<String, Vec<Server>>,
     pub reload: bool,
     pub startup_ping: bool,
 
@@ -99,6 +105,7 @@ pub struct App {
     pub server_down: bool,
     pub stopping: bool,
     pub resume_after_stop: bool,
+    pub moving: bool,
     pub restart_after_stop: bool,
     pub reconnect_after_ready: bool,
     pub epoch: u64,
@@ -111,6 +118,7 @@ pub struct App {
     pub active_options: Obj,
     pub routes_now: Routed,
     pub best_lists: HashMap<String, Vec<Server>>,
+    pub proxy_port: Option<i64>,
     pub exit_ip: String,
     pub exit_flag: String,
     pub upload: i64,
@@ -120,6 +128,7 @@ pub struct App {
     pub tun_capable: bool,
     pub win_tun: bool,
     pub granting: bool,
+    pub revoking: bool,
     pub online: bool,
     pub online_at: i64,
     pub core_version: String,
@@ -128,6 +137,10 @@ pub struct App {
     pub respawns: Vec<i64>,
     pub checking_health: bool,
     pub last_failing: i64,
+    pub flaps: crate::flaps::Flaps,
+    pub pause: crate::pause::Pause,
+    pub usage: Option<Obj>,
+    pub failing_again: Alarm,
 
     pub pings: Pings,
     pub pings_by_sub: HashMap<String, Pings>,
@@ -137,12 +150,19 @@ pub struct App {
     pub waiting: Vec<String>,
 
     pub fetching: usize,
+    pub add_error: String,
     pub hwid_retry: String,
     pub sub_tried: HashMap<String, i64>,
+    pub renewed: HashMap<String, i64>,
+    pub renewing: Option<String>,
 
     pub nav: String,
     pub settings_page: String,
     pub adding: bool,
+    pub connect_granted: bool,
+    pub intro_link: String,
+    pub plug: Plugins,
+    pub lists: crate::geo::Lists,
     pub entry_pick: bool,
     pub entry_sub: String,
     pub entry_servers: Vec<Server>,
@@ -161,12 +181,15 @@ pub struct App {
     pub auto_full_at: i64,
     pub auto_deep_at: i64,
     pub auto_servers: BTreeMap<String, Vec<String>>,
+    pub auto_groups: BTreeMap<String, Vec<Server>>,
+    pub auto_transports: Vec<String>,
 
     pub update: Option<Found>,
     pub update_at: i64,
     pub update_retry_at: i64,
     pub update_checking: bool,
     pub update_none: bool,
+    pub update_step: crate::update::Step,
     pub install: Option<Install>,
     pub reporting: bool,
     pub report_retry_at: i64,
@@ -194,7 +217,7 @@ impl App {
             settings.sub = subs.first().map(|s| s.id.clone());
         }
         let win_tun = cfg!(windows) && settings.conn_mode == "tun" && platform::check_win_tun();
-        let core = Core::new(settings.debug_log, win_tun);
+        let core = Core::new(settings.debug_log, win_tun, None);
         let (jobs, inbox) = channel::<Job>();
         let worker = std::thread::spawn(move || inbox.into_iter().for_each(|job| job()));
         let saved = store::read_json(&update_file());
@@ -208,6 +231,9 @@ impl App {
             servers: Vec::new(),
             servers_sub: String::new(),
             loading: 0,
+            reading: false,
+            peek: String::new(),
+            every: BTreeMap::new(),
             reload: false,
             startup_ping,
             phase: Phase::Off,
@@ -217,6 +243,7 @@ impl App {
             server_down: false,
             stopping: false,
             resume_after_stop: false,
+            moving: false,
             restart_after_stop: false,
             reconnect_after_ready: false,
             epoch: 0,
@@ -229,6 +256,7 @@ impl App {
             active_options: Obj::new(),
             routes_now: Routed::default(),
             best_lists: HashMap::new(),
+            proxy_port: None,
             exit_ip: String::new(),
             exit_flag: String::new(),
             upload: 0,
@@ -238,6 +266,7 @@ impl App {
             tun_capable: false,
             win_tun,
             granting: false,
+            revoking: false,
             online: true,
             online_at: 0,
             core_version: String::new(),
@@ -246,6 +275,10 @@ impl App {
             respawns: Vec::new(),
             checking_health: false,
             last_failing: 0,
+            flaps: Default::default(),
+            pause: Default::default(),
+            usage: None,
+            failing_again: Alarm::default(),
             pings: Pings::new(),
             pings_by_sub: HashMap::new(),
             pinging: false,
@@ -253,11 +286,18 @@ impl App {
             ping_sub: None,
             waiting: Vec::new(),
             fetching: 0,
+            add_error: String::new(),
             hwid_retry: String::new(),
             sub_tried: HashMap::new(),
+            renewed: HashMap::new(),
+            renewing: None,
             nav: "home".into(),
             settings_page: String::new(),
             adding: false,
+            connect_granted: false,
+            intro_link: String::new(),
+            plug: Plugins::default(),
+            lists: Default::default(),
             entry_pick: false,
             entry_sub: String::new(),
             entry_servers: Vec::new(),
@@ -274,6 +314,8 @@ impl App {
             auto_full_at: 0,
             auto_deep_at: 0,
             auto_servers: BTreeMap::new(),
+            auto_groups: BTreeMap::new(),
+            auto_transports: Vec::new(),
             update: saved
                 .get("found")
                 .and_then(Value::as_object)
@@ -283,6 +325,7 @@ impl App {
             update_retry_at: 0,
             update_checking: false,
             update_none: false,
+            update_step: Default::default(),
             install: None,
             reporting: false,
             report_retry_at: 0,
@@ -306,6 +349,8 @@ impl App {
     }
 
     pub fn start(&mut self, autostart: bool) {
+        self.pause.fresh();
+        self.watch_screen();
         net::watch(|| rt::post(App::medium_changed));
         self.load_servers(None);
         self.auto_update_subs();
@@ -330,8 +375,9 @@ impl App {
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
         }
-        if self.sys_proxy_on {
-            sysproxy::disable();
+        sysproxy::disable();
+        if self.blocked && !self.core.alive() {
+            self.swap_core(self.core.elevated);
         }
         self.core.shutdown();
         self.tray.close();
@@ -351,6 +397,9 @@ impl App {
         let bits = std::mem::take(&mut self.dirty);
         if bits == 0 {
             return;
+        }
+        if self.online && bits & (CONN | SETTINGS | SUBS) != 0 {
+            self.watch_lists();
         }
         if bits & (CONN | SETTINGS | SERVERS) != 0 {
             self.tray.update(self.tray_state());
@@ -378,6 +427,28 @@ impl App {
         store::body(&self.current()?.id)
     }
 
+    pub fn peeked(&self) -> bool {
+        !self.entry_pick && !self.is_current(&self.peek) && self.sub(&self.peek).is_some()
+    }
+
+    pub fn listed(&self) -> String {
+        match self.entry_pick {
+            true => self.entry_sub.clone(),
+            _ if self.peeked() => self.peek.clone(),
+            _ => self.current_id(),
+        }
+    }
+
+    pub fn servers_in(&self, id: &str) -> &[Server] {
+        if self.is_current(id) {
+            &self.servers
+        } else if self.entry_pick {
+            &self.entry_servers
+        } else {
+            self.every.get(id).map_or(&[], Vec::as_slice)
+        }
+    }
+
     pub fn sub_name(&self, id: &str) -> String {
         self.sub(id).map(Sub::name).unwrap_or_default()
     }
@@ -396,10 +467,11 @@ impl App {
         }
         match self.phase {
             Phase::On if self.server_down => t("Сервер не отвечает", "Server not responding"),
-            Phase::On => t("Защищено", "Protected"),
-            Phase::Wait if self.auto_run.is_some() => t("Выбираю сервер…", "Choosing a server…"),
+            Phase::On => t("Подключено", "Connected"),
+            Phase::Wait if self.auto_run.is_some() => t("Подбор сервера…", "Picking a server…"),
             Phase::Wait => t("Подключение…", "Connecting…"),
-            Phase::Fail => t("Не удалось", "Failed"),
+            Phase::Fail => t("Ошибка подключения", "Connection error"),
+            Phase::Off if self.pause.on => crate::pause::title(),
             Phase::Off => t("Не подключено", "Not connected"),
         }
     }
@@ -407,15 +479,12 @@ impl App {
     pub fn expiry_alert(&self) -> String {
         let Some(s) = self.current().filter(|s| s.expire > 0) else { return String::new() };
         let left = s.expire - now_s();
-        let days = left / 86400;
         if left < 0 {
             t("Подписка закончилась", "Subscription expired")
-        } else if days > 3 {
+        } else if left / 86400 > 3 {
             String::new()
-        } else if days == 0 || (days == 1 && !ru()) {
-            t("Подписка закончится через день", "Subscription expires in a day")
         } else {
-            t("Подписка закончится через %1 дн.", "Subscription expires in %1 days").replace("%1", &days.to_string())
+            t("Подписка закончится ", "Subscription expires ") + &fmt::until(s.expire)
         }
     }
 
@@ -430,11 +499,13 @@ impl App {
     }
 
     pub fn set_nav(&mut self, nav: &str) {
+        self.ui.arranging = false;
         if std::mem::take(&mut self.entry_pick) {
             self.mark(ENTRY);
         }
         if self.nav != nav {
             self.nav = nav.into();
+            self.ui.leave();
             self.mark(NAV);
         }
     }
@@ -446,15 +517,26 @@ impl App {
 
     pub fn set_adding(&mut self, on: bool) {
         self.adding = on;
+        self.intro_link.clear();
         self.mark(NAV);
     }
 
     pub fn set_tun_capable(&mut self, on: bool) {
         self.tun_capable = on;
         self.mark(SETTINGS);
+        if on && std::mem::take(&mut self.connect_granted) && self.phase != Phase::On {
+            rt::later(0, App::connect);
+        }
+    }
+
+    pub fn proxy(&self) -> Option<i64> {
+        self.proxy_port.filter(|_| self.phase == Phase::On)
     }
 
     pub fn set_phase(&mut self, p: Phase) {
+        if p == Phase::Wait && matches!(self.phase, Phase::Off | Phase::Fail) {
+            self.pause.fresh();
+        }
         self.phase = p;
         if p != Phase::Wait {
             self.start_guard.stop();
@@ -467,22 +549,23 @@ impl App {
 
     pub fn guard_start(&self) {
         self.start_guard.once(START_GUARD, |app| {
-            if app.phase != Phase::Wait || app.stopping {
+            if (app.phase != Phase::Wait && !app.moving) || app.stopping {
                 return;
             }
             app.swap_core(app.core.elevated);
             app.reconnect_after_ready = false;
             app.resume_after_stop = false;
             app.on_error(&object(json!({
-                "message": t("Подключение не удалось: ядро не ответило", "Couldn't connect: the core did not respond"),
+                "message": t("Не удалось подключиться: служба VPN не ответила", "Couldn't connect: the VPN service didn't respond"),
             })));
         });
     }
 
     pub fn swap_core(&mut self, elevated: bool) {
-        let mut old = std::mem::replace(&mut self.core, Core::new(self.settings.debug_log, elevated));
-        self.fail_replies(old.drain(), stopped_text());
-        old.close();
+        let left = self.core.drain();
+        let after = self.core.close(self.blocked || matches!(self.phase, Phase::On | Phase::Wait));
+        self.core = Core::new(self.settings.debug_log, elevated, Some(after));
+        self.fail_replies(left, stopped_text());
     }
 
     fn fail_replies(&mut self, replies: Vec<crate::corelink::Reply>, why: String) {
@@ -532,6 +615,7 @@ impl App {
         }
         store::save(&self.subs, &self.settings);
         self.mark(SETTINGS | if theme { THEME } else { 0 });
+        crate::view::restyle(self);
     }
 
     pub fn start_health(&mut self) {
@@ -559,7 +643,7 @@ impl App {
             return;
         }
         if reconnect && self.phase == Phase::On {
-            self.connect();
+            self.connect_selected();
         }
     }
 
@@ -581,7 +665,7 @@ impl App {
     pub fn core_overdue(&mut self, id: u64) {
         if id == self.core.id() {
             let late = self.core.overdue();
-            self.fail_replies(late, t("Ядро не ответило за 60 секунд", "The core did not respond within 60 seconds"));
+            self.fail_replies(late, t("Служба VPN не ответила за 60 секунд", "The VPN service didn't respond within 60 seconds"));
         }
     }
 
@@ -591,7 +675,10 @@ impl App {
             "caps" => self.set_tun_capable(bool_of(e, "tun", false)),
             "network" => self.set_online(bool_of(e, "online", false)),
             "failing" => self.on_failing(),
-            "recovered" => self.set_server_down(false),
+            "recovered" => {
+                self.flaps.back();
+                self.set_server_down(false);
+            }
             "retrying" => self.on_retrying(e),
             "started" => self.on_started(e),
             "stopped" => self.on_stopped(),
@@ -614,7 +701,7 @@ impl App {
             }
             "speed" | "speedServer" | "speedDone" => self.on_speed(e),
             "probe" => match e.get("ms").and_then(num) {
-                Some(ms) => self.say(t("Проверка: %1 мс", "Check: %1 ms").replace("%1", &ms.to_string())),
+                Some(ms) => self.say(t("Пинг: %1 мс", "Ping: %1 ms").replace("%1", &ms.to_string())),
                 None => self.say(str_of(e, "error")),
             },
             "paired" => {
@@ -631,6 +718,7 @@ impl App {
 
     fn on_ready(&mut self, e: &Obj) {
         self.online = true;
+        self.mark(CONN);
         let caps = bool_of(e, "tunCapable", false);
         self.set_tun_capable(caps);
         if caps && !cfg!(windows) {
@@ -656,7 +744,7 @@ impl App {
             self.phase = Phase::Off;
             self.connect();
         }
-        if bool_of(e, "blocked", false) && !matches!(self.phase, Phase::Wait | Phase::On) {
+        if bool_of(e, "blocked", false) && !self.stopping && !matches!(self.phase, Phase::Wait | Phase::On) {
             self.blocked = true;
             self.set_phase(Phase::Fail);
         }
@@ -683,7 +771,16 @@ impl App {
         self.pinging = false;
         self.waiting.clear();
         self.mark(PINGS);
-        self.proxy_off();
+        if self.revoking {
+            self.proxy_off();
+            self.swap_core(false);
+            self.on_stopped();
+            return;
+        }
+        let hold = self.holds_proxy();
+        if !hold {
+            self.proxy_off();
+        }
         let now = now_ms();
         self.respawns.retain(|at| now - at <= 60_000);
         if self.respawns.len() < 3 {
@@ -693,14 +790,22 @@ impl App {
             self.resume_after_stop = false;
             self.restart_after_stop = false;
             self.swap_core(self.core.elevated);
-            self.say(t("Ядро перезапущено", "Core restarted"));
+            self.say(t("Служба VPN перезапущена", "VPN service restarted"));
             if reconnect {
                 self.set_phase(Phase::Wait);
             }
             return;
         }
         self.failure = stopped_text();
+        self.blocked = hold || self.settings.kill_switch && self.settings.conn_mode == "tun" && (reconnect || self.blocked);
         self.set_phase(Phase::Fail);
+        if reconnect {
+            rt::later(RETRY_MS, |app| {
+                if app.phase == Phase::Fail && !app.core.alive() {
+                    app.connect();
+                }
+            });
+        }
     }
 
     fn on_started(&mut self, e: &Obj) {
@@ -708,6 +813,7 @@ impl App {
             return;
         }
         let switched = self.phase == Phase::On;
+        self.moving = false;
         if self.auto_run.as_ref().is_some_and(|r| r.retry) {
             self.phase = Phase::On;
             self.cancel_auto_pick();
@@ -728,10 +834,11 @@ impl App {
         self.set_phase(Phase::On);
         self.auto_schedule();
         let port = (str_of(e, "mode") == "proxy").then(|| long_of(e, "port"));
+        self.proxy_port = port;
         self.lookup_exit(port, 0);
-        self.proxy_off();
-        if let Some(port) = port.filter(|_| self.settings.system_proxy && sysproxy::available()) {
-            self.proxy_on(port);
+        match port.filter(|_| self.settings.system_proxy && sysproxy::available()) {
+            Some(port) => self.proxy_on(port),
+            None => self.proxy_off(),
         }
     }
 
@@ -755,6 +862,8 @@ impl App {
     }
 
     pub fn clear_connection(&mut self) {
+        self.flaps.back();
+        self.failing_again.stop();
         self.connected = None;
         self.connected_server = Picked::default();
         self.since = 0;
@@ -779,7 +888,9 @@ impl App {
         if self.stopping {
             return;
         }
-        self.blocked = bool_of(e, "blocked", false);
+        self.moving = false;
+        let hold = self.holds_proxy();
+        self.blocked = bool_of(e, "blocked", false) || hold;
         if bool_of(e, "kept", false) {
             if let Some((sub, profile)) = self.connected.clone() {
                 self.change_settings(Settings { sub: Some(sub), profile: Some(profile), ..self.settings.clone() });
@@ -795,9 +906,12 @@ impl App {
         self.cancel_auto_pick();
         self.failure = message.clone();
         self.clear_connection();
-        self.proxy_off();
+        if !hold {
+            self.proxy_off();
+        }
         self.set_phase(Phase::Fail);
         self.alert("ryNet", &message);
+        self.renew();
     }
 
     pub fn alert(&self, title: &str, text: &str) {
@@ -907,9 +1021,9 @@ impl App {
             Open => self.show_window(),
             Toggle => self.toggle(),
             Quit => crate::quit(),
-            Server(name) => {
-                if by_remarks(&self.servers, &name).is_some() {
-                    self.select_server(&name);
+            Server(id) => {
+                if by_remarks(&self.servers, &id).is_some() {
+                    self.select_server(&id);
                     if !matches!(self.phase, Phase::On | Phase::Wait) {
                         self.connect();
                     }
@@ -920,12 +1034,17 @@ impl App {
 
     fn tray_state(&self) -> rv_tray::State {
         let current = self.profile();
+        let label = |flag: &str, name: &str| format!("{flag} {name}").trim().to_string();
+        let live = &self.connected_server;
+        let used = if live.remarks.is_empty() { &current } else { &live.remarks };
+        let server = by_remarks(&self.servers, used).map_or_else(|| label(&live.flag, &live.name), |s| label(&s.flag, &s.name));
         rv_tray::State {
             on: self.phase == Phase::On && !self.blocked,
             busy: self.phase == Phase::Wait,
+            blocked: self.blocked && self.phase != Phase::Wait,
             title: self.status_title(),
-            server: Some(&self.connected_server.remarks).filter(|r| !r.is_empty()).unwrap_or(&current).clone(),
-            servers: self.servers.iter().filter(|s| s.usable()).map(|s| s.remarks.clone()).collect(),
+            server,
+            servers: self.servers.iter().filter(|s| s.usable()).map(|s| (s.remarks.clone(), label(&s.flag, &s.name))).collect(),
             current,
         }
     }
@@ -936,7 +1055,7 @@ impl App {
 }
 
 fn stopped_text() -> String {
-    t("Ядро остановилось", "Core stopped")
+    t("Служба VPN остановилась", "VPN service stopped")
 }
 
 pub fn countries_file() -> PathBuf {

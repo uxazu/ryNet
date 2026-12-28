@@ -99,10 +99,15 @@ data class Profile(
 
     val usable: Boolean get() = supported && !placeholder
 
+    val country: String?
+        get() = flag.codePoints().toArray().takeIf { it.size == 2 && it.all { c -> c in 0x1F1E6..0x1F1FF } }?.joinToString("") { ('A' + (it - 0x1F1E6)).toString() }
+
     companion object {
         const val MEMBER_SEP = '\u001f'
 
         fun parentOf(remarks: String): String? = remarks.substringBefore(MEMBER_SEP, "").ifEmpty { null }
+
+        fun label(remarks: String): String = remarks.trim(MEMBER_SEP).replace(MEMBER_SEP.toString(), " · ")
     }
 }
 
@@ -121,17 +126,19 @@ object Subscription {
     private const val MAX_BODY = 32 shl 20
     private const val FETCH_MS = 40_000L
 
-    fun download(ctx: Context, url: String): Pair<SubInfo, String> = Plugins.idOf(url)?.let { id ->
-        val r = Plugins.servers(id)
-        SubInfo(url, r.title, 0, 0, 0, r.expire, System.currentTimeMillis(), 24) to r.links
+    fun download(ctx: Context, url: String, direct: Boolean = false, plugin: String? = null): Pair<SubInfo, String> = Plugins.idOf(url)?.let { id ->
+        val r = Plugins.servers(ctx, id)
+        SubInfo(url, r.title, 0, 0, -1, r.expire, System.currentTimeMillis(), 24) to r.links
     } ?: try {
+        val around = if (direct) directNetwork(ctx) else null
         try {
-            download(ctx, url, null)
+            download(ctx, url, around, plugin)
         } catch (e: Exception) {
+            if (around != null) throw e
             val retry = e is java.io.IOException || (e is HttpStatus && (e.code in RETRY_CODES || e.code in 500..599))
             if (!retry || !url.trim().startsWith("https://", ignoreCase = true)) throw e
             val direct = directNetwork(ctx) ?: throw e
-            runCatching { download(ctx, url, direct) }.getOrElse { throw e }
+            runCatching { download(ctx, url, direct, plugin) }.getOrElse { throw e }
         }
     } catch (e: Exception) {
         throw readable(ctx, e)
@@ -187,14 +194,14 @@ object Subscription {
         return (physical.firstOrNull { it.second.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) } ?: physical.firstOrNull())?.first
     }
 
-    private fun download(ctx: Context, url: String, network: android.net.Network?): Pair<SubInfo, String> {
+    private fun download(ctx: Context, url: String, network: android.net.Network?, plugin: String?): Pair<SubInfo, String> {
         val client = Settings.load(ctx).subClient
         return try {
-            fetch(ctx, url, if (client == SubClient.Happ) HAPP_AGENT else "ryNet/${ctx.appVersion() ?: "0"} (Android ${android.os.Build.VERSION.RELEASE})", network)
+            fetch(ctx, url, if (client == SubClient.Happ) HAPP_AGENT else "ryNet/${ctx.appVersion() ?: "0"} (Android ${android.os.Build.VERSION.RELEASE})", network, plugin)
         } catch (e: OnlyStubs) {
             if (client != SubClient.RyNet) throw e.final()
             try {
-                fetch(ctx, url, HAPP_AGENT, network)
+                fetch(ctx, url, HAPP_AGENT, network, plugin)
             } catch (e2: OnlyStubs) {
                 throw e2.final()
             }
@@ -207,7 +214,12 @@ object Subscription {
 
     private fun hwidCleartext(ctx: Context) = IllegalStateException(ctx.getString(R.string.servers_sub_hwid_cleartext))
 
-    private fun fetch(ctx: Context, url: String, agent: String, network: android.net.Network? = null, origin: String = url, hops: Int = 0): Pair<SubInfo, String> {
+    private fun changed(ctx: Context, plugin: String?, url: String, info: SubInfo, text: String): Pair<SubInfo, String> {
+        val r = plugin?.let { Plugins.subscription(ctx, it, url, info.title, text) } ?: return info to text
+        return info.copy(title = r.title ?: info.title, expire = info.expire.takeIf { it > 0 } ?: r.expire) to r.links
+    }
+
+    private fun fetch(ctx: Context, url: String, agent: String, network: android.net.Network? = null, plugin: String? = null, origin: String = url, hops: Int = 0): Pair<SubInfo, String> {
         val u = URL(url.trim())
         val conn = openHttp(u, 15_000, 20_000, network)
         conn.setRequestProperty("User-Agent", agent)
@@ -225,10 +237,11 @@ object Subscription {
                 val next = conn.getHeaderField("Location")?.takeIf { code in 300..399 && hops < 5 }?.let { runCatching { URL(u, it) }.getOrNull() }
                 if (next != null) {
                     if (u.protocol.equals("https", true) && !next.protocol.equals("https", true)) error(ctx.getString(R.string.servers_sub_insecure_redirect))
-                    return@withDeadline fetch(ctx, next.toString(), agent, network, origin, hops + 1)
+                    return@withDeadline fetch(ctx, next.toString(), agent, network, plugin, origin, hops + 1)
                 }
                 if (code != 200) throw HttpStatus(code, ctx.getString(R.string.servers_sub_http_status, code))
-                val text = d.wrap(conn.inputStream).readLimited(MAX_BODY)?.decodeToString() ?: error(ctx.getString(R.string.servers_sub_too_large))
+                val body = d.wrap(conn.inputStream).readLimited(MAX_BODY)?.decodeToString() ?: error(ctx.getString(R.string.servers_sub_too_large))
+                val (info, text) = changed(ctx, plugin, origin.trim(), parseHeaders(origin.trim(), conn, body), body)
                 val profiles = runCatching { parse(text) }.getOrElse { if (needHwid) throw hwidError() else throw it }
                 if (profiles.isEmpty()) {
                     if (needHwid) throw hwidError()
@@ -240,7 +253,7 @@ object Subscription {
                         hwid = if (needHwid) hwidError() else null
                     )
                 }
-                parseHeaders(origin.trim(), conn, text) to text
+                info to text
             }
         } finally {
             conn.disconnect()
@@ -469,7 +482,7 @@ object Subscription {
             title = b64(h("profile-title")),
             download = ui["download"] ?: 0,
             upload = ui["upload"] ?: 0,
-            total = ui["total"] ?: 0,
+            total = ui["total"] ?: -1,
             expire = ui["expire"] ?: 0,
             updatedAt = System.currentTimeMillis(),
             updateIntervalHours = h("profile-update-interval")?.trim()?.toIntOrNull(),

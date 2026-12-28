@@ -2,8 +2,8 @@
 
 package dev.yzewe.rynet.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
@@ -27,8 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.pointerInput
@@ -89,23 +87,20 @@ internal fun AddMenu(open: Boolean, onOpen: (Boolean) -> Unit, items: List<Tripl
                     }
             ) {
                 val icon by remember { derivedStateOf { if (checkedProgress > 0.5f) Glyph.Close else Glyph.Add } }
-                Icon(rememberVectorPainter(icon), contentDescription = stringResource(R.string.rules_add), modifier = Modifier.animateIcon({ checkedProgress }))
+                Icon(rememberVectorPainter(icon), contentDescription = stringResource(if (open) R.string.settings_qr_close else R.string.rules_add), modifier = Modifier.animateIcon({ checkedProgress }))
             }
         }
     ) {
         items.forEachIndexed { i, (glyph, label) ->
-            val grow by animateFloatAsState(if (hovered == i) 1.08f else 1f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "fab item")
+            val bg by animateColorAsState(if (hovered == i) c.primary else c.primaryContainer, Springs.effects(), label = "fab item")
+            val fg by animateColorAsState(if (hovered == i) c.onPrimary else c.onPrimaryContainer, Springs.effects(), label = "fab text")
             FloatingActionButtonMenuItem(
                 onClick = { pick(i) },
                 icon = { Icon(glyph, contentDescription = null) },
                 text = { Text(label) },
-                containerColor = c.primaryContainer,
-                contentColor = c.onPrimaryContainer,
-                modifier = Modifier.onGloballyPositioned { bounds[i] = it.boundsInRoot() }.graphicsLayer {
-                    transformOrigin = TransformOrigin(1f, 0.5f)
-                    scaleX = grow
-                    scaleY = grow
-                }
+                containerColor = bg,
+                contentColor = fg,
+                modifier = Modifier.onGloballyPositioned { bounds[i] = it.boundsInRoot() }
             )
         }
     }

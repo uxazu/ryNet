@@ -8,6 +8,7 @@ pub mod custom;
 mod http_header;
 pub mod links;
 pub use http_header::HttpHeader;
+pub use links::plain_text;
 mod raw;
 mod singbox;
 mod slim;
@@ -67,13 +68,17 @@ impl Profile {
             && let Some(o) = p.outbounds.iter_mut().find(|o| o.tag == "proxy")
         {
             o.tag = renamed.clone();
+            for dp in p.outbounds.iter_mut().filter_map(|o| o.stream.sockopt.dialer_proxy.as_mut()).filter(|dp| *dp == "proxy") {
+                *dp = renamed.clone();
+            }
         }
         if let Some(r) = p.routing.as_mut().and_then(Value::as_object_mut) {
             let holds = |b: &Value| {
                 b.get("selector").and_then(Value::as_array).is_some_and(|s| s.iter().filter_map(Value::as_str).any(|s| tag.starts_with(s)))
             };
             let all: Vec<Value> = r.remove("balancers").and_then(|v| v.as_array().cloned()).unwrap_or_default();
-            let mine: Vec<String> = all.iter().filter(|b| holds(b)).filter_map(|b| b.get("tag").and_then(Value::as_str).map(str::to_owned)).collect();
+            let mine: Vec<String> =
+                all.iter().filter(|b| holds(b)).filter_map(|b| b.get("tag").and_then(Value::as_str).map(str::to_owned)).collect();
             let rest: Vec<Value> = all.into_iter().filter(|b| !holds(b)).collect();
             if !rest.is_empty() {
                 r.insert("balancers".into(), Value::Array(rest));
@@ -1122,6 +1127,19 @@ fn headers(m: Option<serde_json::Map<String, Value>>) -> Vec<(String, String)> {
         .collect()
 }
 
+fn host_and_headers(host: Option<String>, all: Option<serde_json::Map<String, Value>>) -> (String, Vec<(String, String)>) {
+    let mut host = host.unwrap_or_default();
+    let mut rest = headers(all);
+    rest.retain(|(k, v)| {
+        let named = k.eq_ignore_ascii_case("host");
+        if named && host.is_empty() {
+            host.clone_from(v);
+        }
+        !named
+    });
+    (host, rest)
+}
+
 fn split_early_data(path: &str) -> (String, usize) {
     let Some((base, query)) = path.split_once('?') else {
         return (path.to_string(), 0);
@@ -1338,31 +1356,14 @@ fn convert_stream(mut s: raw::StreamSettings, hysteria: Option<&raw::HysteriaStr
         "ws" | "websocket" => {
             let w = s.ws_settings.unwrap_or_default();
             let (path, early_data) = split_early_data(w.path.as_deref().unwrap_or(""));
-            let mut host = w.host.unwrap_or_default();
-            let headers: Vec<(String, String)> = headers(w.headers)
-                .into_iter()
-                .filter(|(k, v)| {
-                    if k.eq_ignore_ascii_case("host") {
-                        if host.is_empty() {
-                            host = v.clone();
-                        }
-                        false
-                    } else {
-                        true
-                    }
-                })
-                .collect();
+            let (host, headers) = host_and_headers(w.host, w.headers);
             Network::Ws(Ws { path, host, headers, early_data, heartbeat_period: w.heartbeat_period.unwrap_or(0) })
         }
         "httpupgrade" => {
             let h = s.httpupgrade_settings.unwrap_or_default();
             let (path, early_data) = split_early_data(h.path.as_deref().unwrap_or(""));
-            Network::HttpUpgrade(HttpUpgrade {
-                path,
-                host: h.host.unwrap_or_default(),
-                headers: headers(h.headers).into_iter().filter(|(k, _)| !k.eq_ignore_ascii_case("host")).collect(),
-                early_data,
-            })
+            let (host, headers) = host_and_headers(h.host, h.headers);
+            Network::HttpUpgrade(HttpUpgrade { path, host, headers, early_data })
         }
         "hysteria" => Network::Hysteria(HysteriaStream {
             auth: hysteria.and_then(|h| h.auth.clone()),

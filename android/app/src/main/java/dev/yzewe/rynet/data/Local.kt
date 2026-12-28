@@ -78,7 +78,7 @@ object Local {
     }
 
     fun add(ctx: Context, text: String): Pair<Sub, List<Int>> {
-        val found = runCatching { parseEntries(text) }.getOrElse { error(ctx.getString(R.string.servers_config_unreadable, it.message)) }.filter(::single)
+        val found = runCatching { parseEntries(text) }.getOrElse { error(ctx.getString(R.string.servers_config_unreadable)) }.filter(::single)
         if (found.isEmpty()) error(ctx.getString(R.string.servers_not_server_link))
         val all = entries(ctx)
         val touched = found.map { e ->

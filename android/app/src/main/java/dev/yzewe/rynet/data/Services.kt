@@ -1,11 +1,12 @@
 package dev.yzewe.rynet.data
 
 import androidx.annotation.DrawableRes
+import dev.yzewe.rynet.Lang
 import dev.yzewe.rynet.R
 import org.json.JSONArray
 import org.json.JSONObject
 
-enum class ReadyService(override val key: String, val title: String, val host: String, @DrawableRes val icon: Int, val special: Boolean = false) : Keyed {
+enum class ReadyService(override val key: String, private val native: String, val host: String, @DrawableRes val icon: Int, val special: Boolean = false, private val latin: String = native) : Keyed {
     ChatGpt("chatgpt", "ChatGPT", "chatgpt.com", R.drawable.ic_service_chatgpt, special = true),
     Claude("claude", "Claude", "claude.ai", R.drawable.ic_service_claude, special = true),
     Gemini("gemini", "Gemini", "gemini.google.com", R.drawable.ic_service_gemini, special = true),
@@ -15,7 +16,7 @@ enum class ReadyService(override val key: String, val title: String, val host: S
     Spotify("spotify", "Spotify", "open.spotify.com", R.drawable.ic_service_spotify),
     TikTok("tiktok", "TikTok", "www.tiktok.com", R.drawable.ic_service_tiktok),
     Twitch("twitch", "Twitch", "www.twitch.tv", R.drawable.ic_service_twitch),
-    Kinopoisk("kinopoisk", "Кинопоиск", "www.kinopoisk.ru", R.drawable.ic_service_kinopoisk),
+    Kinopoisk("kinopoisk", "Кинопоиск", "www.kinopoisk.ru", R.drawable.ic_service_kinopoisk, latin = "Kinopoisk"),
     Telegram("telegram", "Telegram", "web.telegram.org", R.drawable.ic_service_telegram),
     WhatsApp("whatsapp", "WhatsApp", "web.whatsapp.com", R.drawable.ic_service_whatsapp),
     Instagram("instagram", "Instagram", "www.instagram.com", R.drawable.ic_service_instagram),
@@ -24,6 +25,10 @@ enum class ReadyService(override val key: String, val title: String, val host: S
     GitHub("github", "GitHub", "github.com", R.drawable.ic_service_github),
     Steam("steam", "Steam", "store.steampowered.com", R.drawable.ic_service_steam),
     Notion("notion", "Notion", "www.notion.com", R.drawable.ic_service_notion);
+
+    val title: String get() = if (Lang.ru) native else latin
+
+    val names: Set<String> get() = setOf(native, latin)
 
     val category: String
         get() = when (this) {

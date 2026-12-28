@@ -2,20 +2,26 @@ package dev.yzewe.rynet.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -26,7 +32,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -86,6 +91,23 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+
+internal val LocalServerCta = androidx.compose.runtime.compositionLocalOf { R.string.servers_connect }
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun SelectedPlate(modifier: Modifier) {
+    val c = MaterialTheme.colorScheme
+    Row(
+        modifier.height(ButtonDefaults.MediumContainerHeight).clip(RoundedCornerShape(50)).background(c.secondaryContainer),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Glyph.Check, null, tint = c.onSecondaryContainer, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(ButtonDefaults.iconSpacingFor(ButtonDefaults.MediumContainerHeight)))
+        Text(stringResource(R.string.servers_selected), color = c.onSecondaryContainer, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+    }
+}
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -150,21 +172,9 @@ internal fun ServerDetails(
                         accent = false
                     )
 
-                    selected -> Row(
-                        Modifier
-                            .weight(1f)
-                            .height(ButtonDefaults.MediumContainerHeight)
-                            .clip(RoundedCornerShape(50))
-                            .background(c.secondaryContainer),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Glyph.Check, null, tint = c.onSecondaryContainer, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(ButtonDefaults.iconSpacingFor(ButtonDefaults.MediumContainerHeight)))
-                        Text(stringResource(R.string.servers_selected), color = c.onSecondaryContainer, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                    }
+                    selected -> SelectedPlate(Modifier.weight(1f))
 
-                    else -> PillButton(stringResource(R.string.servers_connect), connectNow, Modifier.weight(1f), enabled = p.supported)
+                    else -> PillButton(stringResource(LocalServerCta.current), connectNow, Modifier.weight(1f), enabled = p.supported)
                 }
             }
         }
@@ -186,21 +196,22 @@ internal fun ServerDetails(
                     Stat(
                         Glyph.Bolt,
                         c.primary,
-                        stringResource(R.string.servers_ms),
+                        stringResource(R.string.speed_ping),
+                        stringResource(R.string.servers_ms).takeIf { !waiting && ping != null && ping >= 0 },
                         Segments.row(0, 3),
                         Modifier.weight(1f),
                         ready = ping != null && ping >= 0,
-                        value = { if (ping != null && ping >= 0) PingText(ping, MaterialTheme.typography.titleLargeEmphasized, short = true) else Text("—", style = MaterialTheme.typography.titleLargeEmphasized, color = c.outline) },
-                        trailing = {
-                            if (waiting) {
-                                LoadingIndicator(Modifier.size(24.dp), color = c.primary)
-                            } else {
-                                Icon(Glyph.Refresh, stringResource(R.string.servers_check), tint = c.onSurfaceVariant, modifier = Modifier.size(20.dp).clip(RoundedCornerShape(50)).clickable(enabled = !pinging, onClick = onCheck))
+                        busy = waiting,
+                        value = {
+                            when {
+                                waiting -> LoadingIndicator(Modifier.size(28.dp), color = c.primary)
+                                ping != null && ping >= 0 -> PingText(ping, MaterialTheme.typography.titleLargeEmphasized, short = true)
+                                else -> StatValue(null)
                             }
                         }
                     )
-                    Stat(Glyph.Down, c.primary, stringResource(R.string.servers_mbps), Segments.row(1, 3), Modifier.weight(1f), ready = (speed?.download ?: 0.0) > 0, value = { StatValue(speed?.download?.takeIf { it > 0 }?.let(::mbps)) })
-                    Stat(Glyph.Up, c.tertiary, stringResource(R.string.servers_mbps), Segments.row(2, 3), Modifier.weight(1f), ready = (speed?.upload ?: 0.0) > 0, value = { StatValue(speed?.upload?.takeIf { it > 0 }?.let(::mbps)) })
+                    Stat(Glyph.Down, c.primary, stringResource(R.string.speed_download), stringResource(R.string.servers_mbps).takeIf { (speed?.download ?: 0.0) > 0 }, Segments.row(1, 3), Modifier.weight(1f), ready = (speed?.download ?: 0.0) > 0, value = { StatValue(speed?.download?.takeIf { it > 0 }?.let(::mbps)) })
+                    Stat(Glyph.Up, c.tertiary, stringResource(R.string.speed_upload), stringResource(R.string.servers_mbps).takeIf { (speed?.upload ?: 0.0) > 0 }, Segments.row(2, 3), Modifier.weight(1f), ready = (speed?.upload ?: 0.0) > 0, value = { StatValue(speed?.upload?.takeIf { it > 0 }?.let(::mbps)) })
                 }
             }
             val problem = when {
@@ -212,17 +223,17 @@ internal fun ServerDetails(
             AnimatedVisibility(problem != null) { NoticeBlock(Glyph.Close, problem.orEmpty(), error = true) }
             val pair = prefs == null
             if (p.supported) {
-                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(if (pair) Segments.Gap else 8.dp)) {
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(if (pair) Segments.Gap else 8.dp)) {
                     Action(Glyph.Bolt, stringResource(R.string.servers_ping), Modifier.weight(1f), enabled = !pinging, onClick = onCheck)
                     if (onSpeed != null) {
-                        Action(Glyph.Speed, stringResource(R.string.servers_speed), Modifier.weight(if (pair) 2f else 1f)) {
+                        Action(Glyph.Speed, stringResource(R.string.servers_speed), Modifier.weight(if (pair) 2f else 1f), plays = false) {
                             speedNext = true
                             close++
                         }
                     }
                     if (prefs != null) {
-                        Action(Glyph.Pin, if (pinned) stringResource(R.string.servers_pinned_state) else stringResource(R.string.servers_pin), Modifier.weight(1f), checked = pinned, toggle = true) { prefs.onPin(p, !pinned) }
-                        Action(Glyph.Globe, dnsName(serverDns), Modifier.weight(1f)) { dns = true }
+                        Action(Glyph.Pin, if (pinned) stringResource(R.string.servers_unpin) else stringResource(R.string.servers_pin), Modifier.weight(1f), checked = pinned, toggle = true) { prefs.onPin(p, !pinned) }
+                        Action(Glyph.Globe, dnsName(serverDns), Modifier.weight(1f), plays = false, beat = serverDns) { dns = true }
                     }
                 }
             }
@@ -243,7 +254,6 @@ internal fun ServerDetails(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ServicesBlock(p: Profile, sub: String?, services: List<Service>, source: () -> String?) {
     val c = MaterialTheme.colorScheme
@@ -258,13 +268,16 @@ private fun ServicesBlock(p: Profile, sub: String?, services: List<Service>, sou
         running = emptyList()
     }
     val shown = remember(services, found) { ServiceCheck.shown(services, found) }
-    Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.extraLarge).background(c.card).padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 12.dp)) {
+    Column(Modifier.fillMaxWidth().clip(Segments.Card).background(c.card).padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 12.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             Spacer(Modifier.width(4.dp))
             Text(stringResource(R.string.servers_services), style = MaterialTheme.typography.titleMedium, color = c.onSurface)
-            if (running.isEmpty() && services.any { it.probe in shown }) {
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.servers_services_count, services.count { shown[it.probe] == Access.Open }, services.size), style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
+            AnimatedVisibility(
+                running.isEmpty() && services.any { it.probe in shown },
+                enter = fadeIn(Springs.effects()) + scaleIn(Springs.bouncy(), 0.7f),
+                exit = fadeOut(Springs.effects())
+            ) {
+                Text(stringResource(R.string.servers_services_count, services.count { shown[it.probe] == Access.Open }, services.size), style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp))
             }
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { round++ }, enabled = running.isEmpty()) { Text(stringResource(R.string.servers_check)) }
@@ -272,30 +285,37 @@ private fun ServicesBlock(p: Profile, sub: String?, services: List<Service>, sou
         ServiceGrid(services, Modifier.padding(end = 8.dp)) { s, cell ->
             val busy = s in running
             val access = if (busy) null else shown[s.probe]
-            ServiceChip(s, cell, dim = access == Access.Blocked) {
-                AnimatedContent(
-                    access,
-                    transitionSpec = { (scaleIn(spring(0.45f, 600f), 0.4f) + fadeIn()) togetherWith fadeOut() },
-                    contentAlignment = Alignment.Center,
-                    label = "badge"
-                ) { a ->
-                    when (a) {
-                        null -> if (busy) LoadingIndicator(Modifier.size(14.dp), color = c.primary)
-                        Access.Open -> ServiceBadge(Glyph.Check, c.primary, c.onPrimary, stringResource(R.string.servers_services_open))
-                        Access.Blocked -> ServiceBadge(Glyph.Close, c.errorContainer, c.onErrorContainer, stringResource(R.string.servers_services_blocked))
-                        Access.Silent, Access.Unknown -> ServiceBadge(null, c.outlineVariant, c.onSurfaceVariant, stringResource(R.string.servers_services_unknown))
-                    }
-                }
+            AccessChip(s, cell, access, busy)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun AccessChip(s: Service, modifier: Modifier, access: Access?, busy: Boolean) {
+    val c = MaterialTheme.colorScheme
+    ServiceChip(s, modifier, dim = access == Access.Blocked) {
+        AnimatedContent(
+            access,
+            transitionSpec = { (scaleIn(Springs.bouncy(), 0.4f) + fadeIn()) togetherWith fadeOut() using SizeTransform(clip = false) },
+            contentAlignment = Alignment.Center,
+            label = "badge"
+        ) { a ->
+            when (a) {
+                null -> if (busy) LoadingIndicator(Modifier.size(14.dp), color = c.primary)
+                Access.Open -> ServiceBadge(Glyph.Check, c.primary, c.onPrimary, stringResource(R.string.servers_services_open))
+                Access.Blocked -> ServiceBadge(Glyph.Close, c.errorContainer, c.onErrorContainer, stringResource(R.string.servers_services_blocked))
+                Access.Silent, Access.Unknown -> ServiceBadge(null, c.outline, c.surfaceContainerLowest, stringResource(R.string.servers_services_unknown))
             }
         }
     }
 }
 
 @Composable
-internal fun ServiceChip(s: Service, modifier: Modifier, container: Color = MaterialTheme.colorScheme.surfaceContainerHighest, content: Color = MaterialTheme.colorScheme.onSurface, dim: Boolean = false, height: Dp = 44.dp, onClick: (() -> Unit)? = null, badge: @Composable () -> Unit) {
+internal fun ServiceChip(s: Service, modifier: Modifier, container: Color = MaterialTheme.colorScheme.surfaceContainerHighest, content: Color = MaterialTheme.colorScheme.onSurface, chosen: Color = content, dim: Boolean = false, height: Dp = 44.dp, onClick: (() -> Unit)? = null, badge: @Composable () -> Unit) {
     val alpha by animateFloatAsState(if (dim) 0.55f else 1f, label = "dim")
-    val fg = content.copy(alpha = alpha)
     val bg by animateColorAsState(container, Springs.effects(), label = "chip")
+    val fg = inkOn(bg, content, chosen).copy(alpha = alpha)
     val src = remember { MutableInteractionSource() }
     Row(
         modifier.height(height).clip(RoundedCornerShape(50)).background(bg)
@@ -341,32 +361,32 @@ private fun StatValue(v: String?) {
 }
 
 @Composable
-private fun Stat(icon: ImageVector, tint: Color, unit: String, shape: Shape, modifier: Modifier, ready: Boolean, value: @Composable () -> Unit, trailing: (@Composable () -> Unit)? = null) {
-    Column(modifier.clip(shape).background(MaterialTheme.colorScheme.card).padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+private fun Stat(icon: ImageVector, tint: Color, title: String, unit: String?, shape: Shape, modifier: Modifier, ready: Boolean, busy: Boolean = false, value: @Composable () -> Unit) {
+    Column(modifier.clip(shape).background(MaterialTheme.colorScheme.card).padding(horizontal = 12.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, tint = tint, modifier = Modifier.size(16.dp).popOnChange(ready))
             Spacer(Modifier.width(4.dp))
-            Text(unit, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Row(Modifier.fillMaxWidth().heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) { value() }
-            trailing?.invoke()
+        FlowRow(Modifier.arrive(ready to busy).heightIn(min = 28.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.Bottom) {
+            value()
+            if (unit != null) Text(unit, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, modifier = Modifier.padding(bottom = 4.dp))
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun Action(icon: ImageVector, label: String, modifier: Modifier, enabled: Boolean = true, checked: Boolean = false, toggle: Boolean = false, onClick: () -> Unit) {
+private fun Action(icon: ImageVector, label: String, modifier: Modifier, enabled: Boolean = true, checked: Boolean = false, toggle: Boolean = false, plays: Boolean = true, beat: Any? = null, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val src = remember { MutableInteractionSource() }
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         FilledIconToggleButton(
             checked = checked,
             onCheckedChange = { onClick() },
             enabled = enabled,
             interactionSource = src,
-            modifier = Modifier.size(width = 72.dp, height = 56.dp),
+            modifier = Modifier.size(width = 72.dp, height = 56.dp).then(if (toggle) Modifier.semantics { contentDescription = label } else Modifier.named(label, enabled, onClick)),
             shapes = IconButtonDefaults.toggleableShapes(),
             colors = IconButtonDefaults.filledIconToggleButtonColors(
                 containerColor = c.secondaryContainer,
@@ -374,8 +394,21 @@ private fun Action(icon: ImageVector, label: String, modifier: Modifier, enabled
                 checkedContainerColor = c.primary,
                 checkedContentColor = c.onPrimary
             )
-        ) { LiveIcon(icon, if (toggle) checked else null, src, LocalContentColor.current) }
-        Text(label, style = MaterialTheme.typography.labelMedium, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        ) { LiveIcon(icon, if (toggle) checked else null, src.takeIf { plays }, LocalContentColor.current, beat = beat) }
+        Text(label, Modifier.clearAndSetSemantics {}.clickable(src, null, enabled, onClick = onClick).padding(top = 6.dp, bottom = 6.dp), style = MaterialTheme.typography.labelMedium, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+private fun Modifier.named(label: String, enabled: Boolean, run: () -> Unit) = clearAndSetSemantics {
+    contentDescription = label
+    role = Role.Button
+    if (enabled) {
+        onClick {
+            run()
+            true
+        }
+    } else {
+        disabled()
     }
 }
 
@@ -387,7 +420,7 @@ private fun LinkRow(icon: ImageVector, title: String, subtitle: String?, shape: 
         Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(shape).background(c.card).clickable(src, ripple(), onClick = onClick).padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        RowIcon(icon, src)
+        RowIcon(icon)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = c.onSurface)
@@ -398,11 +431,11 @@ private fun LinkRow(icon: ImageVector, title: String, subtitle: String?, shape: 
 }
 
 @Composable
-private fun RowIcon(icon: ImageVector, source: InteractionSource = remember { MutableInteractionSource() }) {
+private fun RowIcon(icon: ImageVector) {
     androidx.compose.foundation.layout.Box(
         Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.secondaryContainer),
         contentAlignment = Alignment.Center
-    ) { LiveIcon(icon, null, source, MaterialTheme.colorScheme.onSecondaryContainer, size = 22.dp) }
+    ) { Icon(icon, null, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(22.dp)) }
 }
 
 @Composable
@@ -528,7 +561,7 @@ private fun ConfigLine(r: ConfigRow, shape: Shape, onCopy: () -> Unit) {
                 )
             }
             if (r.secret) {
-                PlainIcon(if (shown) Glyph.EyeOff else Glyph.Eye, stringResource(R.string.servers_show)) { shown = !shown }
+                PlainIcon(if (shown) Glyph.EyeOff else Glyph.Eye, stringResource(if (shown) R.string.servers_hide else R.string.servers_show)) { shown = !shown }
             }
             if (r.copy) CopyIcon(onCopy = onCopy)
         }
@@ -544,10 +577,16 @@ private fun CopyIcon(label: String = stringResource(R.string.servers_copy), onCo
             done = false
         }
     }
-    PlainIcon(if (done) Glyph.Check else Glyph.Copy, label, if (done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) {
-        onCopy()
-        done = true
-    }
+    CircleIconButton(
+        Glyph.Copy,
+        label,
+        {
+            onCopy()
+            done = true
+        },
+        container = Color.Transparent,
+        mark = { CopyMark(done, Modifier.semantics { contentDescription = label }) }
+    )
 }
 
 @Composable
@@ -559,7 +598,15 @@ private fun JsonCard(json: String, onCopy: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.servers_config_json), style = MaterialTheme.typography.titleSmall, color = c.onSurface, modifier = Modifier.weight(1f))
             CopyIcon(onCopy = onCopy)
-            PlainIcon(if (open) Glyph.ArrowUp else Glyph.ArrowDown, if (open) stringResource(R.string.servers_collapse) else stringResource(R.string.servers_expand)) { open = !open }
+            val turn by animateFloatAsState(if (open) 180f else 0f, Springs.spatial(), label = "jsonTurn")
+            CircleIconButton(
+                Glyph.ArrowDown,
+                null,
+                { open = !open },
+                container = Color.Transparent,
+                tint = c.onSurfaceVariant,
+                mark = { Icon(Glyph.ArrowDown, stringResource(if (open) R.string.servers_collapse else R.string.servers_expand), Modifier.size(24.dp).graphicsLayer { rotationZ = turn }) }
+            )
         }
         Text(
             if (open || lines.size <= 10) json else lines.take(10).joinToString("\n") + "\n…",

@@ -47,6 +47,8 @@ const KEYS: [(&str, &[&str]); 6] = [
             "autoInterval",
             "autoSkipSubs",
             "autoSkip",
+            "autoSkipCountries",
+            "autoSkipNames",
             "autoWlSubs",
             "autoWl",
             "autoPins",
@@ -61,15 +63,17 @@ const KEYS: [(&str, &[&str]); 6] = [
             "reserveOnlyOnWhitelists",
         ],
     ),
-    ("subSettings", &["autoUpdate", "sendHwid", "subClient", "subHeaders", "hwid", "refreshNotices"]),
+    ("subSettings", &["autoUpdate", "subRenew", "sendHwid", "subClient", "subHeaders", "hwid", "refreshNotices", "subPlugins"]),
     (
         "app",
         &[
+            "style",
+            "homeBg",
             "theme",
             "font",
             "wallpaperColors",
             "seedColor",
-            "sectionRadius",
+            "cardRadius",
             "sectionDivider",
             "sort",
             "view",
@@ -78,6 +82,8 @@ const KEYS: [(&str, &[&str]); 6] = [
             "exitFlags",
             "pins",
             "autostart",
+            "wifiPause",
+            "lockOff",
             "debugLog",
             "sendLogs",
             "updateCheck",
@@ -92,10 +98,10 @@ pub fn parts() -> [(&'static str, String); 7] {
     [
         ("subs", t("Подписки и выбранный сервер", "Subscriptions and selected server")),
         ("routing", t("Маршруты", "Routes")),
-        ("network", t("Сеть: цепочка, фрагментация, MTU", "Network: chain, fragmentation, MTU")),
-        ("ping", t("Пинг, проверка сервера и автовыбор", "Ping, server check and auto select")),
+        ("network", t("Подключение: DNS, защита, обход, прокси", "Connection: DNS, protection, anti-censorship, proxy")),
+        ("ping", t("Автовыбор, пинг и проверка сервисов", "Auto select, ping and service checks")),
         ("subSettings", t("Обновление подписок и HWID", "Subscription updates and HWID")),
-        ("app", t("Внешний вид и приложение", "Appearance and app")),
+        ("app", t("Оформление, список серверов и приложение", "Appearance, server list and app")),
         ("desktop", t("Режим подключения и порт", "Connection mode and port")),
     ]
 }
@@ -194,6 +200,10 @@ pub fn decode(bytes: &[u8], current: &Settings, chosen: &[String]) -> Result<(Se
         if src.contains_key("healthInterval") && !src.contains_key("healthSec") {
             merged.remove("healthSec");
         }
+        if let Some(v) = src.get("sectionRadius").filter(|_| !src.contains_key("cardRadius")) {
+            merged.remove("cardRadius");
+            merged.insert("sectionRadius".into(), v.clone());
+        }
     }
     let bad_link = || t("Неверная ссылка подписки", "Invalid subscription link");
     let subs = all.get("subs").and_then(Value::as_object).cloned().unwrap_or_default();
@@ -211,7 +221,7 @@ pub fn decode(bytes: &[u8], current: &Settings, chosen: &[String]) -> Result<(Se
             None => info.remove("intervalHours"),
         };
         let sub = Sub::from(&info).ok_or_else(bad_link)?;
-        if !sub.is_local() && !valid_link(&sub.url) {
+        if !sub.is_local() && sub.plugin().is_none() && !valid_link(&sub.url) {
             return Err(bad_link());
         }
         let body = e.get("body").and_then(Value::as_str).ok_or_else(|| t("Это не резервная копия ryNet", "This is not a ryNet backup"))?;

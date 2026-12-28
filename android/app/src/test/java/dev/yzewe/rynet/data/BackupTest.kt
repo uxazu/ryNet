@@ -16,6 +16,16 @@ class BackupTest {
     private val info = SubInfo("https://sub.example/a", "Моя", 0, 0, 0, 0, 1, null)
 
     @Test
+    fun oldCardCornersMoveToTheNewDefault() {
+        fun at(json: String) = Settings.fromJson(org.json.JSONObject(json)).sectionRadius
+        assertEquals(20, at("{}"))
+        assertEquals(20, at("""{"sectionRadius":16}"""))
+        assertEquals(8, at("""{"sectionRadius":8}"""))
+        assertEquals(16, at("""{"sectionRadius":8,"cardRadius":16}"""))
+        assertEquals(16, Settings.fromJson(Settings(sectionRadius = 16).toJson()).sectionRadius)
+    }
+
+    @Test
     fun onlyChosenPartsTravel() {
         Settings.save(ctx, Settings(routing = RoutingMode.Smart, fakeDns = true, mtu = 1400, theme = ThemeMode.Dark))
         Subs.import(ctx, Sub("s1", info), "[]")

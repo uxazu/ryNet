@@ -2,50 +2,78 @@ import { Theme, L, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Cell } from "types.slint";
 import { S, Art } from "state.slint";
-import { T, Icon, Btn, IconBtn, Seg, Press, Spinner, Pill, Swap, Grow, Card, Digits } from "kit.slint";
+import { T, Icon, Btn, IconBtn, Seg, Press, Spinner, Mote, Swap, Grow, Card, Digits, Tip } from "kit.slint";
 
 export component CellView inherits Press {
     in property <Cell> c;
     in property <bool> go;
     in property <string> icon;
+    in property <bool> dots;
+    property <bool> near;
+    property <bool> warm: root.hot || root.near;
     property <bool> own: !Theme.fluent;
     property <bool> lit: root.c.on && !root.go;
     property <length> wide: root.own ? 40px : 24px;
     property <length> lead: root.own ? 11px : 14px;
-    property <bool> art: root.c.flag.width > 0 || root.icon != "";
+    property <bool> plain: root.icon == "" && root.c.flag.width == 0 && root.c.id != "";
+    property <string> sign: root.plain ? Icons.language : root.icon;
+    property <bool> art: root.c.flag.width > 0 || root.sign != "";
     property <length> from: root.art ? root.lead + root.wide + 12px : 16px;
-    property <length> tail: root.go ? 38px : 12px;
+    property <length> tail: root.go ? 38px : root.dots && root.warm ? 36px : 12px;
+    animate tail { duration: Motion.short; easing: Motion.glide; }
     property <length> meter: badge.preferred-width + 18px;
-    property <length> room: root.width - root.from - root.tail - 72px;
+    property <bool> late;
+    property <bool> busy: root.c.waiting && root.late;
+    Timer { interval: 200ms; running: root.c.waiting != root.late; triggered => { root.late = root.c.waiting; } }
+    property <length> taken: root.busy ? 30px : root.c.ping == "" ? 0px : (root.own ? root.meter : badge.preferred-width) + 8px;
+    property <length> room: root.width - root.from - root.tail - root.taken;
     property <color> ink: root.own && root.lit ? Theme.on-soft : Theme.text;
     secondary: true;
     label: root.c.name;
     opacity: root.c.off ? 0.45 : 1;
-    background: root.own ? (root.lit ? (root.down ? Theme.soft.mix(Theme.accent, 0.86) : root.hot ? Theme.soft.mix(Theme.accent, 0.93) : Theme.soft) : root.down ? Theme.sel : root.hot ? Theme.hover : Theme.card)
-        : root.down ? Theme.press : root.lit ? Theme.chosen : root.hot ? Theme.plain : transparent;
-    animate background { duration: 200ms; easing: Motion.fade; }
-    if Theme.fluent && root.lit: Pill { x: 0px; y: (parent.height - self.height) / 2; }
+    background: root.own ? (root.lit ? (root.down ? Theme.soft.mix(Theme.accent, 0.86) : root.warm ? Theme.soft.mix(Theme.accent, 0.93) : Theme.soft) : root.down ? Theme.sel : root.warm ? Theme.hover : Theme.card)
+        : root.down ? Theme.press : root.lit ? Theme.chosen : root.warm ? Theme.plain : transparent;
+    animate background { duration: Theme.cut ? 0ms : 200ms; easing: Motion.fade; }
+    if Theme.fluent && root.lit: Mote { x: 0px; y: (parent.height - self.height) / 2; }
     if root.c.flag.width > 0: Image { x: root.lead; y: (parent.height - self.height) / 2; width: root.wide; height: root.wide * 0.75; source: root.own ? root.c.flag : root.c.mini; }
-    if root.icon != "" && root.own: Rectangle { x: root.lead; y: (parent.height - 30px) / 2; width: 40px; height: 30px; border-radius: 9px; background: root.lit ? Theme.accent : Theme.soft; Icon { x: 11px; y: 6px; size: 18px; text: root.icon; color: root.lit ? Theme.on-accent : Theme.on-soft; } }
-    if root.icon != "" && !root.own: Icon { x: 16px; y: (parent.height - self.height) / 2; size: 20px; text: root.icon; color: root.c.on ? Theme.accent : Theme.text2; }
-    T { x: root.from; y: root.c.line == "" ? 0px : parent.height / 2 - 19px; width: root.room; height: root.c.line == "" ? parent.height : 19px; text: root.c.name; font-weight: root.own ? 600 : 400; color: root.ink; }
+    if root.sign != "" && root.own: Rectangle { x: root.lead; y: (parent.height - 30px) / 2; width: 40px; height: 30px; border-radius: root.plain ? 5px : 9px; background: root.plain ? root.ink.with-alpha(0.1) : root.lit ? Theme.accent : Theme.soft; Icon { x: 11px; y: 6px; size: 18px; text: root.sign; color: root.plain ? root.ink.with-alpha(0.72) : root.lit ? Theme.on-accent : Theme.on-soft; } }
+    if root.sign != "" && !root.own: Icon { x: 16px; y: (parent.height - self.height) / 2; size: 20px; text: root.sign; color: root.c.on && !root.plain ? Theme.accent : Theme.text2; }
+    name := T { x: root.from; y: root.c.line == "" ? 0px : parent.height / 2 - 19px; width: root.room; height: root.c.line == "" ? parent.height : 19px; text: root.c.name; font-weight: root.own ? 600 : 400; color: root.ink; }
     T { x: root.from; y: parent.height / 2 + 1px; width: root.room; height: 16px; text: root.c.line; font-size: 12px; color: root.c.bad ? (root.own && root.lit ? root.ink : Theme.bad) : root.own && root.lit ? root.ink.with-alpha(0.72) : Theme.text2; }
-    if root.c.waiting: Spinner { x: parent.width - root.tail - self.width - 4px; y: (parent.height - self.height) / 2; tint: root.own && root.lit ? root.ink : Theme.accent; }
+    if root.busy: Spinner { x: parent.width - root.tail - self.width - 4px; y: (parent.height - self.height) / 2; tint: root.own && root.lit ? root.ink : Theme.accent; }
     Rectangle {
         x: parent.width - root.tail - self.width;
         y: (parent.height - self.height) / 2;
         width: root.own ? root.meter : badge.preferred-width;
         height: 24px;
         border-radius: 8px;
-        opacity: root.c.waiting || root.c.ping == "" ? 0 : 1;
+        opacity: root.busy || root.c.ping == "" ? 0 : 1;
         animate opacity { duration: 220ms; easing: Motion.fade; }
         background: !root.own ? transparent : root.lit ? root.ink.with-alpha(0.1) : Theme.tone(root.c.tone).with-alpha(0.12);
         badge := T { width: 100%; height: 100%; horizontal-alignment: center; text: root.c.ping; font-size: root.own ? 12px : Theme.size; font-weight: root.own ? 600 : 400; color: root.own && root.lit ? root.ink : Theme.tone(root.c.tone); }
+    }
+    Tip { x: 0px; y: 0px; width: 0px; height: 0px; text: name.preferred-width > root.room ? root.c.name : ""; hot: root.hot && !root.down; half: root.width / 2; tall: root.height; }
+    if root.dots: Rectangle {
+        x: parent.width - 33px;
+        y: (parent.height - self.height) / 2;
+        width: 28px;
+        height: 28px;
+        border-radius: Theme.radius;
+        opacity: root.warm ? 1 : 0;
+        animate opacity { duration: Motion.short; easing: Motion.fade; }
+        background: dot.pressed ? root.ink.with-alpha(0.14) : dot.has-hover ? root.ink.with-alpha(0.08) : transparent;
+        dot := TouchArea {
+            mouse-cursor: Theme.hand;
+            changed has-hover => { root.near = self.has-hover; }
+            clicked => { root.asked(parent.x, parent.y + parent.height); }
+        }
+        Icon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: Theme.fluent ? 14px : 16px; text: Icons.more-vert; color: root.own && root.lit ? root.ink : Theme.text2; }
     }
     if root.go: Icon { x: parent.width - (root.own ? 32px : 28px); y: (parent.height - self.height) / 2; size: root.own ? 18px : 12px; text: Icons.chevron-right; color: root.own ? Theme.text3 : Theme.text; }
 }
 
 export component Backdrop inherits Rectangle {
+    in property <int> look: S.ground;
     in property <bool> lit;
     in property <bool> held;
     in property <length> full;
@@ -65,13 +93,21 @@ export component Backdrop inherits Rectangle {
     changed reveal => { if (root.reveal <= 0 || root.reveal >= 1 || abs(root.reveal - root.shown) > 0.006) { root.shown = root.reveal; } }
     Timer {
         interval: 16ms;
-        running: root.held || root.wave > 0;
+        running: root.look == 0 && (root.held || root.wave > 0);
         triggered => {
             root.wave = root.shown < 1 || (root.wave == 0 && !root.held) ? 0 : root.wave >= 1.9 ? 0 : root.wave + 0.0087;
             root.pulse = root.wave < 1 ? root.wave : 0;
         }
     }
-    if root.shown > 0: Image {
+    if root.look == 1 && root.shown > 0: Image {
+        width: 100%;
+        height: 100%;
+        image-fit: fill;
+        accessible-role: none;
+        opacity: root.shown;
+        source: Art.haze(root.width, root.height, root.full, root.inset, root.at-x, root.at-y, 1px / 1phx, Theme.accent, Theme.bg, Theme.dark);
+    }
+    if root.look == 0 && root.shown > 0: Image {
         x: 0px;
         y: 0px;
         width: 100%;
@@ -106,7 +142,7 @@ component Orb inherits Press {
     height: root.d;
     ring: root.d / 2;
     border-radius: root.d / 2;
-    label: S.status == 1 || S.status == 2 || S.blocked ? L.t("Отключить", "Disconnect") : L.t("Подключить", "Connect");
+    label: S.status == 1 ? L.t("Отменить подключение", "Cancel connection") : S.blocked ? L.t("Снять блокировку", "Unblock traffic") : S.status == 2 ? L.t("Отключить", "Disconnect") : L.t("Подключить", "Connect");
     clicked => { S.act("home:toggle", ""); }
     Timer {
         interval: 16ms;
@@ -126,7 +162,7 @@ component Orb inherits Press {
         fill: root.hot ? root.body.mix(Theme.text, 0.96) : root.body;
         stroke: root.failed ? Theme.bad : S.status == 1 ? Theme.accent.mix(Theme.orb-line, 0.6) : root.good ? Theme.orb-line-on : Theme.orb-line;
         stroke-width: 1.75px + 0.5px * root.glow;
-        animate fill, stroke { duration: 280ms; easing: Motion.fade; }
+        animate fill, stroke { duration: Theme.cut ? 0ms : 280ms; easing: Motion.fade; }
     }
     Icon {
         x: (parent.width - self.width) / 2 + root.shift;
@@ -142,10 +178,6 @@ component Amount inherits Rectangle {
     in property <string> text;
     height: 30px;
     min-width: 96px;
-    border-radius: Theme.fluent ? Theme.radius : 15px;
-    border-width: Theme.fluent ? 1px : 0px;
-    border-color: Theme.split;
-    background: Theme.fluent ? transparent : Theme.card;
     HorizontalLayout {
         padding-left: 9px;
         padding-right: 12px;
@@ -166,7 +198,7 @@ component Fade inherits Rectangle {
 }
 
 export component HomeCard inherits VerticalLayout {
-    property <length> round: Theme.fluent ? Theme.section : 18px;
+    property <length> round: Theme.section;
     property <float> open: S.chain ? 1 : 0;
     animate open { duration: Motion.mid; easing: Motion.glide; }
     if S.chain || root.open > 0: Rectangle {
@@ -180,7 +212,7 @@ export component HomeCard inherits VerticalLayout {
             border-top-right-radius: root.round;
             border-bottom-left-radius: Theme.fluent ? root.round : Theme.inner;
             border-bottom-right-radius: self.border-bottom-left-radius;
-            border-width: Theme.fluent ? 1px : 0px;
+            border-width: Theme.fluent ? Theme.hair : 0px;
             border-color: Theme.line;
             background: way.hot ? Theme.tile-hot : Theme.card;
             animate background { duration: Motion.short; easing: Motion.fade; }
@@ -198,6 +230,20 @@ export component HomeCard inherits VerticalLayout {
                     if S.chain-cell.mini.width == 0: VerticalLayout { alignment: center; Icon { width: 24px; text: Icons.link; } }
                     T { text: S.chain-cell.line; color: Theme.text2; }
                     T { text: S.chain-cell.name; font-weight: 500; horizontal-stretch: 1; min-width: 0px; }
+                    Rectangle { width: 18px; }
+                }
+                drop := IconBtn {
+                    property <bool> near;
+                    x: parent.width - self.width - 9px;
+                    y: (parent.height - self.height) / 2;
+                    width: 28px;
+                    height: 28px;
+                    glyph: Theme.fluent ? 12px : 16px;
+                    icon: Icons.close;
+                    tip: L.t("Убрать цепочку", "Remove chain");
+                    opacity: way.hot || drop.hot || drop.near ? 1 : 0;
+                    reached(on) => { self.near = on; }
+                    clicked => { S.act("chain:", "off"); }
                 }
             }
         }
@@ -208,10 +254,10 @@ export component HomeCard inherits VerticalLayout {
         border-top-right-radius: self.border-top-left-radius;
         border-bottom-left-radius: root.round;
         border-bottom-right-radius: root.round;
-        border-width: Theme.fluent ? 1px : 0px;
+        border-width: Theme.fluent ? Theme.hair : 0px;
         border-color: Theme.line;
         CellView {
-            x: Theme.fluent ? 1px : 0px;
+            x: Theme.fluent ? Theme.hair : 0px;
             y: self.x;
             width: parent.width - 2 * self.x;
             height: parent.height - 2 * self.y;
@@ -222,8 +268,9 @@ export component HomeCard inherits VerticalLayout {
             ring: root.round;
             c: S.card;
             go: true;
-            secondary: false;
+            secondary: S.card.id != "";
             clicked => { S.act("home:card", ""); }
+            asked(x, y) => { S.ask("server:" + S.card.id, self.absolute-position.x + x, self.absolute-position.y + y); }
         }
     }
 }
@@ -232,7 +279,7 @@ export component Hero inherits Rectangle {
     property <length> wide: min(self.width, 640px);
     property <length> d: max(84px, min(260px, min(root.wide * 0.56, min(root.height * 0.42, root.height - 244px))));
     property <length> gap: max(12px, min(36px, root.height * 0.045));
-    property <length> floor: S.alert != "" ? 68px : 8px;
+    property <length> floor: S.alert != "" ? bar.height + 24px : 8px;
     property <length> top: max(root.floor, min((root.height - root.d - 190px) / 2, root.height - root.d - root.gap - 190px));
     animate floor { duration: Motion.mid; easing: Motion.glide; }
     property <length> edge: root.top + root.d + root.gap;
@@ -245,17 +292,25 @@ export component Hero inherits Rectangle {
     out property <length> orb-y: root.top + root.d / 2;
     out property <length> orb-r: root.d / 2;
     changed stage => { root.more = false; }
-    IconBtn { x: parent.width - self.width - 16px; y: 16px; width: 36px; height: 36px; border-radius: Theme.fluent ? Theme.radius : 18px; ring: self.border-radius; glyph: Theme.fluent ? 16px : 20px; icon: Icons.speed; tip: L.t("Скорость", "Speed"); clicked => { S.act("nav:speed", ""); } }
-    if S.alert != "": Card {
+    IconBtn { x: parent.width - self.width - 16px; y: 16px; width: 36px; height: 36px; border-radius: Theme.fluent ? Theme.radius : 18px; ring: self.border-radius; glyph: Theme.fluent ? 16px : 20px; icon: Icons.speed; tip: L.t("Проверить скорость", "Test speed"); clicked => { S.act("nav:speed", ""); } }
+    property <string> alert: S.alert;
+    property <string> told: S.alert;
+    property <bool> lists: S.alert-lists;
+    changed alert => { if (root.alert != "") { root.told = root.alert; root.lists = S.alert-lists; } }
+    bar := Card {
+        opacity: S.alert != "" ? 1 : 0;
+        animate opacity { duration: S.alert != "" ? 200ms : Motion.out; easing: Motion.fade; }
+        visible: self.opacity > 0;
         y: 12px;
         width: min(root.width - 120px, 520px);
-        height: 44px;
-        border-radius: Theme.fluent ? Theme.section : 16px;
-        border-width: Theme.fluent ? 1px : 0px;
+        height: root.lists ? max(56px, said.preferred-height + 24px) : 44px;
+        border-radius: Theme.section;
+        border-width: Theme.fluent ? Theme.hair : 0px;
         border-color: Theme.line;
-        Icon { x: 14px; y: (parent.height - self.height) / 2; text: Icons.timer; color: Theme.warn; }
-        T { x: 44px; width: parent.width - 92px; height: 100%; text: S.alert; }
-        IconBtn { x: parent.width - 38px; y: 6px; icon: Icons.close; tip: L.t("Скрыть", "Hide"); clicked => { S.act("home:alert", ""); } }
+        Icon { x: 14px; y: (parent.height - self.height) / 2; text: root.lists ? Icons.language : Icons.timer; color: Theme.warn; }
+        said := T { x: 44px; width: parent.width - (root.lists ? get.width + 68px : 92px); height: 100%; text: root.told; wrap: root.lists ? word-wrap : no-wrap; }
+        get := Btn { visible: root.lists; x: parent.width - self.width - 12px; y: (parent.height - self.height) / 2; width: self.preferred-width; kind: "soft"; enabled: !S.alert-busy; text: S.alert-busy ? L.t("Загрузка…", "Downloading…") : L.t("Скачать", "Download"); clicked => { S.act("home:geo", ""); } }
+        IconBtn { visible: !root.lists; x: parent.width - 38px; y: 6px; icon: Icons.close; tip: L.t("Скрыть", "Hide"); clicked => { S.act("home:alert", ""); } }
     }
     Rectangle {
         x: (parent.width - self.width) / 2;
@@ -302,8 +357,8 @@ export component Hero inherits Rectangle {
                 HorizontalLayout {
                     alignment: center;
                     spacing: 8px;
-                    Btn { text: S.blocked ? L.t("Отключить", "Disconnect") : L.t("Повторить", "Retry"); icon: S.blocked ? "" : Icons.refresh; clicked => { S.act(S.blocked ? "home:off" : "home:retry", ""); } }
-                    Btn { kind: Theme.fluent ? "line" : "soft"; text: L.t("Другой сервер", "Another server"); clicked => { S.act("nav:servers", ""); } }
+                    Btn { text: S.blocked ? L.t("Снять блокировку", "Unblock traffic") : L.t("Повторить", "Retry"); icon: S.blocked ? "" : Icons.refresh; clicked => { S.act(S.blocked ? "home:off" : "home:retry", ""); } }
+                    Btn { kind: Theme.fluent ? "line" : "soft"; text: S.port-busy ? L.t("Сменить порт", "Change port") : L.t("Выбрать сервер", "Choose server"); clicked => { S.act(S.port-busy ? "home:port" : "home:other", ""); } }
                 }
                 if S.details != "": HorizontalLayout { alignment: center; Btn { kind: "flat"; text: root.more ? L.t("Скрыть", "Hide") : L.t("Подробнее", "Details"); clicked => { root.more = !root.more; } } }
                 Grow { on: root.more && !root.tight; HorizontalLayout { alignment: center; T { width: min(root.wide - 48px, 460px); text: S.details; font-size: 12px; color: Theme.text2; horizontal-alignment: center; wrap: word-wrap; } } }

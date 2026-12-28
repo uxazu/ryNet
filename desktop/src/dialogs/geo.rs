@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::geo::{self, Source};
-use crate::rulesops::good_url;
+use crate::rulesops::{good_url, url_rule};
 use crate::{filepick, fmt};
 
 fn categories(n: i64) -> String {
@@ -93,7 +93,7 @@ impl Dlg for Geo {
                 let info = self.infos.get(&s.id);
                 let wait = self.busy.iter().any(|b| b.id == s.id);
                 let sub = match info {
-                    _ if wait => t("Загружаем…", "Loading…"),
+                    _ if wait => t("Загрузка…", "Loading…"),
                     Some((sites, n, at)) => {
                         let kind = if *sites { t("Сайты", "Sites") } else { t("Сети", "Networks") };
                         format!("{kind} · {} · {}", categories(*n), fmt::ago(now_s() - at))
@@ -116,13 +116,13 @@ impl Dlg for Geo {
             out.push(text(t("Категории из файлов .dat можно указывать в маршрутах", "Use categories from .dat files in your routes")));
         }
         out.push(row("gap", "g", ""));
-        out.push(btns("more", vec![btn("file", t("Из файла", "From file"), "soft")]));
+        out.push(btns("more", vec![btn("file", t("Добавить из файла", "Add from file"), "soft")]));
         out.push(row("gap", "g2", ""));
         let url = self.link.trim();
-        let wrong = if url.is_empty() || "https://".starts_with(url) || good_url(url) {
+        let wrong = if url.is_empty() || "https://".starts_with(url) || "http://".starts_with(url) || good_url(url) {
             String::new()
         } else {
-            t("Неверная ссылка", "Invalid link")
+            url_rule()
         };
         out.push(field("link", "https://example.com/geosite.dat", self.link.clone()).error(wrong));
         if !self.note.is_empty() {
@@ -132,7 +132,10 @@ impl Dlg for Geo {
     }
 
     fn buttons(&self, _: &App) -> Vec<O> {
-        vec![btn("close", t("Готово", "Done"), "soft"), btn("add", t("Добавить", "Add"), "main").off(!good_url(self.link.trim()))]
+        vec![
+            btn("close", t("Готово", "Done"), "soft"),
+            btn("add", t("Добавить по ссылке", "Add from link"), "main").off(!good_url(self.link.trim())),
+        ]
     }
 
     fn act(&mut self, app: &mut App, id: &str, v: &str) -> bool {
@@ -161,13 +164,13 @@ impl Dlg for Geo {
                         "Routes will use categories with the same names from the standard set. Other categories from this file will stop working.",
                     );
                     let title = t("Удалить «%1»?", "Delete “%1”?").replace("%1", &src.name);
-                    let ask = Confirm::new(title, about, t("Удалить", "Delete"), move |app| {
+                    let ask = Confirm::new(title, about, t("Удалить файл", "Delete file"), move |app| {
                         let left = app.settings.geo_sources.iter().filter(|s| s.id != src.id).cloned().collect();
                         app.set_geo(left);
                         app.geodat("remove", json!({"tag": src.id}), |app, _| reload(app));
                         app.update_geo();
                     });
-                    confirm(app, ask.bad());
+                    confirm(app, ask.delete());
                 }
             }
         }

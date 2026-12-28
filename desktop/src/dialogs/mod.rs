@@ -1,21 +1,22 @@
 mod auto;
 mod geo;
-mod plugins;
+pub mod plugins;
 mod route;
 mod subs;
 mod tools;
 
 use std::any::Any;
 
-pub use auto::{auto_list, details, services, services_edit, why};
+pub use auto::{auto_list, details, services, services_all, services_edit, why};
 pub use geo::geo;
-pub use plugins::plugins;
-pub use route::{import_route, mode_rules, ports, programs, share, whither, works_for};
-pub use subs::{add, add_server, edit_sub, qr, show_qr};
+pub use plugins::Plugins;
+pub use route::{import_route, mode_rules, share, whither, works_for};
+pub use subs::{add, add_server, edit_sub, pair, pick_qr, qr, send_subs, show_qr};
 pub use tools::{backup, color, server_dns};
 
-use crate::app::{App, DIALOG};
+use crate::app::{App, DIALOG, NAV};
 use crate::rows::*;
+use crate::rules;
 use crate::subs::Link;
 use crate::util::*;
 
@@ -103,6 +104,10 @@ fn cancel() -> O {
     btn("close", t("Отмена", "Cancel"), "flat")
 }
 
+fn keep() -> O {
+    btn("close", t("Оставить", "Keep"), "flat")
+}
+
 pub fn words(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for w in text.split([',', ';', '\r', '\n']).map(str::trim).filter(|w| !w.is_empty()) {
@@ -120,16 +125,28 @@ pub struct Confirm {
     text: String,
     yes: String,
     bad: bool,
+    keep: bool,
     run: Option<Run>,
+    other: Option<(String, Run)>,
 }
 
 impl Confirm {
     pub fn new(title: String, text: String, yes: String, run: impl FnOnce(&mut App) + 'static) -> Confirm {
-        Confirm { title, text, yes, bad: false, run: Some(Box::new(run)) }
+        Confirm { title, text, yes, bad: false, keep: false, run: Some(Box::new(run)), other: None }
     }
 
     pub fn bad(mut self) -> Confirm {
         self.bad = true;
+        self
+    }
+
+    pub fn delete(mut self) -> Confirm {
+        self.keep = true;
+        self.bad()
+    }
+
+    pub fn or(mut self, label: String, run: impl FnOnce(&mut App) + 'static) -> Confirm {
+        self.other = Some((label, Box::new(run)));
         self
     }
 }
@@ -148,16 +165,52 @@ impl Dlg for Confirm {
     }
 
     fn buttons(&self, _: &App) -> Vec<O> {
-        vec![cancel(), btn("yes", self.yes.clone(), if self.bad { "bad" } else { "main" })]
+        let no = match &self.other {
+            Some((label, _)) => btn("other", label.clone(), "soft"),
+            None if self.keep => keep(),
+            None => cancel(),
+        };
+        let mut out = vec![no, btn("yes", self.yes.clone(), if self.bad { "bad" } else { "main" })];
+        if crate::theme::fluent() && self.other.is_some() {
+            out.insert(0, cancel());
+        }
+        out
     }
 
     fn act(&mut self, app: &mut App, id: &str, _: &str) -> bool {
-        if id == "yes"
-            && let Some(run) = self.run.take()
-        {
+        let run = if id == "other" { self.other.take().map(|x| x.1) } else { self.run.take().filter(|_| id == "yes") };
+        if let Some(run) = run {
             run(app);
         }
         false
+    }
+}
+
+struct ByHand {
+    command: String,
+    about: String,
+}
+
+pub fn by_hand(app: &mut App, command: &str, about: String) {
+    open(app, ByHand { command: command.into(), about });
+}
+
+impl Dlg for ByHand {
+    fn head(&self, _: &App) -> Head {
+        Head { width: 520, tall: true, ..Head::new(t("Нужны права администратора", "Administrator rights needed")) }
+    }
+
+    fn rows(&self, _: &App) -> Vec<R> {
+        vec![text(self.about.as_str()), row("code", "command", "").value(self.command.clone())]
+    }
+
+    fn buttons(&self, _: &App) -> Vec<O> {
+        vec![btn("close", t("Закрыть", "Close"), "soft"), btn("copy", t("Скопировать команду", "Copy command"), "main")]
+    }
+
+    fn act(&mut self, app: &mut App, _: &str, _: &str) -> bool {
+        app.copy_said(&self.command);
+        true
     }
 }
 
@@ -170,6 +223,7 @@ pub struct FieldAsk {
     pub multi: bool,
     pub empty: bool,
     pub reset: bool,
+    pub random: bool,
     pub happ: bool,
     pub value: String,
     pub note: String,
@@ -203,9 +257,7 @@ impl Dlg for FieldAsk {
             out.push(btns(
                 "happ",
                 vec![
-                    btn("", t("Импорт из Happ / v2RayTun (буфер)", "Import from Happ / v2RayTun (clipboard)"), "line")
-                        .icon("content_paste")
-                        .off(self.busy),
+                    btn("", t("Вставить из Happ или v2RayTun", "Paste from Happ or v2RayTun"), "soft").icon("content_paste").off(self.busy),
                 ],
             ));
         }
@@ -215,7 +267,10 @@ impl Dlg for FieldAsk {
         let wrong = if self.ok(app) || (self.value.trim().is_empty() && !self.empty) {
             String::new()
         } else {
-            t("Неверное значение", "Invalid value")
+            match rules::wrong_row(&self.value).filter(|_| self.key == "routeText") {
+                Some(n) => t("Ошибка в строке %1", "Error in line %1").replace("%1", &n.to_string()),
+                None => crate::rulesops::field_rule(&self.key),
+            }
         };
         let f = if self.multi {
             area("value", self.hint.clone(), self.value.clone(), 200)
@@ -229,7 +284,10 @@ impl Dlg for FieldAsk {
     fn buttons(&self, app: &App) -> Vec<O> {
         let mut out = vec![cancel(), btn("save", t("Сохранить", "Save"), "main").off(!self.ok(app))];
         if self.reset {
-            out.insert(0, btn("reset", t("По умолчанию", "Default"), "flat"));
+            out.insert(0, btn("reset", t("Сбросить", "Reset"), "flat"));
+        }
+        if self.random {
+            out.insert(0, btn("random", t("Сгенерировать", "Generate"), "flat"));
         }
         out
     }
@@ -238,6 +296,7 @@ impl Dlg for FieldAsk {
         match id {
             "value" => self.value = v.into(),
             "reset" => self.value.clear(),
+            "random" => self.value = random_id(16),
             "save" => {
                 if self.ok(app) {
                     app.save_field(&self.key.clone(), &self.value.clone());
@@ -271,8 +330,7 @@ impl Dlg for FieldAsk {
                             d.note = if skipped == 0 {
                                 t("Правила импортированы", "Rules imported")
                             } else {
-                                t("Правила импортированы, пропущено записей: %1", "Rules imported, skipped entries: %1")
-                                    .replace("%1", &skipped.to_string())
+                                t("Правила импортированы (пропущено %1)", "Rules imported (%1 skipped)").replace("%1", &skipped.to_string())
                             };
                         }
                     }
@@ -298,25 +356,37 @@ impl App {
         subs::edited(self, id, err);
     }
 
+    pub fn not_added(&mut self, err: String) {
+        if subs::refused(self, &err) {
+            return;
+        }
+        if crate::home::intro(self) {
+            self.add_error = err;
+            self.mark(NAV);
+        } else {
+            self.say(err);
+        }
+    }
+
     pub fn link_added(&mut self, url: &str) {
         subs::added(self, url);
     }
 
     pub fn show_link(&mut self, link: Link) {
         self.show_window();
-        let yes = t("Добавить", "Add");
         match &link {
             Link::Route(text) => return import_route(self, text),
-            Link::Plugin(path) => return plugins(self, Some(path.clone())),
+            Link::Plugin(path) => return plugins::install(self, path.clone()),
             Link::Servers { names, .. } => {
-                let title = if names.len() == 1 {
-                    t("Добавить сервер?", "Add server?")
+                let (title, yes) = if names.len() == 1 {
+                    (t("Добавить сервер?", "Add server?"), t("Добавить сервер", "Add server"))
                 } else {
-                    t("Добавить серверы?", "Add servers?")
+                    (t("Добавить серверы?", "Add servers?"), t("Добавить серверы", "Add servers"))
                 };
                 let mut list = names.iter().take(12).cloned().collect::<Vec<_>>().join("\n");
                 if names.len() > 12 {
-                    list += &t("\nи ещё %1", "\nand %1 more").replace("%1", &(names.len() - 12).to_string());
+                    list += &t("\nи ещё %1", "\nand %1 more")
+                        .replace("%1", &plural(names.len() as i64 - 12, "сервер", "сервера", "серверов", "server"));
                 }
                 confirm(self, Confirm::new(title, list, yes, move |app| app.accept_link(link)));
             }
@@ -329,7 +399,11 @@ impl App {
                 };
                 let name = if known { title } else { name };
                 let about = [name.trim().to_string(), host_of(url)].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
-                let yes = if known { t("Обновить", "Update") } else { yes };
+                let yes = if known {
+                    t("Обновить подписку", "Update subscription")
+                } else {
+                    t("Добавить подписку", "Add subscription")
+                };
                 confirm(self, Confirm::new(head, about, yes, move |app| app.accept_link(link)));
             }
         }

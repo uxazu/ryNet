@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
@@ -64,9 +64,9 @@ internal fun WhereSheet(action: RuleAction, servers: List<Selection>, onDismiss:
     AppSheet(title, onDismiss, dismissRequestId = close, footer = { SheetButtons { PillButton(stringResource(R.string.rules_done), { close++ }, Modifier.weight(1f)) } }) {
         ServerShelves(chosen, before = {
             top?.invoke { close++ }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(RuleAction.Proxy, RuleAction.Direct, RuleAction.Block).forEach { a ->
-                    WhereTile(a, chosen.isEmpty() && a == action, Modifier.weight(1f)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Segments.Gap)) {
+                listOf(RuleAction.Proxy, RuleAction.Direct, RuleAction.Block).forEachIndexed { i, a ->
+                    WhereTile(a, chosen.isEmpty() && a == action, Segments.row(i, 3), Modifier.weight(1f)) {
                         onPick(a, emptyList())
                         close++
                     }
@@ -92,14 +92,26 @@ internal fun ScopeSheet(scope: List<Selection>, onDismiss: () -> Unit, onPick: (
 }
 
 @Composable
-private fun ServerShelves(chosen: List<Selection>, ordered: Boolean = true, before: (@Composable () -> Unit)? = null, onChange: (List<Selection>) -> Unit) {
+internal fun EntrySheet(chosen: Selection?, onDismiss: () -> Unit, onPick: (Selection) -> Unit) {
+    var close by remember { mutableLongStateOf(0L) }
+    AppSheet(stringResource(R.string.servers_chain_first), onDismiss, dismissRequestId = close) {
+        ServerShelves(listOfNotNull(chosen), ordered = false, whole = false) { list ->
+            list.lastOrNull()?.takeIf { it != chosen }?.let(onPick)
+            close++
+        }
+    }
+}
+
+@Composable
+private fun ServerShelves(chosen: List<Selection>, ordered: Boolean = true, whole: Boolean = true, before: (@Composable () -> Unit)? = null, onChange: (List<Selection>) -> Unit) {
     val shelves = rememberShelves()
     LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
         if (before != null) item(key = "before") { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { before() } }
         shelves.forEach { shelf ->
-            val count = shelf.profiles.size + 1
-            item(key = "h:${shelf.sub.id}") { Header(shelf.sub.title) }
-            item(key = "best:${shelf.sub.id}") {
+            val first = if (whole) 1 else 0
+            val count = shelf.profiles.size + first
+            item(key = "h:${shelf.sub.id}") { Header(subTitle(shelf.sub)) }
+            if (whole) item(key = "best:${shelf.sub.id}") {
                 val sel = Selection(shelf.sub.id, "")
                 ServerLine(
                     0,
@@ -112,7 +124,7 @@ private fun ServerShelves(chosen: List<Selection>, ordered: Boolean = true, befo
             }
             itemsIndexed(shelf.profiles, key = { i, p -> "$i:${shelf.sub.id}:${p.remarks}" }) { i, p ->
                 val sel = Selection(shelf.sub.id, p.remarks)
-                ServerLine(i + 1, count, Dest(RuleAction.Server, p.name, p.flag), shelf.pings[p.remarks]?.takeIf { it >= 0 }?.let { stringResource(R.string.auto_ms, it) }, chosen.indexOf(sel), ordered) {
+                ServerLine(i + first, count, Dest(RuleAction.Server, p.name, p.flag), shelf.pings[p.remarks]?.takeIf { it >= 0 }?.let { stringResource(R.string.auto_ms, it) }, chosen.indexOf(sel), ordered) {
                     onChange(if (sel in chosen) chosen - sel else (if (ordered) chosen else chosen - Selection(sel.sub, "")) + sel)
                 }
             }
@@ -134,10 +146,9 @@ internal fun Number(n: Int) {
 }
 
 @Composable
-private fun WhereTile(a: RuleAction, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun WhereTile(a: RuleAction, on: Boolean, shape: Shape, modifier: Modifier, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val view = LocalView.current
-    val shape = RoundedCornerShape(20.dp)
     val src = remember { MutableInteractionSource() }
     Column(
         modifier.heightIn(min = 96.dp).clip(shape).background(if (on) c.secondaryContainer else c.card).remoteFocus(src, shape, inward = true).clickable(src, ripple()) {

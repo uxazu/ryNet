@@ -16,9 +16,9 @@ pub fn speed_rows(s: &Speed) -> Vec<R> {
     let ms = |v: f64| if v > 0.0 { format!("{}", v.round() as i64) } else { "—".into() };
     let name = match s.phase {
         4 => t("Загрузка", "Download"),
-        _ if !s.running => t("Готов", "Ready"),
-        0 => t("Ищу сервер", "Finding server"),
-        1 => t("Задержка", "Latency"),
+        _ if !s.running => String::new(),
+        0 => t("Выбор тестового сервера…", "Finding test server…"),
+        1 => t("Пинг", "Ping"),
         2 => t("Загрузка", "Download"),
         _ => t("Отдача", "Upload"),
     };
@@ -28,14 +28,20 @@ pub fn speed_rows(s: &Speed) -> Vec<R> {
         2 | 3 if s.running => (mbps(s.value), t("Мбит/с", "Mbps")),
         _ => ("—".to_string(), t("Мбит/с", "Mbps")),
     };
+    let title = match name.as_str() {
+        _ if !s.error.is_empty() => t("Не удалось", "Failed"),
+        "" => unit,
+        _ if s.running && s.phase == 0 => name,
+        _ => format!("{name}, {unit}"),
+    };
     let jitter = if s.jitter > 0.0 { t(" ± %1", " ± %1").replace("%1", &ms(s.jitter)) } else { String::new() };
     let stats = vec![
         opt("ping", t("Пинг, мс", "Ping, ms")).sub(ms(s.ping) + &jitter),
-        opt("down", t("Загрузка", "Download")).sub(mbps(s.download)),
-        opt("up", t("Отдача", "Upload")).sub(mbps(s.upload)),
+        opt("down", t("Загрузка, Мбит/с", "Download, Mbps")).sub(mbps(s.download)),
+        opt("up", t("Отдача, Мбит/с", "Upload, Mbps")).sub(mbps(s.upload)),
     ];
     let mut out = vec![
-        row("gauge", "gauge", format!("{name}, {unit}")).value(value).on(s.running).at((s.fraction.clamp(0.0, 1.0) * 1000.0) as i32),
+        row("gauge", "gauge", title).value(value).on(s.running).at((s.fraction.clamp(0.0, 1.0) * 1000.0) as i32),
         row("stats", "stats", "").opts(stats),
     ];
     if !s.error.is_empty() {
@@ -55,7 +61,7 @@ pub fn history_rows(max: usize) -> Vec<R> {
         let ping = t("%1 мс", "%1 ms").replace("%1", &(m.ping.round() as i64).to_string());
         row("entry", format!("past:{i}"), m.name.clone())
             .sub(if m.at > 0 { format!("{d:02}.{mo:02} {h:02}:{min:02}") } else { String::new() })
-            .value(format!("{ping} · ↓ {} · ↑ {}", fmt::mbps(m.download), fmt::mbps(m.upload)))
+            .value(format!("{ping} · ↓ {} · ↑ {} {}", fmt::mbps(m.download), fmt::mbps(m.upload), t("Мбит/с", "Mbps")))
     }));
     out
 }
@@ -66,7 +72,7 @@ impl Dlg for SpeedTest {
         let sub = if !s.target.is_empty() {
             s.target
         } else if s.running {
-            t("Ищу сервер Ookla рядом с выходом VPN…", "Finding an Ookla server near the VPN exit…")
+            t("Поиск сервера Ookla рядом с выходом VPN…", "Finding an Ookla server near the VPN exit…")
         } else {
             s.kind
         };
@@ -87,7 +93,7 @@ impl Dlg for SpeedTest {
         let go = if s.running {
             t("Остановить", "Stop")
         } else if s.phase == 4 || !s.error.is_empty() {
-            t("Ещё раз", "Again")
+            t("Повторить", "Retry")
         } else {
             t("Начать", "Start")
         };
@@ -102,7 +108,15 @@ impl Dlg for SpeedTest {
         match id {
             "go" if app.speed.as_ref().is_some_and(|s| s.running) => app.stop_speed(),
             "go" => app.start_speed(),
-            "clear" => app.clear_speed_history(),
+            "clear" => {
+                let ask = Confirm::new(
+                    t("Очистить историю?", "Clear history?"),
+                    t("Все прошлые замеры скорости будут удалены.", "All past speed tests will be deleted."),
+                    t("Очистить историю", "Clear history"),
+                    App::clear_speed_history,
+                );
+                confirm(app, ask.bad());
+            }
             _ => {}
         }
         true
@@ -148,22 +162,29 @@ impl Dlg for Backup {
         Head {
             width: 440,
             ..Head::new(if self.file.is_some() {
-                t("Импорт настроек", "Import settings")
+                t("Восстановить из копии", "Restore backup")
             } else {
-                t("Экспорт настроек", "Export settings")
+                t("Сохранить копию", "Save backup")
             })
         }
     }
 
     fn rows(&self, _: &App) -> Vec<R> {
-        self.parts
+        let about = self.file.is_some().then(|| {
+            text(t(
+                "Выбранные настройки и маршруты заменят текущие. Новые подписки добавятся к существующим.",
+                "The chosen settings and routes will replace the current ones. New subscriptions are added to the existing ones.",
+            ))
+        });
+        let parts = self
+            .parts
             .iter()
-            .map(|(k, title, sub)| row("check", format!("part:{k}"), title.clone()).sub(sub.clone()).on(self.chosen.contains(k)))
-            .collect()
+            .map(|(k, title, sub)| row("check", format!("part:{k}"), title.clone()).sub(sub.clone()).on(self.chosen.contains(k)));
+        about.into_iter().chain(parts).collect()
     }
 
     fn buttons(&self, _: &App) -> Vec<O> {
-        let yes = if self.file.is_some() { t("Восстановить", "Restore") } else { t("Сохранить", "Save") };
+        let yes = if self.file.is_some() { t("Восстановить", "Restore") } else { t("Выбрать файл", "Choose file") };
         vec![cancel(), btn("go", yes, "main").off(self.chosen.is_empty())]
     }
 
@@ -183,7 +204,7 @@ impl Dlg for Backup {
                 let ask = filepick::Ask {
                     save: true,
                     name: format!("ryNet-{y:04}-{m:02}-{d:02}.rynet"),
-                    title: t("Экспорт настроек", "Export settings"),
+                    title: t("Сохранить копию", "Save backup"),
                     ext: "rynet",
                 };
                 filepick::pick(ask, move |app, file| {
@@ -220,7 +241,11 @@ impl Dlg for Color {
     }
 
     fn rows(&self, _: &App) -> Vec<R> {
-        let wrong = if self.rgb().is_some() { String::new() } else { t("Неверное значение", "Invalid value") };
+        let wrong = if self.rgb().is_some() {
+            String::new()
+        } else {
+            t("HEX из 6 знаков, например #106B57", "6-digit HEX, e.g. #106B57")
+        };
         let shown = O { color: self.rgb().unwrap_or(0x808080), on: true, ..opt("", "") };
         vec![
             row("swatches", "seen", "").opts(vec![shown]),
@@ -258,6 +283,7 @@ impl Dlg for Color {
 }
 
 pub struct ServerDns {
+    sub: String,
     remarks: String,
     name: String,
     choice: String,
@@ -265,17 +291,17 @@ pub struct ServerDns {
     text: String,
 }
 
-pub fn server_dns(app: &mut App, remarks: &str) {
-    let now = app.server_dns(remarks);
+pub fn server_dns(app: &mut App, sub: &str, remarks: &str) {
+    let now = app.server_dns(sub, remarks);
     let known = pages::dns_presets().iter().any(|p| p.0 == now);
-    let name = by_remarks(&app.servers, remarks).map(|s| s.name.clone()).unwrap_or_default();
+    let name = by_remarks(app.servers_in(sub), remarks).map(|s| s.name.clone()).unwrap_or_default();
     let (choice, text) = if known { (now, String::new()) } else { (String::new(), now) };
-    open(app, ServerDns { remarks: remarks.into(), name, choice, custom: !known, text });
+    open(app, ServerDns { sub: sub.into(), remarks: remarks.into(), name, choice, custom: !known, text });
 }
 
 impl Dlg for ServerDns {
     fn head(&self, _: &App) -> Head {
-        Head { width: 420, ..Head::new(t("DNS для «%1»", "DNS for \"%1\"").replace("%1", &self.name)) }
+        Head { width: 420, ..Head::new(t("DNS для «%1»", "DNS for “%1”").replace("%1", &self.name)) }
     }
 
     fn rows(&self, _: &App) -> Vec<R> {
@@ -288,7 +314,7 @@ impl Dlg for ServerDns {
             let wrong = !self.text.trim().is_empty() && !valid_dns(self.text.trim());
             out.push(row("gap", "g", ""));
             out.push(field("text", "https://dns.example/dns-query", self.text.clone()).on(true).error(if wrong {
-                t("Неверный адрес", "Invalid address")
+                t("IP-адрес или ссылка https://, tls://", "An IP address or an https://, tls:// link")
             } else {
                 String::new()
             }));
@@ -297,7 +323,7 @@ impl Dlg for ServerDns {
     }
 
     fn buttons(&self, _: &App) -> Vec<O> {
-        vec![cancel(), btn("save", t("Готово", "Done"), "main").off(self.custom && !valid_dns(self.text.trim()))]
+        vec![cancel(), btn("save", t("Сохранить", "Save"), "main").off(self.custom && !valid_dns(self.text.trim()))]
     }
 
     fn act(&mut self, app: &mut App, id: &str, v: &str) -> bool {
@@ -305,7 +331,7 @@ impl Dlg for ServerDns {
             "own" => self.custom = true,
             "text" => self.text = v.into(),
             "save" => {
-                app.set_server_dns(&self.remarks, if self.custom { self.text.trim() } else { &self.choice });
+                app.set_server_dns(&self.sub, &self.remarks, if self.custom { self.text.trim() } else { &self.choice });
                 return false;
             }
             _ => {

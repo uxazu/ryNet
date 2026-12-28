@@ -36,7 +36,7 @@ import kotlinx.coroutines.delay
 class Snackbars {
     internal var current by mutableStateOf<Msg?>(null)
 
-    internal data class Msg(val body: String, val copy: Boolean = true, val id: Long = System.nanoTime())
+    internal data class Msg(val body: String, val copy: Boolean = true, val undo: (() -> Unit)? = null, val id: Long = System.nanoTime())
 
     fun error(body: String) {
         current = Msg(body)
@@ -44,6 +44,10 @@ class Snackbars {
 
     fun notice(body: String) {
         current = Msg(body, copy = false)
+    }
+
+    fun removed(body: String, onUndo: () -> Unit) {
+        current = Msg(body, copy = false, undo = onUndo)
     }
 }
 
@@ -81,22 +85,23 @@ fun BoxScope.SnackbarHost(s: Snackbars) {
                 .navigationBarsPadding()
                 .padding(12.dp)
                 .clickable(remember { MutableInteractionSource() }, null) { visible = false },
-            action = if (m.copy) {
+            action = if (m.copy || m.undo != null) {
                 (
                     {
                         TextButton(
                             onClick = hapticOnClick {
-                                ctx.copyText(m.body)
+                                m.undo?.invoke() ?: ctx.copyText(m.body)
                                 visible = false
                             },
                             colors = ButtonDefaults.textButtonColors(contentColor = SnackbarDefaults.actionColor)
-                        ) { Text(stringResource(R.string.snackbar_copy)) }
+                        ) { Text(stringResource(if (m.undo != null) R.string.snackbar_undo else R.string.snackbar_copy)) }
                     }
                     )
             } else {
                 null
             },
-            actionOnNewLine = m.copy && m.body.length > 60
+            actionOnNewLine = m.copy && m.body.length > 60,
+            shape = MaterialTheme.shapes.large
         ) { Text(m.body) }
     }
 }

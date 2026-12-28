@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.Debug
 import java.io.File
 import java.time.Instant
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 object Profiling {
     fun exportDir(ctx: Context) = File(ctx.cacheDir, "export").apply { mkdirs() }
@@ -22,24 +24,38 @@ object Profiling {
         }.onFailure { tmp.delete() }
     }
 
-    private var tracing: File? = null
+    private fun marker(ctx: Context) = File(ctx.filesDir, "tools")
 
-    val isTracing: Boolean get() = tracing != null
+    fun shown(ctx: Context): Boolean = marker(ctx).exists()
+
+    fun show(ctx: Context) {
+        runCatching { marker(ctx).createNewFile() }
+    }
+
+    private val _tracing = MutableStateFlow<File?>(null)
+    val tracing: StateFlow<File?> = _tracing
+
+    private var finished: File? = null
 
     fun startTrace(ctx: Context): File {
         val f = File(exportDir(ctx), "rynet-ui-${stamp()}.trace")
         Debug.startMethodTracingSampling(f.path, 64 shl 20, 1000)
-        tracing = f
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ if (tracing == f) stopTrace() }, TRACE_MAX_MS)
+        finished = null
+        _tracing.value = f
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ if (_tracing.value == f) stop(f) }, TRACE_MAX_MS)
         return f
     }
 
     private const val TRACE_MAX_MS = 60_000L
 
-    fun stopTrace(): File? {
-        val f = tracing ?: return null
+    private fun stop(f: File) {
         Debug.stopMethodTracing()
-        tracing = null
-        return f
+        finished = f
+        _tracing.value = null
+    }
+
+    fun stopTrace(): File? {
+        _tracing.value?.let(::stop)
+        return finished
     }
 }

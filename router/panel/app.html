@@ -1,0 +1,742 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="dark light"><meta name="theme-color" content="#131316" media="(prefers-color-scheme:dark)"><meta name="theme-color" content="#f0edf1" media="(prefers-color-scheme:light)">
+<title>ryNet роутер</title>
+<link rel="preload" href="rf-cyr.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="rf-lat.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face{font-family:RF;src:url(rf-cyr.woff2) format("woff2");font-weight:400 700;font-display:swap;unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:RF;src:url(rf-lat.woff2) format("woff2");font-weight:400 700;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+:root{--bg:#131316;--pane:#1d1c20;--card:#262529;--sel:#37363a;--lift:#474649;--on:#edeaef;--v:#b1afb5;--o:#858389;--p:#bcc3ff;--op:#222b5c;--soft:#3a3c50;--osoft:#e0e1f9;--ok:#8fd6a6;--oc:#24402f;--mid:#e0bf6f;--err:#ff9d97;--ec:#4b2523;--pop:#2f2e32;--shade:0 6px 24px rgba(0,0,0,.4);--scrim:rgba(0,0,0,.45)}
+@media(prefers-color-scheme:light){.side,body:not(.one) .det{--card:#f1eef3}:root{--bg:#f0edf1;--pane:#fefefe;--card:#fefefe;--sel:#e3e0e5;--lift:#d5d2d8;--on:#1f1f23;--v:#5a595d;--o:#7d7b81;--p:#515999;--op:#fff;--soft:#e0e1f9;--osoft:#363b58;--ok:#1c7a4b;--oc:#d3f0dc;--mid:#7a5d00;--err:#b3261e;--ec:#ffe3e0;--pop:#fdfbfe;--shade:0 6px 24px rgba(31,31,35,.16);--scrim:rgba(31,31,35,.32)}}
+:root{--fast:linear(0,.0306,.1093,.2186,.3439,.4737,.5992,.7142,.815,.8994,.9669,1.0183,1.0547,1.0782,1.0908,1.0948,1.0922,1.0849,1.0746,1.0628,1.0505,1.0386,1.0276,1.018,1.0099,1.0034,.9985,.995,.9927,.9914,.991,.9912,.9919,.9929,.994,.9952,.9963,.9973,.9983,.999,1);--dfast:369ms;
+--spat:linear(0,.0208,.0742,.1484,.2345,.3256,.4166,.5039,.5853,.6592,.7249,.7822,.8314,.8728,.9071,.935,.9573,.9748,.9881,.9981,1.0051,1.0099,1.013,1.0146,1.0152,1.015,1.0142,1.0132,1.0119,1.0105,1.0091,1.0078,1.0065,1.0054,1.0044,1.0035,1.0027,1.002,1.0015,1.0011,1);--dspat:444ms;
+--dec:cubic-bezier(.05,.7,.1,1);--std:cubic-bezier(.2,0,0,1);--rail:88px}
+*{box-sizing:border-box;margin:0}
+html{overflow:hidden;scrollbar-color:var(--lift) transparent}
+body{font:400 14px/20px RF,system-ui,sans-serif;letter-spacing:.1px;color:var(--on);background:var(--bg);-webkit-font-smoothing:antialiased;height:100dvh;overflow:hidden}
+a{color:inherit;text-decoration:none}
+button,input,textarea{font:inherit;letter-spacing:inherit;color:inherit;border:0;background:none;outline:none;padding:0}
+button,[role=button],a{cursor:pointer;-webkit-tap-highlight-color:transparent}
+button:disabled{opacity:.38;cursor:default}
+:focus-visible{outline:2px solid var(--p);outline-offset:2px}
+[hidden]{display:none!important}
+.i{width:20px;height:20px;fill:currentColor;flex:none;display:block}
+.sp{flex:1}.ell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sl{position:relative}
+.sl:before{content:"";position:absolute;inset:0;border-radius:inherit;background:currentColor;opacity:0;transition:opacity .15s linear;pointer-events:none}
+@media(hover:hover){.sl:hover:before{opacity:.06}}.sl:active:before{opacity:.1}
+.rail{position:fixed;left:0;top:0;bottom:0;width:var(--rail);z-index:3;display:flex;flex-direction:column;align-items:center;padding:24px 0 16px;gap:8px}
+.mark{width:32px;height:32px;color:var(--p);margin-bottom:20px;display:block}.mark svg{width:100%;height:100%;display:block}
+.nb{position:relative;z-index:1;width:88px;height:58px;display:flex;flex-direction:column;align-items:center;gap:4px;font-size:12px;line-height:16px;font-weight:500;color:var(--v);transition:color .18s}
+.nb>span:first-child{position:relative;width:56px;height:32px;border-radius:16px;display:grid;place-items:center;transition:transform var(--dfast) var(--fast)}
+.nb>span:first-child:before{content:"";position:absolute;inset:0;border-radius:16px;background:currentColor;opacity:0;transition:opacity .15s}
+@media(hover:hover){.nb:not(.on):hover>span:first-child:before{opacity:.07}}
+.nb:active>span:first-child{transform:scale(.9)}
+.nb .i{grid-area:1/1;transition:opacity .15s}.nb .i+.i,.nb.on .i:first-child{opacity:0}.nb.on .i+.i{opacity:1}
+.nb.on{color:var(--on)}.nb.on>span:first-child{color:var(--osoft)}
+.ind{position:absolute;width:56px;height:32px;border-radius:16px;background:var(--soft);left:16px;top:0;transition:top var(--dspat) var(--spat),left var(--dspat) var(--spat)}
+#main{position:relative;overflow:clip;height:100dvh;margin-left:var(--rail)}
+.page{height:100%;display:grid;grid-template-columns:minmax(0,1fr)}
+.page.two{grid-template-columns:clamp(340px,34vw,460px) minmax(0,1fr);padding-right:16px}.page.two>.pane{margin:16px 0 0}.page.two>.det{margin-bottom:16px}
+.det{background:var(--pane);border-radius:28px;overflow:hidden}
+.page.home{grid-template-columns:minmax(0,1fr) clamp(360px,34vw,460px);padding-right:16px}
+.stage{position:relative;container-type:inline-size;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;padding:24px;min-width:0;min-height:0}
+.stage>*{position:relative}canvas.dots{color:var(--p);position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.up{display:flex;align-items:baseline;justify-content:center;font-size:clamp(76px,16cqi,120px);line-height:1;font-weight:600;letter-spacing:-.035em;font-feature-settings:"tnum" 0;white-space:nowrap;margin-bottom:-8px}
+.up i{font-style:normal;font-size:.3em;letter-spacing:0;font-weight:500;color:var(--v);margin:0 .8em 0 .28em}.up i:last-child{margin-right:0}
+.ctl{width:400px;max-width:100%}
+.side{background:var(--pane);border-radius:28px;margin:16px 0;overflow:hidden}
+.pane{position:relative;min-width:0;min-height:0;display:flex;flex-direction:column}
+.scroll{flex:1;min-height:0;overflow:auto;padding:0 16px 24px;scrollbar-width:thin;overscroll-behavior:contain}
+.w7{max-width:960px}
+body.m .pane.go{animation:slide var(--dfast) var(--spat) both,fade .12s linear both}
+body:not(.one) .det.go{animation:none}body:not(.one) .det.go>*{animation:slide var(--dfast) var(--spat) both,fade .12s linear both}
+.page.go{animation:rise var(--dfast) var(--spat) both,fade .12s linear both}
+@keyframes slide{from{transform:translateX(var(--from,32px))}}@keyframes rise{from{transform:translateY(12px)}}@keyframes fade{from{opacity:0}}
+.r .w{flex:1;min-width:0}
+.t{font-size:16px;line-height:24px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.s{font-size:14px;line-height:20px;color:var(--v);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.r.on .s{color:inherit;opacity:.8}
+.r>.i{color:var(--v)}.r.on>.i{color:inherit}
+.s.e{color:var(--err)}
+.lead{width:40px;height:40px;border-radius:20px;background:var(--soft);color:var(--osoft);display:grid;place-items:center;flex:none}
+.lead.e{background:var(--ec);color:var(--err)}.lead.k{background:var(--oc);color:var(--ok)}.lead.p{background:var(--p);color:var(--op)}.r.on .lead{background:var(--p);color:var(--op)}
+.lead .flag{width:53.4px;height:40px;border-radius:0;box-shadow:none}.lead.fl,.r.on .lead.fl{position:relative;overflow:hidden;background:none}.lead.fl:after{content:"";position:absolute;inset:0;border-radius:20px;box-shadow:inset 0 0 0 1px rgba(127,127,127,.2)}
+.flag{width:40px;height:30px;border-radius:7px;display:inline-block;flex:none;background-image:url(flags.webp);background-size:FLAGCOLS00% FLAGROWS00%;box-shadow:inset 0 0 0 1px rgba(127,127,127,.16)}
+.flag.xs{width:18px;height:13.5px;border-radius:3px;vertical-align:-1.5px;margin-right:2px}
+.pg.go{color:var(--p);display:grid}.pg .ld{width:20px;height:20px}
+.pg{font-size:13px;font-weight:600;font-feature-settings:"tnum";white-space:nowrap;color:var(--ok)}.pg.m{color:var(--mid)}.pg.b{color:var(--err)}
+.dest{height:32px;max-width:min(168px,44%);padding:0 12px;border-radius:16px;display:inline-flex;align-items:center;gap:6px;flex:none;font-size:13px;font-weight:500;white-space:nowrap;background:var(--sel);color:var(--on)}.dest .flag{margin:0;flex:none}.dest.p{background:var(--soft);color:var(--osoft)}.dest.e{background:var(--ec);color:var(--err)}.r.on .dest{background:var(--p);color:var(--op)}
+.empty .ld{margin:auto;color:var(--p);width:40px;height:40px;animation:turn 4.666s linear infinite,fade .1s .15s both}
+.cnt{color:var(--v);font-feature-settings:"tnum"}
+.kv{color:var(--v)}
+.hero{position:relative;height:208px;border-radius:20px;background:var(--card);overflow:hidden;padding:24px;display:flex;flex-direction:column;justify-content:space-between;font-feature-settings:"tnum"}
+.hero svg#chart{position:absolute;inset:0;width:100%;height:100%}
+.nums,.facts{position:relative;display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 28px;color:var(--v)}.nums span{display:flex;align-items:baseline;gap:8px}
+.nums b{font-size:40px;line-height:48px;font-weight:600;letter-spacing:-.5px;color:var(--on)}.nums .i{width:24px;height:24px;align-self:center}
+.facts{gap:4px 20px;font-size:13px;align-items:center}.facts span{display:flex;align-items:center;gap:4px}.facts .i{width:16px;height:16px}
+.note{display:flex;align-items:center;gap:16px;min-height:56px;padding:8px 16px;border-radius:24px;margin-bottom:12px;background:var(--ec);color:var(--err);font-weight:500}
+.ib{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;color:var(--v);flex:none;transition:transform var(--dfast) var(--fast)}
+.ib:active{transform:scale(.92)}.ib.on{color:var(--osoft);background:var(--soft)}
+.ld{width:24px;height:24px;flex:none;display:block;overflow:visible;fill:currentColor;animation:turn 4.666s linear infinite}
+.ld g{transform-box:view-box;transform-origin:0 0;animation:step 2.6s infinite}
+@keyframes turn{to{transform:rotate(360deg)}}
+@keyframes step{0%{transform:rotate(0);animation-timing-function:var(--spat)}25%{transform:rotate(90deg);animation-timing-function:var(--spat)}50%{transform:rotate(180deg);animation-timing-function:var(--spat)}75%{transform:rotate(270deg);animation-timing-function:var(--spat)}to{transform:rotate(360deg)}}
+.ping{position:relative;transition:transform var(--dfast) var(--fast),border-radius var(--dfast) var(--fast),background .16s,color .16s}.ping>.i{transition:opacity .12s,transform var(--dfast) var(--fast)}.ping.run>.i{opacity:0;transform:scale(.4)}
+.ring{position:absolute;inset:0;margin:auto;width:34px;height:34px;opacity:0;transform:scale(.4);transition:opacity .15s,transform var(--dfast) var(--fast);pointer-events:none}.run>.ring{opacity:1;transform:none}
+.ring path{fill:none;stroke:currentColor;stroke-width:4;stroke-linecap:round;transition:stroke-dasharray .5s,stroke-dashoffset .5s,opacity .2s}.ring .tr{stroke-opacity:.2}.ring rect{fill:currentColor}
+.ring g{transform-origin:24px 24px}.run .ring g{animation:turn 9s linear infinite}.run .wv{animation:flow 9s linear infinite;transition:stroke-dasharray .5s}@keyframes flow{to{stroke-dashoffset:100}}
+.hold,.busy{pointer-events:none}.ib.busy>.i,.chip.busy .i{display:none}
+.ib .ld{color:var(--p)}.chip .ld{width:18px;height:18px}.r>.ld{color:var(--p);margin:0 2px}.toast .ld{width:20px;height:20px}
+.wait{position:absolute;inset:0;display:grid;place-items:center;animation:fade .2s .15s both}
+.wait>span{width:64px;height:64px;border-radius:32px;background:var(--soft);color:var(--osoft);display:grid;place-items:center}.wait .ld{width:46px;height:46px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:40px;padding:0 18px;border-radius:12px;background:var(--p);color:var(--op);font-weight:600;white-space:nowrap;flex:none;transition:transform var(--dfast) var(--fast)}
+.btn:active:not(:disabled){transform:scale(.96)}
+.btn .i{margin-left:-4px}
+.btn.t2{background:var(--soft);color:var(--osoft)}.btn.tx{background:none;color:var(--p);padding:0 14px}.btn.e{background:none;color:var(--err);padding:0 14px;margin-left:-14px}
+.btn.busy{position:relative;color:transparent}.btn.busy>.i{visibility:hidden}.btn .ld{position:absolute;left:50%;top:50%;margin:-12px;color:var(--op)}.btn.t2 .ld,.btn.tx .ld{color:var(--p)}.btn.e .ld{color:var(--err)}
+.seg{display:flex;gap:4px;padding:4px;border-radius:14px;background:var(--sel)}
+.seg>button{flex:1 1 auto;height:36px;padding:0 14px;border-radius:10px;color:var(--v);font-weight:500;white-space:nowrap;transition:background .16s,color .16s}
+.seg>button.on{background:var(--p);color:var(--op)}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{min-height:40px;padding:0 16px 0 12px;border-radius:20px;display:inline-flex;align-items:center;gap:8px;max-width:100%;font-weight:500;background:var(--card);white-space:nowrap;transition:background .16s,color .16s}
+.chip .i{width:18px;height:18px;color:var(--v)}.chip span{overflow:hidden;text-overflow:ellipsis}
+.chip.a,.chip.on{background:var(--soft);color:var(--osoft)}.chip.a .i,.chip.on .i{color:inherit}
+.chip.sub{position:relative;flex:none;height:36px;min-height:36px;max-width:240px;padding:0 16px;gap:6px;border-radius:10px;color:var(--v);font-size:14px;transition:background .16s,color .16s,border-radius var(--dfast) var(--fast),transform var(--dfast) var(--fast)}.chip.sub:active{transform:scale(.96)}.chip.sub:after{content:"";position:absolute;inset:-6px 0}.chip.sub.plus{padding-left:12px}
+.chip.sub>.i:last-child{transform:rotate(90deg);margin:0 -4px 0 -24px;opacity:0;transition:margin var(--dfast) var(--fast),opacity .16s}.chip.sub.on>.i:last-child{margin-left:-2px;opacity:1}.chip.sub.on{border-radius:18px;background:var(--p);color:var(--op)}#sc{gap:4px}
+.chip.e,.chip.sub.e{background:var(--ec);color:var(--err)}.chip.e .i{color:inherit}
+.field{height:48px;border-radius:14px;background:var(--card);display:flex;align-items:center;gap:12px;padding:0 16px;color:var(--v);transition:box-shadow .15s;min-width:0}
+.field:focus-within{box-shadow:inset 0 0 0 2px var(--p)}
+.field input{flex:1;min-width:0;font-size:16px;line-height:24px;color:var(--on)}.field input::placeholder{color:var(--v);opacity:1}
+.field input:focus-visible{outline:none}
+.field.bad{box-shadow:inset 0 0 0 2px var(--err);animation:shake .4s var(--std)}
+.field .btn{margin-right:-12px}
+@keyframes shake{20%{transform:translateX(-6px)}45%{transform:translateX(5px)}70%{transform:translateX(-3px)}}
+.empty{padding:32px 16px;color:var(--v);text-align:center}
+.top{margin-bottom:16px}
+.spark{display:flex;align-items:flex-end;gap:4px;height:64px}
+.spark i{flex:1;border-radius:5px;background:var(--p);opacity:.7;min-height:4px}.spark i.b{background:var(--err)}
+.log .r{min-height:48px;padding:12px 16px;align-items:baseline;gap:12px}
+.log .tm{color:var(--o);width:40px;flex:none;font-feature-settings:"tnum"}
+.log .msg{flex:1;min-width:0;overflow-wrap:anywhere;color:var(--v)}.log .msg b{color:var(--on);font-weight:500}
+.log .r.warn .tm{color:var(--mid)}.log .r.error .tm{color:var(--err)}.log .r.warn .msg,.log .r.error .msg{color:var(--on)}
+.ed{flex:1;min-height:0;display:flex;flex-direction:column;margin:0 16px 16px;background:var(--card);border-radius:20px;overflow:hidden}
+.ed .body{position:relative;flex:1;min-height:0;overflow:auto;scrollbar-width:thin;font:13px/20px ui-monospace,"DejaVu Sans Mono","Cascadia Mono",Menlo,monospace;letter-spacing:0;font-feature-settings:"liga" 0}
+.ed .in{position:relative;min-height:100%;display:flex;width:max-content;min-width:100%}
+.ed .gut{flex:none;width:52px;padding:16px 12px 16px 0;text-align:right;color:var(--o);user-select:none;white-space:pre}.ed .gut b{color:var(--err);font-weight:400}
+.ed .code{position:relative;flex:1}
+.ed pre,.ed textarea{margin:0;padding:16px 24px 16px 4px;font:inherit;white-space:pre;tab-size:2;min-height:100%}
+.ed pre{color:var(--v);pointer-events:none}
+.ed textarea{position:absolute;inset:0;width:100%;resize:none;color:transparent;caret-color:var(--p);overflow:hidden}
+.ed textarea::selection{background:color-mix(in srgb,var(--p) 28%,transparent);color:transparent}
+.ed .k{color:var(--p)}.ed .c,.ed .d{color:var(--o)}.ed .s{display:inline;font-size:inherit;line-height:inherit;color:var(--ok)}.ed .n{color:var(--mid)}.ed .y{color:var(--on)}.ed .x{color:var(--on);font-weight:600}
+.ed .errl{background:var(--ec)}
+.ed .foot{display:flex;align-items:center;gap:8px;padding:8px 16px;min-height:40px;color:var(--v);font-size:13px;flex-wrap:wrap}
+.issue{display:flex;align-items:center;gap:8px;color:var(--err);cursor:pointer;width:100%}
+.savebar{position:fixed;left:50%;bottom:32px;transform:translate(-50%,200px);display:flex;align-items:center;gap:8px;background:var(--pop);border-radius:20px;padding:8px 8px 8px 20px;z-index:6;transition:transform var(--dspat) var(--spat);box-shadow:var(--shade)}
+.savebar.on{transform:translate(-50%,0)}#sbt{margin-right:8px;flex:1}
+dialog{border:0;padding:0;margin:auto;width:min(560px,calc(100% - 32px));max-height:min(760px,calc(100dvh - 48px));background:var(--bg);color:var(--on);border-radius:28px;overflow:hidden;opacity:0;transform:scale(.94);transition:opacity .2s linear,transform var(--dspat) var(--spat),overlay .2s allow-discrete,display .2s allow-discrete}
+dialog[open]{opacity:1;transform:none;display:flex;flex-direction:column}
+@starting-style{dialog[open]{opacity:0;transform:scale(.94)}}
+dialog::backdrop{background:var(--scrim);opacity:0;transition:opacity .2s,overlay .2s allow-discrete,display .2s allow-discrete}
+dialog[open]::backdrop{opacity:1}@starting-style{dialog[open]::backdrop{opacity:0}}
+dialog h2{font-size:22px;line-height:28px;font-weight:600;padding:24px 24px 0;overflow-wrap:anywhere;display:flex;align-items:center;gap:14px}
+dialog .sb{padding:20px 24px 8px;overflow:auto;scrollbar-width:thin;display:flex;flex-direction:column;gap:20px}
+dialog .sb .hd{padding:0 4px 10px}
+dialog .act{display:flex;gap:8px;padding:16px 24px 24px;align-items:center}
+dialog .field{flex:none}
+.toast{border:0;margin:0;inset:auto;position:fixed;left:50%;bottom:32px;transform:translate(-50%,24px) scale(.94);opacity:0;background:var(--on);color:var(--bg);padding:14px 18px;border-radius:14px;transition:opacity .16s linear,transform var(--dspat) var(--spat);pointer-events:none;width:max-content;max-width:min(560px,calc(100% - 32px));align-items:center;gap:12px;box-shadow:var(--shade)}
+.savebar.on~.toast{bottom:104px}
+.toast:popover-open{display:flex}.toast.on{opacity:1;transform:translate(-50%,0)}
+.toast button{font-weight:600;padding:8px 12px;margin:-8px -10px -8px 0;border-radius:10px;text-decoration:underline;text-underline-offset:3px}.toast.on.act{pointer-events:auto}
+.login{position:relative;height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center}
+.login>*{position:relative}.login canvas.dots{position:absolute}.login .lock{height:44px;margin-bottom:16px}.login .lock svg{height:100%;width:auto;display:block}
+.login h1{font-size:22px;line-height:28px;font-weight:600}
+.login form{display:flex;gap:8px;width:min(400px,100%)}.login .field{flex:1}.login .btn{height:48px;border-radius:14px}
+body.out #main{margin-left:0}body.out .rail{display:none}
+body.one .page.two{grid-template-columns:minmax(0,1fr)}body.one .page.two>.det{background:none;border-radius:0;margin-bottom:0}body.one .page.home{grid-template-columns:minmax(0,1fr) 360px}
+body.one .page>.det{display:none}body.one.sub .page>:not(.det){display:none}body.one.sub .page>.det{display:flex}
+body:not(.one) .bk.o{display:none}
+.ph{position:relative;flex:none;height:72px;display:flex;align-items:center;gap:8px;padding:0 16px}
+.ph h1{font-size:28px;line-height:36px;font-weight:600;letter-spacing:-.01em;min-width:0}
+.ph .tt{font-size:20px;line-height:28px;font-weight:600;opacity:0;transform:translateY(8px);transition:opacity .15s linear,transform var(--dfast) var(--fast)}
+.fold>.ph{background:var(--pane)}.fold>.ph .tt{opacity:1;transform:none}
+.ph .ib,.ph .btn{position:relative;width:40px;height:40px;margin:0;padding:0;border-radius:20px;background:var(--sel);color:var(--on);transition:border-radius var(--dfast) var(--fast)}
+.ph .ib:after,.ph .btn:after{content:"";position:absolute;inset:-4px}
+.ph .ib:active,.ph .btn:active:not(:disabled){transform:none;border-radius:12px}
+.ph .ib.on,.ph .ping.run{background:var(--soft);color:var(--osoft)}.ph .btn{background:var(--p);color:var(--op)}.ph .btn span{display:none}.ph .btn .i{margin:0}
+.big{font-size:36px;line-height:44px;font-weight:600;letter-spacing:-.01em;padding:12px 16px 24px;overflow-wrap:anywhere}
+.hd{font-size:14px;line-height:20px;color:var(--p);font-weight:500;padding:24px 16px 8px}.hd:first-child{padding-top:4px}#sl>.hd:first-child{padding-top:12px}
+.grp{display:flex;flex-direction:column;gap:2px}.grp+.grp{margin-top:12px}
+.r{display:flex;align-items:center;gap:16px;width:100%;min-height:72px;padding:12px 16px;border-radius:4px;background:var(--card);text-align:left;transition:background .18s,border-radius var(--dfast) var(--fast)}
+.grp>.r:first-child{border-top-left-radius:24px;border-top-right-radius:24px}.grp>.r:last-child{border-bottom-left-radius:24px;border-bottom-right-radius:24px}
+.grp>.r.on{background:var(--soft);color:var(--osoft);border-radius:24px}.grp>.r.sl:active{border-radius:36px}.r>.dest{margin-right:-4px}
+.rb{flex:1;min-width:0;display:flex;align-items:center;gap:16px;text-align:left;margin:-12px 0;padding:12px 0}.r>.x{margin:-8px -12px -8px -8px;width:48px;height:48px;border-radius:24px}
+.r.add{color:var(--p)}.r.add input{flex:1;min-width:0;font-size:16px;line-height:24px;color:var(--on)}.r.add input::placeholder{color:var(--v);opacity:1}.r.add input:focus-visible{outline:none}
+.r.add.bad{animation:shake .4s var(--std)}
+.duo{display:grid;grid-template-columns:1fr 1fr;gap:2px;margin-bottom:12px;font-feature-settings:"tnum"}
+.pill{height:56px;min-width:0;border-radius:4px;background:var(--card);display:flex;align-items:center;justify-content:center;font-weight:500;font-size:16px;gap:8px;white-space:nowrap;transition:border-radius var(--dfast) var(--fast)}.pill .i{color:var(--p)}
+.pill:first-child{border-radius:28px 4px 4px 28px}.pill:last-child{border-radius:4px 28px 28px 4px}.pill:active{border-radius:28px}
+.ask{width:100%;height:56px;border-radius:28px;margin:0 0 12px;padding:0 20px;gap:16px;font-size:16px;line-height:24px}
+.ask .ld{color:var(--p);animation:turn 4.666s linear infinite,fade .1s .12s both}
+.home .chips.top{margin:0;padding:0 0 12px}
+body:not(.m) .hd{padding-inline:0}
+body.m{--rail:0px;--fold:64px}
+body.m .ph{position:absolute;z-index:2;inset:0 0 auto;height:var(--fold);transition:background .18s linear}
+body.m #main{height:calc(100dvh - 72px - env(safe-area-inset-bottom))}
+body.m .rail{top:auto;right:0;width:auto;height:calc(72px + env(safe-area-inset-bottom));padding:0 0 env(safe-area-inset-bottom);flex-direction:row;justify-content:space-around;gap:0;background:var(--pane)}
+body.m .rail .mark,body.m .rail .sp{display:none}
+body.m .nb{flex:1;width:auto;height:72px;padding-top:10px;gap:4px}
+body.m .page,body.m .page.two{display:block;padding:0}body.m .page>.pane{height:100%;margin:0}
+body.m .scroll{height:100%;padding-top:var(--fold);scrollbar-width:none}
+body.m .big.up{display:block;font-size:64px;line-height:72px;letter-spacing:-.035em;margin:0;padding:0 16px 20px}body.m .big.up i{font-size:.34em}
+body.m .home .chips.top{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 -16px;padding:4px 16px 12px}
+body.m .hero{padding:20px}body.m .nums{gap:4px 20px}body.m .nums b{font-size:34px;line-height:40px}
+body.m .ed{margin:0;height:100%;border-radius:0;padding-top:var(--fold);background:none}
+body.m .seg>button{padding:0 6px;font-size:13px}
+body.m .toast,body.m .savebar{bottom:calc(88px + env(safe-area-inset-bottom))}body.m .savebar.on~.toast{bottom:calc(160px + env(safe-area-inset-bottom))}body.m .savebar{width:calc(100% - 32px)}
+body.m dialog{margin:auto auto 0;width:100%;max-width:640px;border-radius:28px 28px 0 0;max-height:88dvh}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
+</style></head><body class="out">
+SPRITE
+<nav class="rail" id="rail"></nav>
+<main id="main"></main>
+<div class="savebar" id="savebar"><span id="sbt">Есть изменения</span><button class="btn tx sl" id="sbx">Отменить</button><button class="btn sl" id="sbo">Применить</button></div>
+<dialog id="sheet"></dialog>
+<div class="toast" id="toast" role="status" popover="manual"></div>
+<script>
+"use strict";
+const LOCK=LOCKUP, MARK=MARKSVG, FL=FLAGLIST.split(' '), FC=FLAGCOLS, FR=FLAGROWS;
+const still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const LD=(l=>{const n=l.length;return`<svg class="ld" viewBox="-104 -104 208 208" role="progressbar" aria-label="Загрузка"><g><path d="${l[0]}">${still?'':`<animate attributeName="d" dur="${n*.65}s" repeatCount="indefinite" calcMode="spline" keyTimes="${l.map((_,i)=>(i/n).toFixed(4)).join(';')};1" keySplines="${Array(n).fill('.3 0 .1 1').join(';')}" values="${l.join(';')};${l[0]}"/>`}</path></g></svg>`})(SHAPES);
+const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}}};
+let KEY=store.get('rynet.key')||'';
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+const ic=(n,c='')=>`<svg class="i ${c}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const enc=encodeURIComponent;
+const TABS=[["home","Главная","home"],["routes","Маршруты","routes"],["settings","Настройки","settings"]];
+
+class Auth extends Error{}
+async function api(path,{method='GET',body}={}){
+ const h={};if(KEY)h.Authorization='Bearer '+KEY;if(body!==undefined)h['Content-Type']='application/json';
+ const r=await fetch(path,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body),cache:'no-store'});
+ if(r.status==401){const e=new Auth('auth');e.setup=await r.json().then(x=>!!x.setup,()=>false);throw e}
+ const t=await r.text();let j=null;try{j=t?JSON.parse(t):null}catch(e){}
+ if(!r.ok)throw new Error(j&&j.message||`HTTP ${r.status}`);return j}
+function fail(e){if(e instanceof Auth){login(e.setup);return}toast(hum(e.message||e),true)}
+
+let S=null,PX={},CFG=null,CFGTEXT='',SUBS={},LISTS={},LOGS=[],logLast=0,cpuPrev=null,cpuPct=null,speed={up:0,down:0};
+let yamlText=null,yamlDirty=false,issues=[],logf='all',authed=false;
+function setStatus(s){const t=performance.now();
+ if(cpuPrev){const dt=(t-cpuPrev.t)/1000;if(dt>.5)cpuPct=Math.max(0,Math.min(100,(s.cpuSeconds-cpuPrev.c)/dt/s.cores*100))}cpuPrev={t,c:s.cpuSeconds};S=s}
+async function loadStatus(){setStatus(await api('/status'))}
+let hash='',stateAt=-1e9,live=false,loading=null;
+function take(r){S=r.status;PX=Object.fromEntries(r.servers.map(x=>[x.name,x]));SUBS=r.subs;LISTS=r.lists;if(r.config!=null&&!pump){CFGTEXT=r.config;CFG=JSON.parse(r.config);hash=r.hash}}
+function loadState(force){if(!force&&live&&performance.now()-stateAt<2000)return Promise.resolve();if(loading&&!force)return loading;
+ const p=api('/state?config='+(live?hash:'')).then(r=>{setStatus(r.status);take(r);live=true;stateAt=performance.now();keepLast()}).finally(()=>{if(loading==p)loading=null});return loading=p}
+function keepLast(){const c={__last:true,groups:CFG.groups,rules:CFG.rules,ruleProviders:Object.fromEntries(Object.keys(CFG.ruleProviders||{}).map(n=>[n,{}]))};c.subscriptions=Object.fromEntries(Object.entries(CFG.subscriptions||{}).map(([n,x])=>{let url='';try{url=new URL(x.url).origin}catch(e){}return[n,{url}]}));
+ store.set('rynet.last',JSON.stringify({at:Date.now(),status:S,servers:Object.values(PX).map(x=>({...x,history:(x.history||[]).slice(-1)})),subs:SUBS,lists:LISTS,config:JSON.stringify(c)}))}
+function openLast(){try{const r=JSON.parse(store.get('rynet.last'));if(!r||Date.now()-r.at>6048e5)return false;r.status.uptime+=Math.round((Date.now()-r.at)/1000);take(r);hash='';return true}catch(e){return false}}
+async function loadLogs(){const r=await api('/logs?after='+logLast);if(r.lines.length){LOGS.push(...r.lines);if(LOGS.length>500)LOGS=LOGS.slice(-500)}logLast=r.last||logLast;return r.lines.length}
+async function put(next){if(next.__last)throw new Error('Роутер ещё не ответил');const text=JSON.stringify(next,null,1)+'\n';await api('/config',{method:'PUT',body:{text}});CFGTEXT=text;yamlText=null;yamlDirty=false}
+async function saveConfig(next,msg,undo){if(pump)await pump;const prev=CFG;await put(next);if(KEY&&next.api&&next.api.secret&&next.api.secret!=KEY){KEY=next.api.secret;store.set('rynet.key',KEY)}CFG=next;
+ await loadState(true).catch(()=>{});msg&&toast(msg,false,undo&&prev&&(()=>busy(null,async()=>{await saveConfig(prev,'Вернул как было');fillNow()})))}
+let pump=null,want=null,good=null;
+function commit(next,msg,undo=true,back){if(next.__last){toast('Роутер ещё не ответил',true);return Promise.resolve(false)}const prev=CFG;if(!pump)good=prev;CFG=next;want={next,msg,prev,undo,back};toast(msg,false,null,true);
+ if(!pump)pump=(async()=>{try{while(want){const w=want;want=null;await put(w.next);good=w.next;if(!want){await loadState(true).catch(()=>{});if(!want)toast(w.msg,false,w.undo&&(()=>{w.back&&w.back();commit(w.prev,'Вернул как было',false).then(()=>w.back&&w.back(true))}))}}return true}catch(e){CFG=good;want=null;fail(e);return false}finally{pump=null;refresh()}})();
+ refresh();return pump}
+const clone=o=>JSON.parse(JSON.stringify(o));
+
+const FLAG=/^((?:\uD83C[\uDDE6-\uDDFF]){2})\s*/;
+const flagOf=n=>{const m=String(n||'').match(FLAG);return m?m[1]:''};
+const NICE={youtube:'YouTube',telegram:'Telegram',discord:'Discord',claude:'Claude',chatgpt:'ChatGPT',openai:'OpenAI',gemini:'Gemini',github:'GitHub',instagram:'Instagram',netflix:'Netflix',notion:'Notion',spotify:'Spotify',steam:'Steam',tiktok:'TikTok',twitch:'Twitch',twitter:'Twitter',whatsapp:'WhatsApp',game:'Игры',games:'Игры'};
+const label=n=>n=='DIRECT'?'Напрямую':n=='REJECT'?'Блок':/^[A-Z]+$/.test(n)&&NICE[n.toLowerCase()]||String(n||'').replace(FLAG,'');
+const SVC=[[/youtube|^yt([-_ ]|$)/i,'youtube'],[/telegram|^tg([-_ ]|$)/i,'telegram'],[/discord/i,'discord'],[/claude|anthropic/i,'claude'],[/openai|chatgpt|^gpt/i,'chatgpt'],[/gemini/i,'gemini'],[/perplexity/i,'perplexity'],[/github/i,'github'],[/instagram/i,'instagram'],[/kinopoisk|кинопоиск/i,'kinopoisk'],[/netflix/i,'netflix'],[/notion/i,'notion'],[/spotify/i,'spotify'],[/steam/i,'steam'],[/tiktok/i,'tiktok'],[/twitch/i,'twitch'],[/whatsapp/i,'whatsapp'],[/twitter|^x$/i,'twitter'],[/game|игр|fortnite|epic/i,'gamepad']];
+const iconOf=n=>n=='DIRECT'?'direct':n=='REJECT'?'block':(SVC.find(x=>x[0].test(n))||[])[1]||(isLB(n)?'split':'routes');
+const flagCode=n=>[...flagOf(n)].map(c=>String.fromCharCode(c.codePointAt(0)-0x1F1E6+97)).join('');
+function flag(n,c=''){const k=FL.indexOf(flagCode(n));return k<0?'':`<i class="flag ${c}" style="background-position:${k%FC/(FC-1)*100}% ${Math.floor(k/FC)/(FR-1)*100}%"></i>`}
+const flagHtml=n=>{const f=flag(n,'xs');return f?f+' ':''};
+const groupOf=n=>S&&S.groups.find(g=>g.name==n);
+function leafOf(n,depth=0){const g=groupOf(n);return g&&depth<6?leafOf(g.now,depth+1):n}
+function delayOf(n){const h=PX[n]&&PX[n].history;if(!h||!h.length)return undefined;const d=h[h.length-1].delay;return d>0?d:null}
+const num=(v,d=1)=>v.toFixed(d).replace('.',',');
+function ago(s){if(s==null)return'ещё не скачан';if(s<60)return'только что';if(s<3600)return`${Math.round(s/60)} мин назад`;if(s<86400)return`${Math.round(s/3600)} ч назад`;return`${Math.round(s/86400)} д назад`}
+function uptime(s){const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?`${d} д ${h} ч`:h?`${h} ч ${m} мин`:`${m} мин`}
+const plural=(n,a,b,c)=>{const t=n%10,h=n%100;return t==1&&h!=11?a:t>=2&&t<=4&&(h<10||h>=20)?b:c};
+function toast(t,err,undo,wait){const e=$('#toast'),shown=e.classList.contains('on')&&!dlg.open;clearTimeout(e._t);clearTimeout(e._h);e.innerHTML=`${wait?LD:''}<span>${esc(t)}</span>${undo?'<button>Вернуть</button>':''}`;e.classList.toggle('err',!!err);e.classList.toggle('act',!!undo);
+ if(!shown){try{e.matches(':popover-open')&&e.hidePopover();e.showPopover()}catch(x){}void e.offsetWidth;e.classList.add('on')}const off=()=>{e.classList.remove('on');e._h=setTimeout(()=>{try{e.hidePopover()}catch(x){}},350)};
+ undo&&(e.querySelector('button').onclick=()=>{off();undo()});if(!wait)e._t=setTimeout(off,undo?7000:err?4500:2200)}
+function hum(t){t=String(t||'');const m=t.match(/unknown target "(.+?)"/);if(m)return`Маршрута «${m[1]}» нет`;
+ for(const[re,x]of[[/already running/,'Роутер ещё применяет прошлые изменения'],[/changing API access/,'Адрес панели меняется только на роутере'],[/at least (\d+) characters/,'Пароль короче $1 символов'],[/spaces at the ends/,'В пароле лишний пробел в начале или в конце'],[/by its IP address/,'Откройте панель по IP-адресу'],[/timed out|timeout/i,'сервер не ответил вовремя'],[/reset by peer|connection reset/i,'соединение оборвалось'],[/refused/i,'сервер отказал в соединении'],[/unreachable/i,'нет связи с сервером'],[/dns|resolve|lookup/i,'адрес сервера не найден'],[/Failed to fetch|NetworkError/i,'нет связи с роутером'],[/CONNECT proxy failed|proxy server responded/i,'не скачалось через прокси'],[/HTTP (\d+)$/,'сервер ответил ошибкой $1']]){const k=t.match(re);if(k)return x.replace('$1',k[1]||'')}
+ return t.replace(/^kept the previous config: /,'')}
+const shake=f=>{f.classList.remove('bad');void f.offsetWidth;f.classList.add('bad')};
+async function busy(btn,fn){let t;if(btn){btn.classList.add('hold');t=setTimeout(()=>{btn.classList.add('busy');btn.insertAdjacentHTML(btn.matches('.chip')?'afterbegin':'beforeend',LD)},120)}
+ try{return await fn()}catch(e){fail(e)}finally{if(btn){clearTimeout(t);btn.classList.remove('busy','hold');const l=btn.querySelector(':scope>.ld');l&&l.remove()}}}
+const isServer=n=>PX[n]&&PX[n].provider!==undefined;
+const servers=()=>Object.keys(PX).filter(isServer);
+const reEsc=s=>s.replace(/[.*+?^${}()|[\]\\\/]/g,'\\$&');
+
+function parseRule(s,i){const p=String(s).split(',').map(x=>x.trim()),type=(p[0]||'').toUpperCase();let end=p.length-1,opt='';
+ if(/^(no-resolve|src)$/i.test(p[end])){opt=p[end];end--}
+ const target=p[end]||'',arg=type=='MATCH'||type=='FINAL'?'':p.slice(1,end).join(',');
+ return{i,raw:s,type,arg,target,opt,cat:target=='DIRECT'?'direct':target=='REJECT'?'block':'proxy'}}
+const RT={'RULE-SET':'список','DOMAIN-SUFFIX':'домен и поддомены','DOMAIN':'только этот домен','DOMAIN-KEYWORD':'слово в адресе','DOMAIN-REGEX':'шаблон адреса','IP-CIDR':'сеть','IP-CIDR6':'сеть IPv6','SRC-IP-CIDR':'устройство в сети','GEOIP':'страна по IP','GEOSITE':'geosite','DST-PORT':'порт','PROCESS-NAME':'программа','AND':'составное','OR':'составное','NOT':'составное'};
+function ruleTitle(r){if(/^(AND|OR|NOT)$/.test(r.type))return r.arg.replace(/[()]/g,' ').replace(/\s+/g,' ').replace(/,/g,' ').trim().slice(0,60);
+ if(r.type=='RULE-SET'){const p=LISTS[r.arg];return r.arg+(p&&p.behavior=='ipcidr'?'':'')}return r.arg||r.type}
+function ruleSub(r){if(r.type=='RULE-SET'){const p=LISTS[r.arg];return p?(p.behavior=='ipcidr'?'список адресов':'список доменов')+' · '+ago(p.updatedAgoSeconds):'список'}return RT[r.type]||r.type}
+function ruleFrom(v,target){v=v.trim();if(!v)return null;
+ if(/^https?:\/\//i.test(v)){let u;try{u=new URL(v)}catch(e){return null}const file=decodeURIComponent(u.pathname.split('/').pop()||u.host);
+  let name=file.replace(/\.(mrs|ya?ml|txt|list|lst)$/i,'').replace(/[^\p{L}\d.-]+/gu,'-').replace(/^-+|-+$/g,'').toLowerCase()||u.host;
+  const taken=new Set(Object.keys(CFG.ruleProviders||{}));let n=name,k=2;while(taken.has(n))n=`${name}-${k++}`;
+  const format=/\.mrs$/i.test(file)?'mrs':/\.ya?ml$/i.test(file)?'yaml':'text';
+  const behavior=format=='yaml'?'classical':/(^|[^a-z])(ip|cidr|ipv4|subnet)/i.test(file)?'ipcidr':'domain';
+  const proxy=(CFG.groups||[]).find(g=>!/direct/i.test(g.name));
+  return{provider:[n,{url:v,behavior,format,interval:86400,...(proxy?{proxy:proxy.name}:{})}],rule:`RULE-SET,${n},${target}`}}
+ if(/^\d{1,3}(\.\d{1,3}){3}(\/\d{1,2})?$/.test(v))return{rule:`IP-CIDR,${v.includes('/')?v:v+'/32'},${target},no-resolve`};
+ if(/^[0-9a-f]*:[0-9a-f:]+(\/\d{1,3})?$/i.test(v))return{rule:`IP-CIDR6,${v.includes('/')?v:v+'/128'},${target},no-resolve`};
+ const d=v.replace(/^(\*\.|\+\.|\.)/,'').replace(/\/.*$/,'').toLowerCase();
+ if(!/^[\p{L}\d-]+(\.[\p{L}\d-]+)+$/u.test(d))return null;return{rule:`DOMAIN-SUFFIX,${d},${target}`}}
+
+const GK=[["name","name"],["type","type"],["proxies","proxies"],["use","use"],["filter","filter"],["excludeFilter","exclude-filter"],["url","url"],["interval","interval"],["tolerance","tolerance"],["timeout","timeout"],["strategy","strategy"]];
+function toMihomo(c){const y={},known=new Set(['subscriptions','groups','ruleProviders','geoip','rules','dns','api','mixed','sniffPorts','cache']);
+ if(c.subscriptions){y['proxy-providers']={};for(const[n,s]of Object.entries(c.subscriptions)){const o={type:'http',url:s.url};if(s.interval!=null)o.interval=s.interval;if(s.userAgent)o['user-agent']=s.userAgent;if(s.headers)o.header=s.headers;if(s.exclude)o['exclude-filter']=s.exclude;for(const k in s)if(!['url','interval','userAgent','headers','exclude'].includes(k))o[k]=s[k];y['proxy-providers'][n]=o}}
+ if(c.groups)y['proxy-groups']=c.groups.map(g=>{const o={};for(const[a,b]of GK)if(g[a]!==undefined)o[b]=g[a];for(const k in g)if(!GK.some(x=>x[0]==k))o[k]=g[k];return o});
+ if(c.ruleProviders){y['rule-providers']={};for(const[n,p]of Object.entries(c.ruleProviders))y['rule-providers'][n]={type:'http',...p}}
+ if(c.geoip)y.geoip=c.geoip;
+ if(c.rules)y.rules=c.rules;
+ if(c.dns){const d=c.dns,o={'enhanced-mode':'fake-ip'};if(d.fakeIpRange)o['fake-ip-range']=d.fakeIpRange;if(d.fakeIpFilter)o['fake-ip-filter']=d.fakeIpFilter;if(d.nameserver)o.nameserver=d.nameserver;if(d.policy&&Object.keys(d.policy).length)o['nameserver-policy']=d.policy;y.dns=o}
+ if(c.sniffPorts)y.sniffer={enable:true,sniff:{TLS:{ports:c.sniffPorts}}};
+ if(c.mixed){const m=String(c.mixed).match(/^0\.0\.0\.0:(\d+)$/);if(m)y['mixed-port']=+m[1];else y['mixed-listen']=c.mixed}
+ if(c.api){y['external-controller']=c.api.listen;y.secret=c.api.secret||''}
+ if(c.cache)y['cache-dir']=c.cache;
+ for(const k in c)if(!known.has(k))y[k]=c[k];return y}
+function fromMihomo(y){if(!y||typeof y!='object'||Array.isArray(y))throw new Error('ожидается словарь ключей');const c={},used=new Set();const take=k=>{used.add(k);return y[k]};
+ const pp=take('proxy-providers');if(pp){c.subscriptions={};for(const[n,p]of Object.entries(pp)){if(!p||!p.url)throw new Error(`proxy-providers.${n}: нет url`);const o={url:p.url};if(p.interval!=null)o.interval=+p.interval;if(p['user-agent'])o.userAgent=p['user-agent'];if(p.header)o.headers=p.header;if(p['exclude-filter'])o.exclude=p['exclude-filter'];for(const k in p)if(!['type','url','interval','user-agent','header','exclude-filter','path','health-check'].includes(k))o[k]=p[k];c.subscriptions[n]=o}}
+ const pg=take('proxy-groups');if(pg){if(!Array.isArray(pg))throw new Error('proxy-groups: нужен список');c.groups=pg.map((g,i)=>{if(!g||!g.name)throw new Error(`proxy-groups[${i}]: нет name`);const o={};for(const[a,b]of GK)if(g[b]!==undefined)o[a]=g[b];for(const k in g)if(!GK.some(x=>x[1]==k)&&!['lazy','hidden','icon','expected-status'].includes(k))o[k]=g[k];return o})}
+ const rp=take('rule-providers');if(rp){c.ruleProviders={};for(const[n,p]of Object.entries(rp)){const o={...p};delete o.type;delete o.path;c.ruleProviders[n]=o}}
+ if(take('geoip'))c.geoip=y.geoip;
+ const rules=take('rules');if(rules){if(!Array.isArray(rules))throw new Error('rules: нужен список');c.rules=rules.map(String)}
+ const d=take('dns');if(d){c.dns={};if(d['fake-ip-range'])c.dns.fakeIpRange=d['fake-ip-range'];if(d['fake-ip-filter'])c.dns.fakeIpFilter=d['fake-ip-filter'];if(d.nameserver)c.dns.nameserver=d.nameserver;if(d['nameserver-policy'])c.dns.policy=d['nameserver-policy']}
+ const sn=take('sniffer');if(sn&&sn.enable!==false){const ports=[];for(const p of Object.values(sn.sniff||{}))for(const x of(p&&p.ports)||[])if(!ports.includes(x))ports.push(x);if(ports.length)c.sniffPorts=ports}
+ const mp=take('mixed-port'),ml=take('mixed-listen');if(ml)c.mixed=ml;else if(mp)c.mixed=`0.0.0.0:${mp}`;
+ const ec=take('external-controller'),sec=take('secret');if(ec){let l=String(ec);if(l.startsWith(':'))l='0.0.0.0'+l;c.api={listen:l,secret:sec==null?'':String(sec)}}
+ const cd=take('cache-dir');if(cd)c.cache=cd;
+ for(const k of['mode','log-level','allow-lan','ipv6','tun','profile','external-ui'])used.add(k);
+ for(const k in y)if(!used.has(k))c[k]=y[k];return c}
+function dumpYaml(c){const y=toMihomo(c);const parts=[];const head='# ryNet роутер · формат Mihomo. Правьте здесь или в разделах панели.\n';
+ for(const[k,v]of Object.entries(y)){if(k=='rules'){parts.push('rules:\n'+groupedRules(v));continue}parts.push(jsyaml.dump({[k]:v},{lineWidth:-1,noRefs:true,flowLevel:k=='rule-providers'||k=='geoip'?2:-1}))}
+ return head+parts.join('\n')}
+function groupedRules(list){const rr=list.map(parseRule),out=[];const names={proxy:'Через прокси',direct:'Напрямую',block:'Блок'};let last=null;
+ for(const r of rr){const cat=r.type=='MATCH'||r.type=='FINAL'?'rest':r.cat;if(cat!=last){out.push(`  # ${cat=='rest'?'Всё остальное':names[cat]}`);last=cat}out.push('  - '+(/[:#{}\[\]&*!|>'"%@`]|^\s|\s$/.test(r.raw)?JSON.stringify(r.raw):r.raw))}
+ return out.join('\n')+'\n'}
+function checkYaml(src){const out=[];let y;
+ try{y=jsyaml.load(src)}catch(e){return{issues:[{line:e.mark?e.mark.line:0,msg:(e.reason||e.message).replace(/^.*?:\s*/,'')}]}}
+ let c;try{c=fromMihomo(y)}catch(e){return{issues:[{line:0,msg:e.message}]}}
+ const lines=src.split('\n'),names=new Set(['DIRECT','REJECT',...(c.groups||[]).map(g=>g.name),...servers()]),provs=new Set(Object.keys(c.ruleProviders||{}));
+ let inRules=false;lines.forEach((l,k)=>{if(/^rules:/.test(l)){inRules=true;return}if(/^\S/.test(l)&&!/^#/.test(l))inRules=false;
+  if(inRules&&/^\s*-\s/.test(l)){const r=parseRule(l.replace(/^\s*-\s*/,'').replace(/^"(.*)"$/,'$1'),0);
+   if(r.type!='MATCH'&&r.type!='FINAL'&&!r.arg)out.push({line:k,msg:'нужны тип, значение и куда'});
+   else if(!names.has(r.target))out.push({line:k,msg:`маршрута «${r.target}» нет`});
+   else if(r.type=='RULE-SET'&&!provs.has(r.arg))out.push({line:k,msg:`списка «${r.arg}» нет в rule-providers`})}});
+ return{issues:out,cfg:c}}
+function hlv(v){const t=v.trim();if(!t)return esc(v);if(/^#/.test(t))return`<span class="c">${esc(v)}</span>`;
+ if(/^(".*"|'.*')$/.test(t))return`<span class="s">${esc(v)}</span>`;if(/^-?\d+(\.\d+)?$/.test(t)||/^(true|false|null)$/.test(t))return`<span class="n">${esc(v)}</span>`;
+ if(/^[\[{]/.test(t))return esc(v).replace(/(&quot;[^&]*?&quot;|&#39;[^&]*?&#39;)/g,'<span class="s">$1</span>').replace(/(:\s)(\d+)/g,'$1<span class="n">$2</span>');return esc(v)}
+function hl(src){return src.split('\n').map((ln,k)=>{let h;const m=ln.match(/^(\s*)(- )?(.*)$/),pre=m[1],dash=m[2]?'<span class="d">- </span>':'',rest=m[3];let mm;
+ if(/^\s*#/.test(ln))h=`<span class="c">${esc(ln)}</span>`;
+ else if(mm=rest.match(/^("[^"]*"|[^\s:#][^:#]*?):(\s.*|)$/))h=`${pre}${dash}<span class="k">${esc(mm[1])}</span><span class="d">:</span>${hlv(mm[2])}`;
+ else if(m[2]&&(mm=rest.match(/^"?([A-Z][A-Z0-9-]+)(,.*?)?,([^,"]*?)(,no-resolve)?"?$/)))h=`${pre}${dash}<span class="y">${esc(mm[1])}</span>${mm[2]?esc(mm[2]):''}<span class="d">,</span><span class="x">${esc(mm[3])}</span>${mm[4]?`<span class="d">${mm[4]}</span>`:''}`;
+ else h=`${pre}${dash}${hlv(rest)}`;
+ return issues.some(i=>i.line==k)?`<span class="errl">${h||' '}</span>`:h}).join('\n')}
+
+const isAuto=g=>g.type=='URLTest'||g.type=='Fallback';
+const isLB=n=>{const g=groupOf(n);return!!g&&g.type=='LoadBalance'};
+const box=(i,c='')=>`<span class="lead ${c}">${ic(i)}</span>`;
+const lead=n=>{if(n=='REJECT')return box('block','e');if(isLB(n))return box('split');const l=leafOf(n);if(l=='DIRECT'||!l)return box('direct','k');const f=flag(l);return f?`<span class="lead fl">${f}</span>`:box('servers')};
+const pingHtml=d=>d===undefined?'':d===null?'<span class="pg b">Не отвечает</span>':`<span class="pg ${d>=800?'b':d>=300?'m':''}">${d} мс</span>`;
+const TEST=new Set();
+const png=n=>TEST.has(n)?`<span class="pg go">${LD}</span>`:pingHtml(delayOf(n));
+const PT={Vless:'VLESS',Vmess:'VMess',Trojan:'Trojan',Hysteria2:'Hysteria 2',Shadowsocks:'Shadowsocks',Tuic:'TUIC'};
+const typeOf=n=>{const t=(PX[n]||{}).type||'';return PT[t]||t};
+const ib=(icon,tip,attr='',c='')=>`<button class="ib sl ${c}" title="${tip}" aria-label="${tip}" ${attr}>${ic(icon)}</button>`;
+const back=(href,always)=>`<a class="ib sl bk ${always?'':'o'}" href="${href}" title="Назад" aria-label="Назад">${ic('arrow_back')}</a>`;
+const bar=(title,actions='',bk='')=>`<div class="ph">${bk}${isM()?`<span class="tt ell" aria-hidden="true">${title}</span>`:`<h1 class="ell">${title}</h1>`}<span class="sp"></span>${actions}</div>`;
+const big=t=>isM()?`<h1 class="big">${t}</h1>`:'';
+const two=(t,s,e)=>`<span class="w"><span class="t">${t}</span>${s?`<span class="s ${e?'e':''}">${s}</span>`:''}</span>`;
+const srcName=x=>x.source.replace(/^(subs|rules)\//,'');
+const errOf=n=>((S&&S.errors)||[]).find(x=>x.source==n);
+const link=(...p)=>'#'+p.map(enc).join('/');
+async function pick(g,n){const old=[g.now,g.fixed];if(n?n==g.now&&(g.fixed||!isAuto(g)):!g.fixed)return;
+ if(n){g.now=n;if(isAuto(g))g.fixed=n}else g.fixed=null;refresh();
+ try{await api('/proxies/'+enc(g.name),n?{method:'PUT',body:{name:n}}:{method:'DELETE'});await loadStatus();toast(n?`${label(g.name)} → ${label(n)}`:`${label(g.name)}: сервер выбирается сам`)}catch(e){[g.now,g.fixed]=old;fail(e)}refresh()}
+async function pingAll(names,job){const l=[...new Set(names)],mine=new Set;if(job)job.n=l.length||1;
+ try{await Promise.all([0,1,2,3].map(async()=>{for(;;){const x=job&&job.stop?null:l.shift();if(!x)return;TEST.add(x);mine.add(x);refresh();let d=0;
+  try{d=(await api(`/proxies/${enc(x)}/delay?timeout=5000`)).delay||0}catch(e){if(e instanceof Auth||e instanceof TypeError){l.length=0;throw e}}
+  TEST.delete(x);mine.delete(x);const p=PX[x];p&&(p.history=[...(p.history||[]),{delay:d}]);if(job){job.done++;ring()}refresh()}}))}finally{mine.forEach(x=>TEST.delete(x))}await loadState(true);refresh()}
+let PING=null;
+const RING=(()=>{let d='';for(let i=0;i<180;i++){const a=i/90*Math.PI,r=20+1.4*Math.sin(9*a);d+=(i?'L':'M')+(24+r*Math.sin(a)).toFixed(2)+' '+(24-r*Math.cos(a)).toFixed(2)}
+ return`<svg class="ring" viewBox="0 0 48 48" aria-hidden="true"><path class="tr" pathLength="100" d="M24 4a20 20 0 0 1 0 40a20 20 0 0 1 0-40Z"/><g><path class="wv" pathLength="100" d="${d}Z"/></g><rect x="17.5" y="17.5" width="13" height="13" rx="3"/></svg>`})();
+const pingB=()=>`<button class="ib sl ping" data-ping>${ic('bolt')}${RING}</button>`;
+function ring(){const p=PING?Math.max(.5,PING.done/PING.n*100):.5,t=Math.max(0,88-p);$$('[data-ping]').forEach(b=>{b.classList.toggle('run',!!PING);b.title=PING?'Остановить проверку':'Проверить пинг';b.setAttribute('aria-label',b.title);
+ if(PING){const w=b.querySelector('.wv').style,r=b.querySelector('.tr').style;w.strokeDasharray=`${p} ${100-p}`;r.strokeDasharray=`${t} ${100-t}`;r.strokeDashoffset=-(p+6);r.opacity=t?'':0}})}
+async function pingTap(names){if(PING){PING.stop=true;PING=null;TEST.clear();ring();refresh();return}const job=PING={n:1,done:0};ring();try{await pingAll(names,job)}catch(e){job.stop||fail(e)}finally{if(PING==job){PING=null;ring()}}}
+
+const isRest=r=>r.type=='MATCH'||r.type=='FINAL';
+const KINDS=['list','site','net','port'],KICON={list:'list',site:'globe',net:'net',port:'port'};
+const kindOf=r=>/^(RULE-SET|GEOSITE)$/.test(r.type)?'list':/^DOMAIN/.test(r.type)?'site':/IP|GEO/.test(r.type)?'net':'port';
+let ruleSrc=null,ruleList=[];
+const allRules=()=>{const r=(CFG&&CFG.rules)||[];if(r!==ruleSrc){ruleSrc=r;ruleList=r.map(parseRule)}return ruleList};
+const rulesOf=n=>allRules().filter(r=>r.target==n&&!isRest(r)).sort((a,b)=>KINDS.indexOf(kindOf(a))-KINDS.indexOf(kindOf(b))||a.i-b.i);
+const ruleShort=r=>r.type=='DST-PORT'?`порт ${r.arg}`:r.type=='GEOIP'?`страна ${r.arg}`:r.type=='DOMAIN-KEYWORD'?`*${r.arg}*`:ruleTitle(r).replace(/\/32$/,'');
+const listErr=r=>r.type=='RULE-SET'&&(errOf('rules/'+r.arg)||LISTS[r.arg]&&LISTS[r.arg].updatedAgoSeconds==null);
+const retarget=(r,t)=>r.raw.replace(new RegExp('(,\\s*)'+reEsc(r.target)+'(\\s*(?:,\\s*(?:no-resolve|src)\\s*)?)$','i'),(_,a,b)=>a+t+b);
+function hostOf(v){let h=v.trim().replace(/^[a-z]+:\/\//i,'').replace(/^(\*\.|\+\.|\.)/,'').split(/[\/?#]/)[0].replace(/^.*@/,'');if(!/^\[|:.*:/.test(h))h=h.replace(/:\d+$/,'');return h.toLowerCase()}
+const isListUrl=v=>/^https?:\/\/.+\.(mrs|ya?ml|txt|list|lst)(\?.*)?$/i.test(v.trim());
+const tidy=v=>isListUrl(v)||/\//.test(v)&&!/^https?:/i.test(v)?v:hostOf(v);
+function putRule(next,v,target){const r=ruleFrom(tidy(v),target);if(!r)throw new Error(`Не похоже на сайт, IP или список: ${v}`);const me=parseRule(r.rule);
+ if(r.provider){next.ruleProviders=next.ruleProviders||{};next.ruleProviders[r.provider[0]]=r.provider[1]}
+ next.rules=[r.rule,...(next.rules||[]).filter(x=>{const y=parseRule(x);return!(y.arg.toLowerCase()==me.arg.toLowerCase()&&(y.type==me.type||(/^DOMAIN(-SUFFIX)?$/.test(y.type)&&/^DOMAIN(-SUFFIX)?$/.test(me.type))))})];return me}
+function cutRules(next,test){const gone=(next.rules||[]).map(parseRule).filter(test);next.rules=(next.rules||[]).filter((x,i)=>!test(parseRule(x,i)));
+ for(const r of gone)if(r.type=='RULE-SET'&&next.ruleProviders&&!next.rules.some(x=>{const y=parseRule(x);return y.type=='RULE-SET'&&y.arg==r.arg}))delete next.ruleProviders[r.arg]}
+const words=v=>v.split(/[\s,;]+/).filter(Boolean);
+const brief=l=>{const s=l.slice(0,2).map(ruleShort).join(', ');return l.length>2?`${s} и ещё ${l.length-2}`:s};
+
+let openMore=false,openAll=new Set(),adding=false;
+function routeNames(){const u=new Set(allRules().filter(r=>!isRest(r)).map(r=>r.target)),o=S?S.groups.map(g=>g.name):[];return[o.filter(n=>u.has(n)),o.filter(n=>!u.has(n))]}
+const pickRoute=a=>a=='*'||a=='DIRECT'||a=='REJECT'||a&&groupOf(a)?a:isOne()?null:routeNames()[0][0]||'*';
+const whereHtml=n=>{const g=groupOf(n);return!g?'':g.type=='LoadBalance'?`Поровну на ${g.all.length} ${plural(g.all.length,'сервер','сервера','серверов')}`:esc(label(leafOf(g.now)))};
+const goes=n=>{const g=groupOf(n);return!g?'':isLB(n)?whereHtml(n):flag(leafOf(n),'xs')+' '+whereHtml(n)};
+const pingOf=n=>{const g=groupOf(n),l=g&&leafOf(g.now);return!g||isLB(n)||l=='DIRECT'?'':png(l)};
+function routeRow(n,sel){const g=groupOf(n),l=rulesOf(n),bad=l.some(listErr);
+ return`<a class="r sl ${n==sel?'on':''}" data-key="${esc(n)}" href="${link('routes',n)}">${box(iconOf(n),n=='DIRECT'?'k':n=='REJECT'?'e':'')}${two(esc(label(n)),bad?'Список не обновился':g?goes(n):esc(brief(l))||'Пусто',bad)}${pingOf(n)}</a>`}
+function restHtml(sel){const r=allRules().find(isRest),t=r?r.target:'DIRECT',g=groupOf(t);
+ return`<a class="r sl ${sel=='*'?'on':''}" data-key="*" href="#routes/*">${box('globe')}${two('Всё остальное',(g&&!isLB(t)?flag(leafOf(t),'xs')+' ':'')+esc(label(t)))}${pingOf(t)}</a>`}
+function listHtml(sel){const[a,b]=routeNames(),rows=l=>l.map(n=>routeRow(n,sel)).join('');
+ return`<div class="grp">${restHtml(sel)}</div>${a.length?`<div class="grp">${rows(a)}</div>`:''}<div class="grp">${rows(['DIRECT','REJECT'])}</div>${b.length?openMore?`<div class="hd">Без сайтов</div><div class="grp">${rows(b)}</div>`:`<div class="grp"><button class="r sl" data-more>${box('routes')}${two('Без сайтов',`${b.length} ${plural(b.length,'маршрут','маршрута','маршрутов')}`)}${ic('chevron_right')}</button></div>`:''}`;}
+function noteHtml(){if(S&&!S.ok)return`<a class="note sl" href="#log">${ic('info')}<span class="sp">${S.reason=='starting'?'Запускается':'Серверы не отвечают'}</span>${ic('chevron_right')}</a>`;return''}
+const ruleRow=r=>{const e=listErr(r),t=esc(ruleShort(r));return`<div class="r" data-key="${r.i}"><button class="rb" data-i="${r.i}">${box(e?'info':/^SRC-IP/.test(r.type)?'device':KICON[kindOf(r)],e?'e':'')}${two(t,e?'Не обновился':esc(ruleSub(r)).replace(/^./,x=>x.toUpperCase()),e)}</button><button class="ib sl x" data-cut="${r.i}" aria-label="Удалить ${t}">${ic('close')}</button></div>`};
+function whatHtml(n){const l=rulesOf(n),max=openAll.has(n)||l.length<6?1e9:groupOf(n)?4:12;
+ return`<div class="hd">Что</div><div class="grp">${l.slice(0,max).map(ruleRow).join('')}${l.length>max?`<button class="r sl" data-key="*all" data-all>${box('list')}<span class="t">Ещё ${l.length-max}</span></button>`:''}${adding?`<form id="af" class="r add" data-key="*add">${box('add','p')}<input placeholder="Сайт, IP или список" aria-label="Сайт, IP или ссылка на список" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"><button class="ib sl x" aria-label="Добавить">${ic('check')}</button></form>`:`<button class="r add sl" data-key="*plus" data-add>${box('add','p')}<span class="t">Добавить</span></button>`}</div>`}
+function memberRow(g,n){const lb=g.type=='LoadBalance',on=!lb&&n==g.now&&(!isAuto(g)||!!g.fixed),sub=isServer(n)?typeOf(n):n=='DIRECT'?'':groupOf(n)?whereHtml(n):'',tag=lb?'div':'button';
+ return`<${tag} class="r ${lb?'':'sl'} ${on?'on':''}" data-key="${esc(n)}" ${lb?'':`data-n="${esc(n)}" aria-pressed="${on}"`}>${lead(n)}${two(esc(label(n)),sub)}${leafOf(n)=='DIRECT'||isLB(n)?'':png(leafOf(n))}</${tag}>`}
+function whereList(g){return`<div class="hd">Куда</div><div class="grp pick">${isAuto(g)&&g.all.length>1?`<button class="r sl ${g.fixed?'':'on'}" data-key="*auto" data-n="" aria-pressed="${!g.fixed}">${box('auto')}${two(g.type=='Fallback'?'Первый рабочий':'Самый быстрый',g.fixed?'':`Сейчас ${esc(label(leafOf(g.now)))}`)}</button>`:''}${g.all.map(n=>memberRow(g,n)).join('')}</div>`}
+function restBody(){const r=allRules().find(isRest),cur=r?r.target:'DIRECT';return`<div class="grp pick">${['DIRECT','REJECT',...S.groups.map(g=>g.name)].map(n=>`<button class="r sl ${n==cur?'on':''}" data-key="${esc(n)}" data-rest="${esc(n)}" aria-pressed="${n==cur}">${lead(n)}${two(esc(label(n)),whereHtml(n))}</button>`).join('')}</div>`}
+function routeHtml(n){if(!n)return'';const g=groupOf(n);
+ return bar(n=='*'?'Всё остальное':esc(label(n)),g?ib('edit','Изменить','data-edit'):'',back('#routes'))+`<div class="scroll" data-key="r:${esc(n)}" data-k="r:${esc(n)}">${big(n=='*'?'Всё остальное':esc(label(n)))}<div class="w7">${n=='*'?restBody():whatHtml(n)+(g?whereList(g):'')}</div></div>`}
+const bytes=b=>{const g=b/1e9;return g>=1000?num(g/1000,1)+' ТБ':g>=1?num(g,g>=100?0:1)+' ГБ':num(b/1e6,0)+' МБ'};
+const factsHtml=()=>{const c=S.connections.tcp+S.connections.udp;return`<span>${ic('down')}${bytes(S.traffic.down)}</span><span>${ic('up')}${bytes(S.traffic.up)}</span><span>${c} ${plural(c,'соединение','соединения','соединений')}</span>`};
+const upHtml=s=>{const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return(d?[[d,'д'],[h,'ч']]:h?[[h,'ч'],[m,'мин']]:m?[[m,'мин']]:[[Math.floor(s),'с']]).map(x=>`${x[0]}<i>${x[1]}</i>`).join('')};
+function speedSheet(){sheet('Скорость',`<div class="hero"><svg id="chart" role="img" aria-label="Скорость за последнюю минуту" preserveAspectRatio="none"></svg><div class="nums"><span>${ic('down')}<b data-sd></b></span><span>${ic('up')}<b data-su></b></span><span>Мбит/с</span></div><div class="facts">${factsHtml()}</div></div>`,`<span class="sp"></span><button class="btn tx sl" data-x>Закрыть</button>`);showSpeed()}
+function setList(sel){const row=(i,t,attr,sub)=>`<button class="r sl" ${attr}>${box(i)}<span class="w"><span class="t">${t}</span>${sub?`<span class="s" id="${sub}"></span>`:''}</span></button>`,go=(v,i,t,sub)=>`<a class="r sl ${sel==v?'on':''}" href="#${v}" data-go="${v}">${box(i)}<span class="w"><span class="t">${t}</span>${sub?`<span class="s" id="${sub}"></span>`:''}</span></a>`;
+ return`<section class="pane">${bar('Настройки')}<div class="scroll" data-k="set">${big('Настройки')}<div class="grp">${go('log','log','Журнал','x-l')}${go('config','code','Конфиг текстом')}</div>
+  <div class="grp">${row('refresh','Обновить подписки и списки','data-up','x-u')}${row('download','Скачать копию настроек','id="bk"')}${row('upload','Загрузить настройки из файла','id="rs"')}</div>
+  <div class="grp"><div class="r">${box('info')}<span class="w"><span class="t">ryNet ${esc(S.version)}</span><span class="s" id="x-r"></span></span></div>${KEY?row('key','Сменить пароль','id="pw"')+row('exit','Выйти','id="out"'):''}</div>
+  <input type="file" id="file" accept=".json,.yaml,.yml,application/json,text/yaml" hidden></div></section>`}
+function setPatch(){const e=S.errors||[],a=Math.max(0,...[...Object.values(SUBS),...Object.values(LISTS)].map(x=>x.updatedAgoSeconds||0));patch('#x-u',e.length?`<span style="color:var(--err)">Не обновилось: ${esc(e.map(srcName).join(', '))}</span>`:a?ago(a).replace(/^./,x=>x.toUpperCase()):'');
+ const l=[...LOGS].reverse().find(x=>x.level=='error');patch('#x-l',l?humLog(l.text)[0]:'');
+ patch('#x-r',`${Math.round(S.memory/1048576)} МБ${cpuPct==null?'':` · процессор ${Math.round(cpuPct)} %`}`)}
+function passSheet(){sheet('Новый пароль',`<label class="field" id="pf">${ic('key')}<input id="np" autocomplete="new-password" autocapitalize="off" spellcheck="false" placeholder="От 8 символов"></label>`,`<span class="sp"></span>${X}<button class="btn sl" data-ok>Сменить</button>`,box=>{const i=box.querySelector('#np'),b=box.querySelector('[data-ok]');setTimeout(()=>i.focus(),60);
+  b.onclick=()=>{const v=i.value.trim();if([...v].length<8)return shake(box.querySelector('#pf'));busy(b,async()=>{const next=clone(CFG);next.api={...next.api,secret:v};await saveConfig(next,'Пароль изменён');closeSheet()})};i.onkeydown=e=>{if(e.key=='Enter'){e.preventDefault();b.click()}}})}
+function setBind(){const pw=$('#pw');pw&&(pw.onclick=passSheet);const out=$('#out');out&&(out.onclick=()=>{KEY='';store.set('rynet.key',null);live=false;store.set('rynet.last',null);login()});$('[data-up]').onclick=e=>busy(e.currentTarget,updateAll);
+ $('#bk').onclick=()=>save('rynet-router.json',CFGTEXT,'application/json');$('#rs').onclick=()=>$('#file').click();
+ $('#file').onchange=async e=>{const f=e.target.files[0];if(!f)return;const t=await f.text();e.target.value='';
+  busy(null,async()=>{let c;try{c=JSON.parse(t)}catch(x){await needYaml();const r=checkYaml(t);if(r.issues.length)throw new Error(`Строка ${r.issues[0].line+1}: ${r.issues[0].msg}`);c=r.cfg}
+   if(CFG.api)c.api=CFG.api;if(CFG.cache)c.cache=CFG.cache;await saveConfig(c,'Настройки загружены',true);fillNow()})}}
+let yamlLib=null;const needYaml=()=>yamlLib||(yamlLib=new Promise((ok,no)=>{const x=document.createElement('script');x.src='yaml.js';x.onload=ok;x.onerror=()=>{yamlLib=null;no(new Error('Failed to fetch'))};document.head.append(x)}));
+const both=()=>Promise.all([loadState(),loadLogs()]);
+const tickState=()=>performance.now()-stateAt>15000?loadState():loadStatus();
+const sortPing=()=>ib('sort','Быстрые сверху','data-sort',srvSort?'on':'')+pingB();
+const pills=()=>[['down','Загрузка'],['up','Отдача']].map(x=>`<button class="pill sl" data-speed aria-label="${x[1]}">${ic(x[0])}<span data-${x[0]}></span></button>`).join('');
+const findServer=()=>servers().length>24?`<label class="field top">${ic('search')}<input id="sq" placeholder="Страна или протокол" autocomplete="off" spellcheck="false" value="${esc(srvQ)}"></label>`:'';
+const whereRow=()=>`<div class="grp"><button class="r sl" data-find>${box('split')}<span class="w"><span class="t">Куда идёт трафик</span></span>${ic('chevron_right')}</button></div>`;
+const V={
+home:{need:()=>loadState(),ready:()=>S&&CFG&&(live||Object.keys(PX).length),
+ html(){return isM()?`<div class="page home"><section class="pane">${bar('<span id="up2"></span>',sortPing())}<div class="scroll" data-k="home"><h1 class="big up" id="up"></h1><div class="duo">${pills()}</div><div id="nt"></div>${whereRow()}<div class="hd" id="sh">Серверы</div><div class="chips top" id="sc"></div>${findServer()}<div id="sl"></div></div></section></div>`
+  :`<div class="page home"><section class="stage"><canvas class="dots"></canvas><div class="up" id="up" role="img"></div><div class="ctl"><div id="nt"></div><div class="duo">${pills()}</div>${whereRow()}</div></section>
+  <section class="pane side">${bar('Серверы',sortPing())}<div class="scroll" data-k="srv">${big('Серверы')}<div class="chips top" id="sc"></div>${findServer()}<div id="sl"></div></div></section></div>`},
+ patch(){patch('#nt',noteHtml());patch('#up',upHtml(S.uptime));$('#up').setAttribute('aria-label','Аптайм '+uptime(S.uptime));patch('#sc',subChips());$('#sc').hidden=!$('#sc').innerHTML;patch('#sl',serversBody());
+  if(isM()){patch('#up2',uptime(S.uptime));$('#sh').hidden=$('#sc').hidden}showSpeed()},
+ bind(){$('[data-find]').onclick=openTraffic;$$('[data-speed]').forEach(b=>b.onclick=speedSheet);
+  $('[data-sort]').onclick=e=>{srvSort=!srvSort;e.currentTarget.classList.toggle('on',srvSort);refresh()};
+  const q=$('#sq');q&&(q.oninput=()=>{srvQ=q.value;refresh()});
+  $('#sc').onclick=e=>{const c=e.target.closest('button');if(!c)return;if(c.dataset.add!==undefined)return subSheet(null);const n=c.dataset.sub;if(n==srvSub||subNames().length<2)subSheet(n);else{srvSub=n;refresh()}};
+  $('#sl').onclick=e=>{const c=e.target.closest('[data-add],[data-s]');c&&(c.dataset.s?serverSheet(c.dataset.s):subSheet(null))};
+  $('[data-ping]').onclick=()=>pingTap(shownServers())},
+ tick:tickState},
+traffic:{tab:'home',sub:a=>!!a,need:()=>Promise.all([loadState(),loadFlows()]),ready:()=>S&&CFG&&flows&&live,
+ html:()=>`<div class="page two"><section class="pane">${bar('Куда идёт трафик','',back('#home',true))}<div class="scroll" data-k="traffic">${big('Куда идёт трафик')}<label class="field ask">${ic('search')}<input id="om" placeholder="Сайт, IP или ссылка на список" value="${esc(typed)}" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" inputmode="url"><span id="ol"></span></label><div id="tl"></div></div></section><section class="pane det" id="td"></section></div>`,
+ patch(a){const h=looking();if(h!=asked)queueMicrotask(()=>looking()!=asked&&ask(looking(),V.traffic.show));const mine=ans&&(ans.value==h||ans.value==hostOf(h));
+  patch('#tl',isM()&&typed?mine?answerHtml():'':flowsHtml(isM()?null:h));patch('#ol',asking&&typed?LD:'');
+  patch('#td',isM()&&!a||!h?'':bar(esc(h),'',back('#traffic'))+`<div class="scroll" data-key="t:${esc(h)}">${big(esc(h))}<div class="w7">${mine?answerHtml():asking?`<div class="empty">${LD}</div>`:''}</div></div>`)},
+ show:()=>cur=='traffic'&&refresh(),
+ bind(){const om=$('#om');let k=0;om.oninput=()=>{clearTimeout(k);k=setTimeout(()=>{typed=om.value;refresh()},150)};om.onkeydown=e=>{if(e.key=='Enter'){e.preventDefault();isM()&&om.blur()}};
+  $('#tl').onclick=$('#td').onclick=e=>{if(e.target.closest('[data-more]')){flowMax=1e9;return refresh()}const c=e.target.closest('[data-to]');if(c)return sendTo(c,V.traffic.show);if(e.target.closest('a.r')&&typed){typed='';om.value=''}}},
+ tick:()=>Promise.all([tickState(),loadFlows()])},
+routes:{need:()=>loadState(),ready:()=>S&&CFG&&(live||Object.keys(PX).length),sub:a=>a=='*'||a=='DIRECT'||a=='REJECT'||!!(a&&groupOf(a)),
+ html(){return`<div class="page two"><section class="pane">${bar('Маршруты',pingB()+`<button class="btn sl" data-new title="Новый маршрут" aria-label="Новый маршрут">${ic('add')}<span>Маршрут</span></button>`)}
+  <div class="scroll" data-k="routes">${big('Маршруты')}<div id="rl"></div></div></section>
+  <section class="pane det" id="rd"></section></div>`},
+ patch(a){const n=pickRoute(a);patch('#rl',listHtml(n));patch('#rd',routeHtml(n))},
+ bind(){$('[data-new]').onclick=newSheet;
+  $('[data-ping]').onclick=()=>pingTap(S.groups.flatMap(q=>q.all).filter(isServer));
+  $('#rl').onclick=e=>{if(e.target.closest('[data-more]')){openMore=true;refresh()}};
+  const d=$('#rd');d.onclick=e=>{const c=e.target.closest('[data-n],[data-i],[data-cut],[data-add],[data-all],[data-rest],[data-edit]');if(!c)return;const n=pickRoute(arg()),g=groupOf(n),x=c.dataset;
+   if(x.edit!==undefined)return editSheet(n);if(x.all!==undefined){openAll.add(n);return refresh()}
+   if(x.add!==undefined){adding=true;refresh();return $('#af input').focus()}
+   if(x.n!==undefined)return g&&pick(g,x.n||null);if(x.i)return ruleSheet(+x.i);
+   const next=clone(CFG);if(x.cut){const r=parseRule(CFG.rules[+x.cut],+x.cut);cutRules(next,y=>y.i==r.i);commit(next,`${ruleShort(r)} удалён`)}
+   if(x.rest){next.rules=(next.rules||[]).filter(r=>!isRest(parseRule(r)));next.rules.push(`MATCH,${x.rest}`);commit(next,`Всё остальное → ${label(x.rest)}`)}};
+  d.onsubmit=e=>{e.preventDefault();const i=e.target.querySelector('input'),l=words(i.value),n=pickRoute(arg());if(!l.length||l.some(v=>!ruleFrom(tidy(v),n)))return shake(e.target.querySelector('.field')||e.target);
+   const next=clone(CFG);let me;for(const v of l)me=putRule(next,v,n);i.value='';i.blur();adding=false;commit(next,l.length>1?`Добавлено: ${l.length}`:`${ruleShort(me)} → ${label(n)}`)};
+  d.addEventListener('focusout',e=>{if(adding&&e.target.matches('#af input')&&!e.target.value&&!(e.relatedTarget&&e.relatedTarget.closest('#af')))setTimeout(()=>{const i=$('#af input');if(i&&!i.value&&document.activeElement!=i){adding=false;refresh()}},150)});
+  d.onkeydown=e=>{if(e.key=='Escape'&&adding){adding=false;e.target.value='';e.target.blur();refresh()}}},
+ leave(){adding=false},
+ tick:tickState},
+settings:{need(){needYaml().catch(()=>{});return both()},ready:()=>CFG&&S&&live,html:()=>`<div class="page two">${setList()}</div>`,patch:setPatch,bind:setBind,tick:()=>Promise.all([loadStatus(),loadLogs()])},
+log:{tab:'settings',sub:()=>true,need:both,ready:()=>LOGS.length&&CFG&&S&&live,
+ html(){return`<div class="page two">${setList('log')}<section class="pane det">${bar('Журнал',ib('info','Только важное','data-imp',logf=='all'?'':'on'),back('#settings'))}<div class="scroll log" data-k="log">${big('Журнал')}<div class="w7" id="ll"></div></div></section></div>`},
+ patch(){setPatch();patch('#ll',logBody())},
+ bind(){setBind();$('[data-imp]').onclick=e=>{logf=logf=='all'?'warn':'all';e.currentTarget.classList.toggle('on',logf!='all');refresh()}},
+ tick:()=>Promise.all([loadStatus(),loadLogs()])},
+config:{tab:'settings',sub:()=>true,need:()=>Promise.all([both(),needYaml()]),ready:()=>CFG&&S&&live&&window.jsyaml,
+ html(){if(yamlText==null)yamlText=dumpYaml(CFG);
+ return`<div class="page two">${setList('config')}<section class="pane det fold">${bar('Конфиг текстом',ib('download','Скачать','id="dl"')+ib('check','Проверить','id="chk"'),back('#settings'))}
+  <div class="ed"><div class="body" id="eb"><div class="in"><div class="gut" id="gut"></div><div class="code"><pre id="hl"></pre><textarea id="ta" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="config.yaml"></textarea></div></div></div><div class="foot" id="foot"></div></div></section></div>`},
+ patch:setPatch,bind(){setBind();issues=[];bindText();dirty()},leave(){yamlText=null;yamlDirty=false;dirty(false)}}
+};
+const save=(name,text,type)=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+async function updateAll(){const r=await api('/update',{method:'POST'});await loadState(true);const n=(r.errors||[]).length;toast(n?`Не обновилось: ${n}`:r.changed?'Обновлено':'Уже свежее',!!n);refresh()}
+
+const dlg=$('#sheet');
+function sheet(title,body,actions,bind,pic=''){dlg.innerHTML=`<h2>${pic}<span class="ell">${esc(title)}</span></h2><div class="sb">${body}</div><div class="act">${actions}</div>`;dlg.querySelectorAll('[data-x]').forEach(b=>b.onclick=closeSheet);bind&&bind(dlg);if(!dlg.open)dlg.showModal()}
+function closeSheet(){dlg.open&&dlg.close()}
+dlg.addEventListener('click',e=>{if(e.target==dlg)closeSheet()});
+const X='<button class="btn tx sl" data-x>Отмена</button>';
+
+let srvSub=null,srvSort=false,srvQ='';
+const subNames=()=>Object.keys((CFG&&CFG.subscriptions)||{});
+function subTitle(n){let host='';try{host=new URL(CFG.subscriptions[n].url).host}catch(e){}return/^(sub|provider|default)\d*$/i.test(n)?host||n:n}
+const subServers=n=>servers().filter(x=>PX[x].provider==n);
+function shownServers(){const all=srvSub&&subNames().includes(srvSub)?subServers(srvSub):subNames().flatMap(subServers),q=srvQ.trim().toLowerCase();
+ const l=[...new Set(all)].filter(n=>!q||(n+' '+typeOf(n)).toLowerCase().includes(q));return srvSort?l.sort((a,b)=>(delayOf(a)??1e9)-(delayOf(b)??1e9)):l}
+function subChips(){const s=subNames(),many=s.length>1;if(!s.length)return'';const chip=(k,on,e,t,more)=>`<button class="chip sub sl ${on?'on':''} ${e?'e':''}" data-key="${esc(k)}" ${more}>${e?ic('info'):''}<span>${esc(t)}</span>${k=='*all'?'':ic('chevron_right')}</button>`;
+ return(many?chip('*all',!srvSub,false,'Все','data-sub=""'):'')+s.map(n=>chip(n,!many||n==srvSub,errOf('subs/'+n),subTitle(n),`data-sub="${esc(n)}"`)).join('')+`<button class="chip sub plus sl" data-key="*plus" data-add>${ic('add')}<span>Добавить</span></button>`}
+const noSubs=()=>`<div class="empty"><p style="margin-bottom:16px">Серверов пока нет</p><button class="btn sl" data-add>${ic('add')}Добавить подписку</button></div>`;
+function serversBody(){const l=shownServers();if(!subNames().length&&!servers().length)return noSubs();if(!l.length)return'<div class="empty">Ничего не нашлось</div>';
+ const kinds=new Map();for(const n of l){const k=srvSort?'':(n.match(/\s*\[([^\]]+)\]\s*$/)||[])[1]||'';kinds.has(k)||kinds.set(k,[]);kinds.get(k).push(n)}
+ return[...kinds].map(([k,x])=>`${k?`<div class="hd">${esc(k)}</div>`:''}<div class="grp">${x.map(n=>`<button class="r sl" data-key="${esc(n)}" data-s="${esc(n)}">${lead(n)}${two(esc(k?label(n).replace(/\s*\[[^\]]+\]\s*$/,''):label(n)),esc(typeOf(n)))}${png(n)}</button>`).join('')}</div>`).join('')}
+function serverSheet(n){const body=()=>{const h=((PX[n]||{}).history||[]).slice(-16).map(x=>x.delay),max=Math.max(80,...h),gs=S.groups.filter(g=>g.type!='LoadBalance'&&leafOf(g.name)==n);
+  return`<div>${pingHtml(delayOf(n))||'<span class="kv">Не проверен</span>'}</div>${h.length>1?`<div class="spark" role="img" aria-label="Последние проверки пинга">${h.map(d=>`<i class="${d>0?'':'b'}" style="height:${d>0?Math.max(8,d/max*100):100}%" title="${d>0?d+' мс':'не ответил'}"></i>`).join('')}</div>`:''}${gs.length?`<div><div class="hd">Маршруты через него</div><div class="chips">${gs.map(g=>`<a class="chip sl" href="${link('routes',g.name)}"><span>${esc(label(g.name))}</span></a>`).join('')}</div></div>`:''}`};
+ sheet(label(n),body(),`<span class="sp"></span><button class="btn tx sl" data-x>Закрыть</button><button class="btn sl" data-ok>Проверить пинг</button>`,box=>{box.querySelector('[data-ok]').onclick=e=>busy(e.currentTarget,async()=>{await pingAll([n]);box.querySelector('.sb').innerHTML=body()})},lead(n))}
+function subSheet(n){if(n===''||n===undefined)return;
+ if(n===null)return sheet('Подписка',`<label class="field" id="uf">${ic('link')}<input id="url" type="url" placeholder="Ссылка" autocomplete="off" spellcheck="false"></label>`,`<span class="sp"></span>${X}<button class="btn sl" data-ok>Добавить</button>`,box=>{const u=box.querySelector('#url');setTimeout(()=>u.focus(),60);
+  const ok=()=>{let url;const v=u.value.trim();try{url=new URL(v);if(!/^https?:$/.test(url.protocol))throw 0}catch(e){shake(box.querySelector('#uf'));return}
+   busy(box.querySelector('[data-ok]'),async()=>{const next=clone(CFG);next.subscriptions=next.subscriptions||{};let name=url.host.replace(/^www\./,''),k=2;const base=name;while(next.subscriptions[name])name=`${base}-${k++}`;
+    next.subscriptions[name]={url:v,interval:21600};for(const g of next.groups||[])if(Array.isArray(g.use)&&g.use.length&&!g.use.includes(name))g.use.push(name);
+    if(!(next.groups||[]).length){next.groups=[{name:'VPN',type:'url-test',use:[name],url:TEST_URL,interval:300}];if((next.rules||[]).join()=='MATCH,DIRECT')next.rules=['MATCH,VPN']}
+    await saveConfig(next,'Подписка добавлена',true);closeSheet();refresh()})};
+  box.querySelector('[data-ok]').onclick=ok;u.onkeydown=e=>{if(e.key=='Enter'){e.preventDefault();ok()}}});
+ const p=SUBS[n]||{},c=subServers(n).length,e=errOf('subs/'+n);
+ sheet(subTitle(n),`<div class="kv">${c} ${plural(c,'сервер','сервера','серверов')} · ${e?`<span style="color:var(--err)">${esc(hum(e.error))}</span>`:`обновлена ${ago(p.updatedAgoSeconds)}`}</div>`,`<button class="btn e sl" data-del>Удалить</button><span class="sp"></span><button class="btn tx sl" data-x>Закрыть</button><button class="btn sl" data-ok>Обновить</button>`,box=>{
+  box.querySelector('[data-ok]').onclick=ev=>busy(ev.currentTarget,async()=>{await updateAll();closeSheet()});
+  box.querySelector('[data-del]').onclick=ev=>busy(ev.currentTarget,async()=>{const next=clone(CFG);delete next.subscriptions[n];for(const g of next.groups||[])if(Array.isArray(g.use)){g.use=g.use.filter(x=>x!=n);if(!g.use.length){delete g.use;delete g.filter}}
+   await saveConfig(next,'Подписка удалена',true);srvSub=null;closeSheet();refresh()})})}
+
+const targetChips=cur=>`<div class="chips">${['DIRECT','REJECT',...routeNames().flat()].map(n=>`<button class="chip sl ${n==cur?'on':''}" data-key="${esc(n)}" data-to="${esc(n)}">${n==cur?ic('check'):''}<span>${esc(label(n))}</span></button>`).join('')}</div>`;
+const tone=n=>n=='DIRECT'?'k':n=='REJECT'?'e':'';
+const SHARED=/(^|\.)(cloudfront\.net|amazonaws\.com|akamai[a-z]*\.net|edgesuite\.net|edgekey\.net|fastly\.net|fastlylb\.net|azureedge\.net|windows\.net|cdn77\.org|b-cdn\.net|github\.io|workers\.dev|pages\.dev|r2\.dev)$/;
+const isIp=h=>/^\d+(\.\d+){3}$|:/.test(h);
+function siteOf(h){h=h.replace(/\.$/,'').replace(/^www\./,'');if(isIp(h)||SHARED.test(h))return h;const p=h.split('.');return p.slice(p.length>2&&p[p.length-1].length==2&&/^(com?|org|net|gov|edu|ac)$/.test(p[p.length-2])?-3:-2).join('.')}
+const SITES=[[/(^|\.)(youtube(-nocookie)?\.com|youtu\.be|googlevideo\.com|ytimg\.com|ggpht\.com)$/,'youtube'],[/(^|\.)(telegram\.(org|me)|t\.me|telesco\.pe)$/,'telegram'],[/(^|\.)discord(app)?\.(com|net|gg|media)$/,'discord'],[/(^|\.)(claude\.ai|claude\.com|anthropic\.com)$/,'claude'],[/(^|\.)(openai\.com|chatgpt\.com|oaistatic\.com|oaiusercontent\.com)$/,'chatgpt'],[/(^|\.)(github(usercontent|assets)?\.(com|io))$/,'github'],[/(^|\.)(instagram\.com|cdninstagram\.com)$/,'instagram'],[/(^|\.)(netflix\.com|nflx[a-z]*\.(com|net))$/,'netflix'],[/(^|\.)notion\.(so|com|site)$/,'notion'],[/(^|\.)(spotify\.com|scdn\.co|spotifycdn\.com)$/,'spotify'],[/(^|\.)(steam[a-z]*\.(com|net))$/,'steam'],[/(^|\.)(tiktok[a-z-]*\.com|byteoversea\.com|ibyteimg\.com)$/,'tiktok'],[/(^|\.)(twitch\.tv|ttvnw\.net|jtvnw\.net)$/,'twitch'],[/(^|\.)(whatsapp\.(com|net))$/,'whatsapp'],[/(^|\.)(twitter\.com|x\.com|twimg\.com)$/,'twitter'],[/(^|\.)(perplexity\.ai)$/,'perplexity'],[/(^|\.)(kinopoisk\.ru)$/,'kinopoisk'],[/(^|\.)(epicgames\.(com|dev)|fortnite\.com|playstation\.(com|net)|xboxlive\.com|roblox\.com|ea\.com)$/,'gamepad']];
+const siteIcon=h=>(SITES.find(x=>x[0].test(h))||[])[1]||(isIp(h)?'net':'globe');
+let flows=null,sent=new Map(),typed='',first='';
+async function loadFlows(){const r=(await api('/flows')).flows,by=new Map();
+ for(const f of r){const k=siteOf(f.host),way=f.to=='direct'?'DIRECT':f.to=='block'?'REJECT':f.group||f.server||'',x=by.get(k)||{host:k,top:f.host,most:-1,bytes:0,ago:1e9,live:false,ways:new Map()};x.bytes+=f.bytes;if(f.bytes>x.most){x.most=f.bytes;x.top=f.host}x.ago=Math.min(x.ago,f.ago);x.live=x.live||f.live;
+  const w=x.ways.get(way)||{bytes:0,server:f.server};w.bytes+=f.bytes+1;x.ways.set(way,w);by.set(k,x)}
+ const next=[...by.values()].map(x=>{const w=[...x.ways].sort((a,b)=>b[1].bytes-a[1].bytes),s=sent.get(x.host),mine=s&&Date.now()-x.ago*1000<s.at;return{host:x.host,top:x.top,bytes:x.bytes,fresh:x.live||x.ago<60,to:mine?s.to:w[0][0],server:mine?null:w[0][1].server,also:mine?'':(w.find(y=>/^(DIRECT|REJECT)$/.test(y[0])!=/^(DIRECT|REJECT)$/.test(w[0][0])||y[0]!=w[0][0]&&/^(DIRECT|REJECT)$/.test(y[0]))||[''])[0]}});
+ next.sort((a,b)=>b.fresh-a.fresh||b.bytes-a.bytes);
+ if(flows){
+  const at=new Map(flows.map((f,i)=>[f.host,i])),ahead=(a,b)=>a.fresh!=b.fresh?a.fresh:a.bytes>b.bytes*1.2;next.sort((a,b)=>(at.get(a.host)??1e9)-(at.get(b.host)??1e9));
+  for(let i=1;i<next.length;i++)for(let k=i;k&&ahead(next[k],next[k-1]);k--)[next[k],next[k-1]]=[next[k-1],next[k]]}
+ flows=next}
+function destHtml(to,server){if(to=='DIRECT'||to=='REJECT')return`<span class="dest ${tone(to)}">${label(to)}</span>`;const l=server||(groupOf(to)&&!isLB(to)?leafOf(to):'');return`<span class="dest p">${l&&!isLB(to)?flag(l,'xs')+`<span class="ell">${esc(label(l))}</span>`:`<span class="ell">${esc(to?label(to):'VPN')}</span>`}</span>`}
+const size=b=>b>=1e6?bytes(b):b>=1024?`${Math.round(b/1024)} КБ`:'';
+function flowRow(f,sel){const also=f.also=='REJECT'?'часть заблокирована':f.also=='DIRECT'?'часть напрямую':f.also?'часть через VPN':'';
+ return`<a class="r sl ${f.host==sel?'on':''}" data-key="${esc(f.host)}" href="${link('traffic',f.host)}">${box(siteIcon(f.host))}${two(esc(f.host),[size(f.bytes),also].filter(Boolean).join(' · '))}${destHtml(f.to,f.server)}</a>`}
+let flowMax=60;
+function flowsHtml(sel){const q=typed.trim().toLowerCase(),l=flows.filter(f=>!q||f.host.includes(q));if(!flows.length)return'<div class="empty">Пока ничего не открывалось</div>';if(!l.length)return'';
+ return`<div class="grp">${l.slice(0,flowMax).map(f=>flowRow(f,sel)).join('')}${l.length>flowMax?`<button class="r sl" data-key="*more" data-more>${box('list')}<span class="t">Ещё ${l.length-flowMax}</span></button>`:''}</div>`}
+let ansSeq=0,ans=null,asked='',asking=false;
+async function ask(v,show){asked=v;v=v.trim();const my=++ansSeq,list=isListUrl(v),host=hostOf(v),value=v&&(list||ruleFrom(host,'DIRECT'))?list?v:host:null;if(!value){ans=null;asking=false;return show()}
+ let r=null;if(!list){asking=true;show();try{r=await api('/route?host='+enc(((flows||[]).find(f=>f.host==host)||{}).top||host))}catch(e){if(my==ansSeq){asking=false;show();fail(e)}return}if(my!=ansSeq)return}
+ asking=false;let end=r?r.kind=='direct'?'DIRECT':r.kind=='block'?'REJECT':r.server:null,to=r?r.group||end:null,rr=r&&r.rule?parseRule(r.rule):null;
+ const f=(flows||[]).find(f=>f.host==value);if(f&&f.to&&f.to!=to&&!sent.has(value)){to=f.to;end=/^(DIRECT|REJECT)$/.test(to)?to:f.server||leafOf(to);rr=null}
+ ans={value,list,end,to,why:!rr?'':isRest(rr)?'Подходит под «Всё остальное»':ruleTitle(rr)==value?'':`По правилу «${esc(ruleShort(rr))}»`};show()}
+function answerHtml(){if(!ans)return'';const{list,end,to:t,why}=ans;
+ return(list?'':`<div class="grp"><div class="r">${lead(end||t)}${two(t=='REJECT'?'Блокируется':esc(t?label(t):'VPN')+(end&&end!=t?` · ${esc(label(end))}`:''),why)}${end&&PX[end]?png(end):''}</div></div>`)+`<div class="hd">Отправить через</div><div class="grp pick">${['DIRECT','REJECT',...routeNames().flat()].map(n=>`<button class="r sl ${n==t?'on':''}" data-key="${esc(n)}" data-to="${esc(n)}" aria-pressed="${n==t}">${box(iconOf(n),tone(n))}${two(esc(label(n)),goes(n))}${pingOf(n)}</button>`).join('')}</div>`}
+async function sendTo(c,show){if(!c||!ans||c.classList.contains('on'))return;const{value,list}=ans,to=c.dataset.to,next=clone(CFG),me=putRule(next,value,to),was=sent.get(value),old=ans,f=(flows||[]).find(x=>x.host==value),fw=f&&{to:f.to,server:f.server,also:f.also};
+ const back=done=>{if(done){if(ans&&ans.value==value)ask(value,show);return}was?sent.set(value,was):sent.delete(value);const g=(flows||[]).find(x=>x.host==value);g&&fw&&Object.assign(g,fw);if(ans&&ans.value==value)ans=old;show()};
+ ans={...ans,to,end:to,why:''};sent.set(value,{to,at:Date.now()});if(f){f.to=to;f.server=null;f.also=''}show();
+ const good=await commit(next,`${ruleShort(me)} → ${label(to)}`,true,back);if(!good)return back();if(list){typed='';const i=$('#om');i&&(i.value='');asked='';ans=null;return refresh()}
+ if(ans&&ans.value==value&&ans.to==to)await ask(value,show)}
+const looking=()=>isM()?arg()||typed:typed||arg()||(first=first||(flows&&flows[0]||{}).host||'');
+function openTraffic(){typed='';first='';asked='';ans=null;flowMax=60;location.hash='#traffic'}
+function ruleSheet(i){const r=parseRule(CFG.rules[i],i);let to=r.target;const e=errOf('rules/'+r.arg);
+ sheet(ruleShort(r),`<div class="kv">${esc(ruleSub(r)).replace(/^./,x=>x.toUpperCase())}${r.type=='RULE-SET'&&e?` · <span style="color:var(--err)">${esc(hum(e.error))}</span>`:''}</div><div><div class="hd">Куда</div><div data-t>${targetChips(to)}</div></div>`,`<button class="btn e sl" data-del>Удалить</button><span class="sp"></span>${X}<button class="btn sl" data-ok disabled>Сохранить</button>`,box=>{
+  const ok=box.querySelector('[data-ok]');box.querySelector('[data-t]').onclick=e=>{const c=e.target.closest('[data-to]');if(!c)return;to=c.dataset.to;box.querySelector('[data-t]').innerHTML=targetChips(to);ok.disabled=to==r.target};
+  ok.onclick=()=>{if(CFG.rules[i]!=r.raw)return closeSheet();const next=clone(CFG);next.rules[i]=retarget(r,to);closeSheet();commit(next,`${ruleShort(r)} → ${label(to)}`)};
+  box.querySelector('[data-del]').onclick=()=>{if(CFG.rules[i]!=r.raw)return closeSheet();const next=clone(CFG);cutRules(next,y=>y.i==i);closeSheet();commit(next,`${ruleShort(r)} удалён`)}})}
+
+const TEST_URL='https://www.gstatic.com/generate_204';
+const GT2=[["url-test","Быстрый"],["fallback","По порядку"],["select","Вручную"],["load-balance","Поровну"]];
+const srvChips=on=>servers().map(n=>`<button class="chip sl ${on(n)?'on':''}" data-m="${esc(n)}">${flag(n,'xs')}<span>${esc(label(n))}</span></button>`).join('');
+function setMembers(cfg,g,mem){const sv=new Set(servers()),srv=mem.filter(n=>sv.has(n)),oth=mem.filter(n=>!sv.has(n)),all=srv.length==sv.size;
+ if(oth.length)g.proxies=oth;else delete g.proxies;delete g.filter;delete g.excludeFilter;
+ if(srv.length){if(!g.use||!g.use.length)g.use=Object.keys(cfg.subscriptions||{});if(!all)g.filter='^('+srv.map(reEsc).join('|')+')$'}else delete g.use}
+const badName=(n,others)=>!n||/[,/]/.test(n)||/^(DIRECT|REJECT|\*)$/i.test(n)||others.includes(n);
+function newSheet(){let to='',mem=new Set();const names=S.groups.map(g=>g.name);
+ const opts=()=>`<div class="chips"><button class="chip sl ${to==''&&!mem.size?'on':''}" data-to="">${ic('auto')}<span>Самый быстрый</span></button><button class="chip sl ${to=='DIRECT'?'on':''}" data-to="DIRECT">${ic('direct')}<span>Напрямую</span></button><button class="chip sl ${to=='REJECT'?'on':''}" data-to="REJECT">${ic('block')}<span>Блок</span></button>${srvChips(n=>mem.has(n))}</div>`;
+ sheet('Новый маршрут',`<label class="field" id="wf"><input id="what" placeholder="Сайт, IP или ссылка на список" autocomplete="off" autocapitalize="off" spellcheck="false"></label><label class="field" id="gf"><input id="gname" placeholder="Название" autocomplete="off" spellcheck="false"></label><div><div class="hd">Куда</div><div data-t>${opts()}</div></div>`,`<span class="sp"></span>${X}<button class="btn sl" data-ok>Создать</button>`,box=>{
+  const w=box.querySelector('#what'),nm=box.querySelector('#gname'),auto=()=>{const v=words(w.value)[0];if(!v)return'';const r=ruleFrom(tidy(v),'DIRECT');if(!r)return'';const h=parseRule(r.rule).arg.replace(/\/\d+$/,'').split('.');let n=(h.length>1?h[h.length-2]:h[0]).replace(/^./,x=>x.toUpperCase()),k=2;const b=n;while(names.includes(n))n=`${b} ${k++}`;return n};
+  setTimeout(()=>w.focus(),60);w.oninput=()=>{nm.placeholder=auto()||'Название'};
+  box.querySelector('[data-t]').onclick=e=>{const c=e.target.closest('[data-to],[data-m]');if(!c)return;if(c.dataset.m){to='';mem.has(c.dataset.m)?mem.delete(c.dataset.m):mem.add(c.dataset.m)}else{to=c.dataset.to;mem.clear()}box.querySelector('[data-t]').innerHTML=opts();box.querySelector('#gf').hidden=!!to};
+  const ok=()=>{const l=words(w.value),n=to||nm.value.trim()||auto();if(!l.length||l.some(v=>!ruleFrom(tidy(v),'DIRECT')))return shake(box.querySelector('#wf'));if(!to&&badName(n,names))return shake(box.querySelector('#gf'));if(!to&&!servers().length)return toast('Сначала добавьте подписку',true);
+   busy(box.querySelector('[data-ok]'),async()=>{const next=clone(CFG);if(!to){const g={name:n,type:'url-test',url:TEST_URL,interval:300};setMembers(next,g,mem.size?[...mem]:servers());next.groups=[...(next.groups||[]),g]}
+    for(const v of l)putRule(next,v,n);await saveConfig(next,to?`Добавлено в «${label(to)}»`:`Маршрут ${n} создан`,true);closeSheet();const h=link('routes',n);location.hash==h?refresh():location.hash=h})};
+  box.querySelector('[data-ok]').onclick=ok;w.onkeydown=nm.onkeydown=e=>{if(e.key=='Enter'){e.preventDefault();ok()}}})}
+function editSheet(name){const draft=clone(CFG),g=(draft.groups||[]).find(x=>x.name==name);if(!g)return;const others=draft.groups.filter(x=>x!=g).map(x=>x.name),mem=new Set((groupOf(name)||{}).all||[]);let touched=false;
+ const used=S.groups.filter(x=>x.name!=name&&x.all.includes(name)).map(x=>x.name),rest=allRules().some(r=>isRest(r)&&r.target==name);
+ sheet('Маршрут',`<label class="field" id="gf"><input id="gname" value="${esc(name)}" aria-label="Название" autocomplete="off" spellcheck="false"></label>
+  <div><div class="hd">Как выбирать сервер</div><div class="seg" data-type>${GT2.map(t=>`<button data-t="${t[0]}" class="${t[0]==g.type?'on':''}">${t[1]}</button>`).join('')}</div></div>
+  <div><div class="hd">Серверы</div><div class="chips">${srvChips(n=>mem.has(n))}</div></div>
+  <div><div class="hd">Напрямую и другие маршруты</div><div class="chips">${['DIRECT',...others].map(n=>`<button class="chip sl ${mem.has(n)?'on':''}" data-m="${esc(n)}"><span>${esc(label(n))}</span></button>`).join('')}</div></div>`,`<button class="btn e sl" data-del>Удалить</button><span class="sp"></span>${X}<button class="btn sl" data-ok>Сохранить</button>`,box=>{
+  const nm=box.querySelector('#gname');
+  box.querySelector('[data-type]').onclick=e=>{const t=e.target.closest('[data-t]');if(!t)return;g.type=t.dataset.t;box.querySelectorAll('[data-t]').forEach(x=>x.classList.toggle('on',x==t))};
+  box.querySelector('.sb').addEventListener('click',e=>{const c=e.target.closest('[data-m]');if(!c)return;touched=true;const n=c.dataset.m;mem.has(n)?mem.delete(n):mem.add(n);c.classList.toggle('on',mem.has(n))});
+  box.querySelector('[data-ok]').onclick=e=>{const n=nm.value.trim();if(badName(n,others))return shake(box.querySelector('#gf'));if(!mem.size)return toast('Выберите хотя бы один сервер',true);
+   busy(e.currentTarget,async()=>{if(touched)setMembers(draft,g,[...mem]);if(g.type!='select'&&!g.url){g.url=TEST_URL;g.interval=g.interval||300}
+    if(n!=name){g.name=n;draft.rules=(draft.rules||[]).map(s=>{const r=parseRule(s);return r.target==name?retarget(r,n):s});for(const x of draft.groups)if(Array.isArray(x.proxies))x.proxies=x.proxies.map(y=>y==name?n:y);for(const p of[...Object.values(draft.ruleProviders||{}),...Object.values(draft.geoip||{})])if(p.proxy==name)p.proxy=n}
+    await saveConfig(draft,'Сохранено',true);closeSheet();const h=link('routes',n);location.hash==h||n==name?refresh():location.hash=h})};
+  box.querySelector('[data-del]').onclick=e=>{if(used.length||rest)return toast(rest?'Сюда идёт всё остальное':`Маршрут нужен для ${used.map(label).join(', ')}`,true);
+   busy(e.currentTarget,async()=>{const next=clone(CFG);next.groups=next.groups.filter(x=>x.name!=name);cutRules(next,r=>r.target==name);for(const p of[...Object.values(next.ruleProviders||{}),...Object.values(next.geoip||{})])if(p.proxy==name)delete p.proxy;await saveConfig(next,`Маршрут ${label(name)} удалён`,true);closeSheet();location.hash='#routes'})}})}
+
+const b=s=>`<b>${esc(s)}</b>`,srv=s=>s=='DIRECT'?'напрямую':`${flagHtml(s)}${b(label(s))}`;
+function humLog(t){let m;
+ if(m=t.match(/^group (.+): automatic by request$/))return[`${b(label(m[1]))} снова выбирает сервер сам`,'g'+m[1]];
+ if(m=t.match(/^group (.+): (.+) by request$/))return[`${b(label(m[1]))} → ${srv(m[2])}, выбрано вручную`];
+ if(m=t.match(/^group (.+?): (.+?)(?: \((\d+) ms\)| \(unknown\))?$/))return[`${b(label(m[1]))} → ${srv(m[2])}${m[3]?`, ${m[3]} мс`:''}`,'g'+m[1]];
+ if(m=t.match(/^(.+): no answer via .+$/))return[`${srv(m[1])} не отвечает`,'n'+m[1]];
+ if(m=t.match(/^(.+): answers again$/))return[`${srv(m[1])} снова отвечает`,'n'+m[1]];
+ if(m=t.match(/^loaded: (\d+) servers, (\d+) groups, (\d+) rules$/))return[`Настройки загружены: ${m[1]} ${plural(+m[1],'сервер','сервера','серверов')}, ${m[2]} ${plural(+m[2],'маршрут','маршрута','маршрутов')}, ${m[3]} ${plural(+m[3],'правило','правила','правил')}`];
+ if(t=='config replaced from the panel')return['Настройки изменены из панели'];
+ if(m=t.match(/^provider (.+): (\d+) names, (\d+) networks$/))return[`Список ${b(m[1])}: ${(+m[2]).toLocaleString('ru')} ${plural(+m[2],'имя','имени','имён')}, ${(+m[3]).toLocaleString('ru')} ${plural(+m[3],'сеть','сети','сетей')}`];
+ if(m=t.match(/^(subs|rules)\/(.+?): (.+); next try in (\d+) s$/))return[`${m[1]=='subs'?'Подписка':'Список'} ${b(m[2])} не скачался: ${esc(hum(m[3]))}, повтор через ${m[4]>=90?Math.round(m[4]/60)+' мин':m[4]+' с'}`];
+ if(m=t.match(/^provider (.+): not downloaded yet/))return[`Список ${b(m[1])} ещё не скачан, его правило пока не действует`];
+ if(m=t.match(/^download via (.+) to (\S+): (.+)$/))return[`Скачивание с ${b(m[2])} через ${b(m[1])}: ${esc(hum(m[3]))}`];
+ if(m=t.match(/^(api|http proxy) on (.+)$/))return[`${m[1]=='api'?'Панель':'HTTP-прокси'} на ${b(m[2])}`];
+ return[esc(t)]}
+function logBody(){const ok={all:()=>true,warn:l=>l.level!='info',error:l=>l.level=='error'}[logf],out=[];
+ for(const l of LOGS.filter(ok)){const[h,key]=humLog(l.text),p=out[out.length-1];if(key&&p&&p.key==key&&p.level==l.level&&new Date(p.at*1e3).toDateString()==new Date(l.at*1e3).toDateString()){p.h=h;p.at=l.at;p.n++}else out.push({h,key,at:l.at,level:l.level,n:1})}
+ const days=new Map(),today=new Date().toDateString(),yest=new Date(Date.now()-864e5).toDateString();
+ for(const l of out.slice(-250).reverse()){const d=new Date(l.at*1e3),k=d.toDateString();days.has(k)||days.set(k,{name:k==today?'Сегодня':k==yest?'Вчера':d.toLocaleDateString('ru-RU',{day:'numeric',month:'long'}),l:[]});days.get(k).l.push([d,l])}
+ return[...days.values()].map(d=>`<div class="hd">${d.name}</div><div class="grp">${d.l.map(([t,l])=>`<div class="r ${l.level}"><span class="tm">${t.toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})}</span><span class="msg">${l.h}${l.n>1?` <span class="cnt">×${l.n}</span>`:''}</span></div>`).join('')}</div>`).join('')||'<div class="empty">Пока пусто</div>'}
+
+function bindText(){const ta=$('#ta'),pre=$('#hl'),gut=$('#gut');ta.value=yamlText;
+ const paint=()=>{pre.innerHTML=hl(ta.value)+'\n';const n=ta.value.split('\n').length;gut.innerHTML=Array.from({length:n},(_,k)=>issues.some(i=>i.line==k)?`<b>${k+1}</b>`:k+1).join('\n');
+  ta.style.height=pre.offsetHeight+'px';$('#foot').innerHTML=issues.length?issues.slice(0,6).map(i=>`<div class="issue" data-l="${i.line}">${ic('info')}Строка ${i.line+1}: ${esc(i.msg)}</div>`).join(''):`${n} ${plural(n,'строка','строки','строк')}`};
+ ta.oninput=()=>{yamlText=ta.value;yamlDirty=true;if(issues.length)issues=checkYaml(yamlText).issues;paint();dirty()};
+ ta.onkeydown=e=>{if(e.key=='Tab'){e.preventDefault();const s=ta.selectionStart;ta.setRangeText('  ',s,ta.selectionEnd,'end');ta.oninput()}if((e.ctrlKey||e.metaKey)&&e.key=='s'){e.preventDefault();$('#sbo').click()}};
+ $('#foot').onclick=e=>{const i=e.target.closest('.issue');if(!i)return;const l=+i.dataset.l,pos=ta.value.split('\n').slice(0,l).join('\n').length+(l?1:0);ta.focus();ta.setSelectionRange(pos,pos);$('#eb').scrollTop=Math.max(0,l*20-120)};
+ $('#chk').onclick=()=>{issues=checkYaml(ta.value).issues;paint();toast(issues.length?`Ошибок: ${issues.length}`:'Ошибок нет',!!issues.length)};
+ $('#dl').onclick=()=>save('config.yaml',ta.value,'text/yaml');
+ bindText.paint=paint;paint()}
+function isDirty(){return cur=='config'&&!!CFG&&yamlDirty&&yamlText!=dumpYaml(CFG)}
+function dirty(force){$('#savebar').classList.toggle('on',force===undefined?isDirty():force)}
+$('#sbx').onclick=()=>{yamlText=null;yamlDirty=false;issues=[];dirty(false);fillNow()};
+$('#sbo').onclick=e=>busy(e.currentTarget,async()=>{const r=checkYaml(yamlText);issues=r.issues;if(issues.length){bindText.paint&&bindText.paint();toast(`Ошибок: ${issues.length}`,true);return}const next=r.cfg;if(!next.api&&CFG.api)next.api=CFG.api;
+ try{await saveConfig(next,'Применено',true)}catch(err){if(!(err instanceof Auth)){issues=[{line:0,msg:hum(err.message)}];bindText.paint&&bindText.paint()}throw err}dirty(false);fillNow()});
+addEventListener('beforeunload',e=>{if(isDirty()){e.preventDefault();e.returnValue=''}});
+
+const hist=[];
+const mbit=b=>{const v=b*8/1e6;return`${num(v,v>=100?0:1)} Мбит/с`};
+const mb=b=>{const v=b*8/1e6;return num(v,v>=100?0:1)};
+function showSpeed(){const t=(q,v)=>{const e=$(q);e&&(e.textContent=v)};t('[data-down]',mbit(speed.down));t('[data-up]:not(button)',mbit(speed.up));t('[data-sd]',mb(speed.down));t('[data-su]',mb(speed.up));drawChart()}
+const PITCH=8,ramp=(a,b,x)=>{x=Math.min(1,Math.max(0,(x-a)/(b-a)));return x*x*(3-2*x)};
+const darkMode=matchMedia('(prefers-color-scheme:dark)');
+function dotGrid(W,H){const c=[];for(let x=PITCH/2;x<W;x+=PITCH)for(let y=PITCH/2;y<H;y+=PITCH){const u=x/W,v=y/H,k=ramp(.74,1.4,Math.hypot((x-W/2)/(W*.42),(y-H/2)/(H*.33)))*ramp(0,72,Math.min(x,W-x));if(k>.04)c.push(x,y,(u+v-1)*2.2,u*5,(u-v)*6,k)}return new Float32Array(c)}
+function paintDots(c,t){const W=c.clientWidth,H=c.clientHeight,k=Math.min(2,devicePixelRatio||1),id=[W,H,k,darkMode.matches].join();if(!W||!H)return;
+ if(c._id!=id){c._id=id;c.width=Math.round(W*k);c.height=Math.round(H*k);c._g=dotGrid(W,H);c._c=getComputedStyle(c).color}
+ const g=c.getContext('2d'),G=c._g,B=[];g.setTransform(k,0,0,k,0,0);g.clearRect(0,0,W,H);
+ for(let i=0;i<G.length;i+=6){const d=G[i+2]+.28*Math.sin(G[i+3]+t*.25),q=Math.exp(-d*d*2.4)*(.75+.27*Math.sin(G[i+4]-t*.5))*G[i+5];
+  if(q>.04){const j=Math.min(9,q*10|0),r=PITCH*.46*Math.sqrt(q),p=B[j]||(B[j]=new Path2D),x=G[i],y=G[i+1];p.moveTo(x+r,y);p.arc(x,y,r,0,7)}}
+ g.fillStyle=c._c;B.forEach((p,i)=>{g.globalAlpha=.42*Math.min(1,i/10+.25);g.fill(p)})}
+let dotT=0;
+function dots(){clearTimeout(dotT);if(document.hidden||!$('canvas.dots'))return;requestAnimationFrame(ms=>{clearTimeout(dotT);const c=$('canvas.dots');if(!c)return;const go=()=>{paintDots(c,ms/1000);if(!still)dotT=setTimeout(dots,250)};
+ c._id?go():dotT=setTimeout(go,0)})}
+function drawChart(){const c=$('#chart');if(!c)return;const W=c.clientWidth,H=c.clientHeight;if(!W)return;c.setAttribute('viewBox',`0 0 ${W} ${H}`);const N=60,v=hist.slice(-N),max=Math.max(125e3,...v.map(x=>x[0]))*1.6;
+ if(v.length<2){c.innerHTML='';return}const X=i=>W-(v.length-1-i)*W/(N-1),Y=b=>H-b/max*H;let d=`M${X(0).toFixed(1)} ${Y(v[0][0]).toFixed(1)}`;for(let i=1;i<v.length;i++){const m=((X(i-1)+X(i))/2).toFixed(1);d+=`C${m} ${Y(v[i-1][0]).toFixed(1)} ${m} ${Y(v[i][0]).toFixed(1)} ${X(i).toFixed(1)} ${Y(v[i][0]).toFixed(1)}`}
+ const x0=X(0);c.innerHTML=`<linearGradient id="gs" gradientUnits="userSpaceOnUse" x1="${x0}" x2="${x0+(W-x0)*.7}" y1="0" y2="0"><stop stop-color="var(--p)" stop-opacity="0"/><stop offset="1" stop-color="var(--p)" stop-opacity=".22"/></linearGradient><path d="${d}L${W} ${H}L${x0.toFixed(1)} ${H}Z" fill="url(#gs)"/>`}
+let trafficStream,speedAt=0;
+async function traffic(){trafficStream?.abort();trafficStream=new AbortController();const {signal}=trafficStream;
+ let wait=2000;while(!signal.aborted){try{const r=await fetch('/traffic',{signal,headers:KEY?{Authorization:'Bearer '+KEY}:{},cache:'no-store'});if(r.status==401)return;if(!r.ok||!r.body)throw 0;
+  const rd=r.body.getReader(),dec=new TextDecoder();let buf='';wait=2000;for(;;){const{value,done}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let i;
+   while((i=buf.indexOf('\n'))>=0){const line=buf.slice(0,i).trim();buf=buf.slice(i+1);if(line){try{speed=JSON.parse(line);speedAt=performance.now();hist.push([speed.down,speed.up]);if(hist.length>90)hist.shift();showSpeed()}catch(e){}}}}}catch(e){}if(!authed)return;await sleep(wait);wait=Math.min(wait*2,30000)}}
+
+const parts=()=>location.hash.slice(1).split('/').map(x=>{try{return decodeURIComponent(x)}catch(e){return x}});
+const view=()=>{const h=parts()[0];return h=='settings'&&!isOne()?'log':V[h]?h:'home'};
+const arg=()=>parts().slice(1).join('/')||null;
+let phone=innerWidth<600,one=innerWidth<1000;const isM=()=>phone,isOne=()=>one;
+const keyOf=n=>n.nodeType==1&&n.getAttribute('data-key');
+function morph(a,b){if(a.isEqualNode(b))return;
+ for(const{name,value}of b.attributes)if(a.getAttribute(name)!==value)a.setAttribute(name,value);
+ for(const{name}of[...a.attributes])if(!b.hasAttribute(name))a.removeAttribute(name);kids(a,b)}
+function kids(a,b){const old=new Map();for(const c of a.children){const k=keyOf(c);k&&old.set(k,c)}let x=a.firstChild;
+ for(const n of[...b.childNodes]){const k=keyOf(n);let m=k?old.get(k):x&&!keyOf(x)&&x.nodeName==n.nodeName?x:null;if(m&&m.nodeName!=n.nodeName)m=null;if(k)old.delete(k);
+  if(!m){a.insertBefore(n,x);continue}
+  if(m==x)x=x.nextSibling;else a.insertBefore(m,x);
+  if(n.nodeType==1)morph(m,n);else if(m.nodeValue!=n.nodeValue)m.nodeValue=n.nodeValue}
+ while(x){const y=x.nextSibling;x.remove();x=y}}
+function patch(q,html){const e=typeof q=='string'?$(q):q;if(!e||e._h===html)return;const a=document.activeElement;if(a&&a.tagName=='INPUT'&&e.contains(a))return;
+ if(e.firstChild){const t=document.createElement('template');t.innerHTML=html;kids(e,t.content)}else e.innerHTML=html;e._h=html}
+const fold=new IntersectionObserver(l=>{for(const x of l)x.target.offsetParent&&x.target.closest('.pane').classList.toggle('fold',!x.isIntersecting)},{rootMargin:'-60px 0px 0px'});
+const foldAll=()=>$$('.big').forEach(x=>{x._f||(x._f=1,fold.observe(x))});
+function refresh(){if(authed&&cur&&$('#main .page')&&V[cur].ready()){V[cur].patch(arg());foldAll()}}
+function classes(){const b=document.body.classList,v=view();b.toggle('m',isM());b.toggle('one',isOne());b.toggle('sub',!!(authed&&V[v].sub&&S&&V[v].sub(arg())));b.toggle('out',!authed)}
+function rail(){$('#rail').innerHTML=`<a class="mark" href="#home" aria-label="ryNet">${MARK}</a><i class="ind"></i>${TABS.map((t,k)=>`${k==2?'<span class="sp"></span>':''}<a class="nb" data-tab="${t[0]}" href="#${t[0]}"><span>${ic(t[2])}${ic(t[2]+'_on')}</span>${t[1]}</a>`).join('')}`;const i=$('.ind');i.style.transition='none';railOn();void i.offsetWidth;i.style.transition=''}
+function railOn(){const v=V[view()].tab||view();$$('.nb').forEach(x=>{const on=x.dataset.tab==v;x.classList.toggle('on',on);on?x.setAttribute('aria-current','page'):x.removeAttribute('aria-current')});const o=$('.nb.on'),i=$('.ind');if(o&&i){i.style.top=o.offsetTop+(isM()?10:0)+'px';i.style.left=o.offsetLeft+(o.offsetWidth-56)/2+'px'}}
+let cur=null,gen=0;const seen=new Map();
+const noteScroll=()=>$$('#main [data-k]').forEach(x=>{x.offsetParent&&!/^r:/.test(x.dataset.k)&&seen.set(x.dataset.k,x.scrollTop)});
+const backScroll=()=>$$('#main [data-k]').forEach(x=>{const y=seen.get(x.dataset.k);y&&x.scrollTop!=y&&(x.scrollTop=y)});
+function play(el,from){if(!el||still)return;el.style.setProperty('--from',from||'32px');el.classList.remove('go');void el.offsetWidth;el.classList.add('go');clearTimeout(el._g);el._g=setTimeout(()=>el.classList.remove('go'),450)}
+function fillNow(anim){const v=view(),a=arg(),m=$('#main');noteScroll();fold.disconnect();classes();m.innerHTML=V[v].html(a);V[v].bind(a);V[v].patch(a);ring();backScroll();foldAll();dots();
+ if(anim)play($(anim=='page'||isOne()&&!isM()?'#main .page':document.body.classList.contains('sub')?'#main .det':'#main .pane'),anim=='back'?'-32px':'')}
+function detail(){const was=document.body.classList.contains('sub');noteScroll();classes();V[cur].patch(arg());backScroll();foldAll();const sub=document.body.classList.contains('sub');
+ if(isM())play($(sub?'#main .det':'#main .pane'),was&&!sub?'-32px':'');else play($(isOne()?'#main .page':'#main .det'))}
+const waiting=()=>{$('#main').innerHTML=`<div class="wait"><span>${LD}</span></div>`};
+async function fill(anim){const v=view(),my=++gen;cur=v;railOn();const had=!!V[v].ready(),t=had?0:setTimeout(()=>my==gen&&waiting(),150);if(had)fillNow(anim);
+ try{await V[v].need()}catch(e){clearTimeout(t);if(my!=gen)return;if(e instanceof Auth){login(e.setup);return}if(had&&live){fail(e);return}down(e);return}
+ clearTimeout(t);if(my!=gen)return;had?refresh():fillNow(anim)}
+function down(e){classes();$('#main').innerHTML=`<div class="login"><h1>Роутер не отвечает</h1><div class="kv">${esc(hum(e.message))}</div><button class="btn t2 sl" onclick="location.reload()">Ещё раз</button></div>`}
+let last='';
+addEventListener('hashchange',()=>{if(!authed)return;const v=view();if(v!=cur&&isDirty()&&!confirm('Изменения в конфиге не применены. Уйти?')){history.replaceState(null,'',last);return}last=location.hash||'#home';adding=false;closeSheet();
+ if(v!=cur){const o=V[cur];o&&o.leave&&o.leave();const sib=o&&(o.tab||cur)==(V[v].tab||v);fill(sib&&isM()?V[v].sub?'detail':'back':sib&&!isOne()?'detail':'page');return}detail()});
+let was='';
+addEventListener('resize',()=>{clearTimeout(window._r);window._r=setTimeout(()=>{phone=innerWidth<600;one=innerWidth<1000;const k=phone+'|'+one;if(authed&&k!=was&&cur&&!isDirty()){was=k;classes();rail();view()!=cur?fill():fillNow()}else{classes();authed&&railOn();drawChart()}dots()},100)});
+addEventListener('keydown',e=>{if(e.key=='/'&&!/INPUT|TEXTAREA/.test(e.target.tagName)&&!dlg.open&&authed&&S&&CFG){e.preventDefault();if(cur=='traffic')$('#om').focus();else{openTraffic();setTimeout(()=>{const i=$('#om');i&&i.focus()},300)}}});
+async function tick(){if(!authed||document.hidden||dlg.open)return;const v=V[cur];if(v&&v.tick)try{await v.tick();refresh()}catch(e){if(e instanceof Auth)login(e.setup)}}
+setInterval(tick,3000);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)return;dots();tick();if(authed&&performance.now()-speedAt>5000)traffic()});
+
+function login(setup){trafficStream?.abort();gen++;authed=false;cur=null;live=false;store.set('rynet.last',null);dirty(false);closeSheet();classes();
+ $('#main').innerHTML=`<div class="login"><canvas class="dots"></canvas><div class="lock">${LOCK}</div><form id="lg"><label class="field" id="kf">${ic('key')}<input id="key" autocapitalize="off" spellcheck="false" ${setup?'placeholder="Придумайте пароль" autocomplete="new-password"':'type="password" placeholder="Пароль" autocomplete="current-password"'}></label><button class="btn sl" id="lb">${setup?'Готово':'Войти'}</button></form></div>`;
+ $('#key').focus();dots();
+ $('#lg').onsubmit=e=>{e.preventDefault();const k=$('#key').value.trim();if(!k){shake($('#kf'));return}
+  if(setup&&[...k].length<8){shake($('#kf'));toast('Не короче 8 символов',true);return}
+  busy($('#lb'),async()=>{const old=KEY;if(setup)try{await api('/setup',{method:'POST',body:{password:k}})}catch(err){if(err instanceof Auth){login();return}throw err}
+   KEY=k;try{await loadState(true)}catch(err){KEY=old;if(err instanceof Auth){shake($('#kf'));toast('Пароль не подходит',true);return}throw err}store.set('rynet.key',k);start()})}}
+async function start(){authed=true;was=isM()+'|'+isOne();last=location.hash||'#home';classes();rail();traffic();await fill('page')}
+(async()=>{if(openLast())start();else{const t=setTimeout(waiting,150);try{await loadState();clearTimeout(t);start()}catch(e){clearTimeout(t);if(e instanceof Auth)login(e.setup);else down(e)}}
+ document.fonts&&document.fonts.ready.then(()=>{authed&&railOn()})})();
+</script>
+</body></html>

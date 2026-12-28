@@ -208,11 +208,17 @@ fn condition(kind: &str, value: &str, line: usize, cx: &mut Ctx<'_>) -> Result<V
             validate_cidr(value)?;
             vec![("ip", list(value.to_string()))]
         }
+        "SRC-IP-CIDR" | "SRC-IP-CIDR6" if crate::SOURCES => {
+            validate_cidr(value)?;
+            vec![("sourceIP", list(value.to_string()))]
+        }
         "PROCESS-NAME" => vec![("processName", list(value.to_string()))],
         "GEOIP" => vec![("ip", list(format!("geoip:{}", value.to_ascii_lowercase())))],
         "DST-PORT" => vec![("port", json!(value.replace('/', ",")))],
         "SRC-PORT" => {
-            cx.out.warnings.push(format!("line {line}: SRC-PORT → sourcePort, which our core cannot match"));
+            if !crate::SOURCES {
+                cx.out.warnings.push(format!("line {line}: SRC-PORT → sourcePort, which our core cannot match"));
+            }
             vec![("sourcePort", json!(value.replace('/', ",")))]
         }
         "NETWORK" => {

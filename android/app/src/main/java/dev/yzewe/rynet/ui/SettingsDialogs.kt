@@ -30,31 +30,31 @@ import dev.yzewe.rynet.data.Hwid
 private val URL = Regex("""^https?://[^\s/]+(/\S*)?$""")
 
 @Composable
-internal fun PingUrlDialog(current: String, onDismiss: () -> Unit, onSave: (String) -> Unit) = UrlDialog(
-    R.string.settings_ping_url, R.string.settings_ping_url_hint, "http://www.gstatic.com/generate_204", 1..4, current, onDismiss, onSave
+internal fun PingUrlDialog(text: String, onText: (String) -> Unit, onDismiss: () -> Unit, onSave: (String) -> Unit) = UrlDialog(
+    R.string.settings_ping_url, R.string.settings_ping_url_hint, "http://www.gstatic.com/generate_204", 1..4, text, onText, onDismiss, onSave
 ) { it.split(Regex("[\\s,;]+")).filter(String::isNotEmpty) }
 
 @Composable
-internal fun IpUrlDialog(current: String, onDismiss: () -> Unit, onSave: (String) -> Unit) = UrlDialog(
-    R.string.settings_ping_ip_url, R.string.settings_ping_ip_url_hint, "https://ipwho.is/?fields=success,ip,country_code", 1..1, current, onDismiss, onSave
+internal fun IpUrlDialog(text: String, onText: (String) -> Unit, onDismiss: () -> Unit, onSave: (String) -> Unit) = UrlDialog(
+    R.string.settings_ping_ip_url, R.string.settings_ping_ip_url_hint, "https://ipwho.is/?fields=success,ip,country_code", 1..1, text, onText, onDismiss, onSave
 ) { listOf(it.trim()) }
 
 @Composable
-private fun UrlDialog(@StringRes title: Int, @StringRes hint: Int, example: String, lines: IntRange, current: String, onDismiss: () -> Unit, onSave: (String) -> Unit, links: (String) -> List<String>) {
-    var text by rememberSaveable { mutableStateOf(current) }
+private fun UrlDialog(@StringRes title: Int, @StringRes hint: Int, example: String, lines: IntRange, text: String, onText: (String) -> Unit, onDismiss: () -> Unit, onSave: (String) -> Unit, links: (String) -> List<String>) {
     val valid = text.isBlank() || links(text).all(URL::matches)
+    val wrong = wrongAfterPause(text, valid)
     AppSheet(
         stringResource(title),
         onDismiss,
         imePadding = true,
         footer = {
             SheetButtons {
-                PillButton(stringResource(R.string.settings_default), { text = "" }, Modifier.weight(1f), accent = false)
+                PillButton(stringResource(R.string.auto_hosts_default), { onText("") }, Modifier.weight(1f), accent = false)
                 PillButton(stringResource(R.string.settings_save), { onSave(text.trim()) }, Modifier.weight(1f), enabled = valid)
             }
         }
     ) {
-        MonoField(text, { text = it }, Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp), example, stringResource(hint), !valid, KeyboardType.Uri, lines)
+        MonoField(text, onText, Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp), example, stringResource(if (wrong) R.string.settings_rule_link else hint), wrong, KeyboardType.Uri, lines)
     }
 }
 
@@ -84,7 +84,7 @@ internal fun HwidDialog(current: String, default: String, onDismiss: () -> Unit,
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PillButton(stringResource(R.string.settings_hwid_random), { text = Hwid.random() }, Modifier.weight(1f), accent = false, height = ButtonDefaults.MinHeight)
-                PillButton(stringResource(R.string.settings_default), { text = default }, Modifier.weight(1f), accent = false, height = ButtonDefaults.MinHeight)
+                PillButton(stringResource(R.string.auto_hosts_default), { text = default }, Modifier.weight(1f), accent = false, height = ButtonDefaults.MinHeight)
             }
         }
     }

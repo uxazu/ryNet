@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::app::{App, DIALOG};
+use crate::app::{App, CONN, DIALOG};
 use crate::model::Settings;
 use crate::re;
 use crate::util::*;
@@ -12,6 +12,13 @@ pub struct Source {
     pub id: String,
     pub name: String,
     pub url: String,
+}
+
+#[derive(Default)]
+pub struct Lists {
+    pub missing: bool,
+    pub busy: bool,
+    smart: bool,
 }
 
 pub fn json_of(list: &[Source]) -> Value {
@@ -58,6 +65,46 @@ impl App {
     pub fn set_geo(&mut self, list: Vec<Source>) {
         let used = self.settings.all_rules().to_lowercase().contains("geo");
         self.apply(Settings { geo_sources: list, ..self.settings.clone() }, used);
+    }
+
+    pub fn watch_lists(&mut self) {
+        let smart = self.mode() == "smart";
+        if smart == std::mem::replace(&mut self.lists.smart, smart) {
+            return;
+        }
+        self.lists.missing = false;
+        if smart {
+            self.smart_lists(false, |app| {
+                if app.lists.missing {
+                    app.load_lists();
+                }
+            });
+        }
+    }
+
+    pub fn load_lists(&mut self) {
+        if self.lists.busy {
+            return;
+        }
+        self.lists.busy = true;
+        self.mark(CONN);
+        self.smart_lists(true, |app| {
+            app.lists.busy = false;
+            if !app.lists.missing {
+                app.reconnect_if_on();
+            }
+        });
+    }
+
+    fn smart_lists(&mut self, load: bool, done: impl FnOnce(&mut App) + 'static) {
+        let arg = json!({"load": load, "geo": json_of(&self.settings.geo_sources)});
+        self.geodat("smart", arg, |app, r| {
+            if let Some(missing) = r.ok().and_then(|v| v["missing"].as_bool()) {
+                app.lists.missing = missing && app.lists.smart;
+            }
+            done(app);
+            app.mark(CONN);
+        });
     }
 
     pub fn update_geo(&mut self) {

@@ -1,13 +1,15 @@
+use std::path::{Path, PathBuf};
+
 use serde_json::{Value, json};
 
 use crate::endpoints::{DOWNLOAD_PAGE, DOWNLOADS_HOST};
-use crate::platform;
 use crate::re;
-use crate::store;
 use crate::util::*;
+use crate::{net, platform, store};
 
 pub const MAX_RELEASES: u64 = 64 << 10;
 pub const MAX_DOWNLOADS: u64 = 256 << 10;
+const MAX_FILE: u64 = 300 << 20;
 const MAX_CHANGELOG: usize = 4000;
 pub const EVERY_MS: i64 = 24 * 3600 * 1000;
 pub const RETRY_MS: i64 = 3600 * 1000;
@@ -23,6 +25,15 @@ pub enum Install {
     Pacman,
     AppImage,
     Tar,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Step {
+    #[default]
+    Idle,
+    Load(i32),
+    Install,
+    Done,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -203,7 +214,53 @@ pub fn detect() -> Install {
     linux_install(app_image, &exe, &store::home().to_string_lossy(), owner)
 }
 
+fn package(file: &str) -> bool {
+    [".deb", ".rpm", ".pkg.tar.zst"].iter().any(|x| file.ends_with(x))
+}
+
+pub fn download(f: &Found, proxy: Option<i64>, progress: impl Fn(i32)) -> Result<PathBuf, String> {
+    let to = if f.file.ends_with(".AppImage") {
+        PathBuf::from(format!("{}.new", platform::launcher().display()))
+    } else {
+        let dir = store::dir().join("update");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        dir.join(&f.file)
+    };
+    let save = |p| net::save(&f.link, &to, MAX_FILE, p, &progress);
+    let got = proxy.map_or(Err(String::new()), |p| save(Some(p))).or_else(|_| save(None)).and_then(|()| {
+        let same = platform::digest(&to).is_some_and(|d| d == f.sha256);
+        let wrong = || t("контрольная сумма скачанного файла не совпала", "the downloaded file's checksum doesn't match");
+        same.then_some(()).ok_or_else(wrong)
+    });
+    if let Err(e) = got {
+        let _ = std::fs::remove_file(&to);
+        return Err(e);
+    }
+    Ok(to)
+}
+
+pub fn install(f: &Found, file: &Path) -> Result<bool, String> {
+    if package(&f.file) {
+        let r = platform::install_package(file, &f.sha256);
+        let _ = std::fs::remove_file(file);
+        return r.map(|()| true);
+    }
+    if f.file.ends_with(".AppImage") {
+        platform::make_executable(file);
+        return std::fs::rename(file, platform::launcher()).map(|()| true).map_err(|e| e.to_string());
+    }
+    platform::open(&file.to_string_lossy());
+    Ok(false)
+}
+
 impl Found {
+    pub fn installs(&self) -> bool {
+        let image = self.file.ends_with(".AppImage") && std::env::var_os("APPIMAGE").is_some();
+        let windows = cfg!(windows) && (self.file.ends_with(".msi") || self.file.ends_with("-setup.exe"));
+        !self.sha256.is_empty() && (image || windows || cfg!(target_os = "linux") && package(&self.file))
+    }
+
     pub fn to_json(&self) -> Value {
         json!({
             "version": self.version, "changelog": self.changelog, "post": self.post,
@@ -224,7 +281,7 @@ impl Found {
             return Some(f);
         }
         (f.file, f.sha256) = (str_of(o, "file"), str_of(o, "sha256"));
-        (hex64(&f.sha256) && !f.file.is_empty() && our_host(&f.link)).then_some(f)
+        (hex64(&f.sha256) && !f.file.is_empty() && !f.file.contains(['/', '\\']) && our_host(&f.link)).then_some(f)
     }
 }
 

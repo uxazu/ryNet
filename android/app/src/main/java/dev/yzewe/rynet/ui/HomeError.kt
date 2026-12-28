@@ -9,10 +9,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,20 +24,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.yzewe.rynet.R
 
-internal data class ErrorReason(val title: String, val hint: String, val details: String?)
+internal data class ErrorReason(val title: String, val hint: String, val details: String?, val move: Boolean = false)
 
 internal fun errorReason(res: Resources, message: String?): ErrorReason {
     val m = message.orEmpty().trim()
@@ -44,7 +43,7 @@ internal fun errorReason(res: Resources, message: String?): ErrorReason {
     val other = res.getString(R.string.connect_error_other_hint)
     val net = res.getString(R.string.connect_error_net_hint)
     val failed = res.getString(R.string.connect_error_failed)
-    fun r(title: String, hint: String) = ErrorReason(title, hint, m.takeIf { it.isNotEmpty() && it != title })
+    fun r(title: String, hint: String, move: Boolean = false) = ErrorReason(title, hint, m.takeIf { it.isNotEmpty() && it != title }, move)
     fun has(vararg s: String) = s.any { m.contains(it, ignoreCase = true) }
     return when {
         m.isEmpty() -> ErrorReason(failed, net, null)
@@ -53,20 +52,22 @@ internal fun errorReason(res: Resources, message: String?): ErrorReason {
 
         has("Не выбран сервер", "No server selected") -> ErrorReason(res.getString(R.string.connect_error_no_server), res.getString(R.string.connect_error_no_server_hint), null)
 
+        m.startsWith("Цепочка:") || m.startsWith("Chain:") -> r(res.getString(R.string.connect_error_chain), res.getString(R.string.connect_error_chain_hint))
+
         has("ключ REALITY", "REALITY key") -> r(res.getString(R.string.connect_error_key), update)
 
         has("Неверный пароль", "неверный UUID", "Wrong password", "wrong UUID") -> r(res.getString(R.string.connect_error_password), update)
 
         has("Сертификат", "certificate") -> r(res.getString(R.string.connect_error_certificate), update)
 
-        has("отказал в TLS", "не по TLS", "ошибкой HTTP", "HTTP/2", "не так, как ждали", "rejected TLS", "answer with TLS", "HTTP error", "Unexpected server reply") ->
+        has("отказал в TLS", "не по TLS", "чужим TLS", "Маска не подошла", "foreign TLS", "mask did not match", "ошибкой HTTP", "HTTP/2", "не так, как ждали", "rejected TLS", "answer with TLS", "HTTP error", "Unexpected server reply") ->
             r(res.getString(R.string.connect_error_settings), update)
 
-        has("Разрыв TLS", "блокировк", "TLS dropped", "blocking") -> r(res.getString(R.string.connect_error_blocking), res.getString(R.string.connect_error_blocking_hint))
+        has("Разрыв TLS", "блокировк", "TLS dropped", "blocking") -> r(res.getString(R.string.connect_error_blocking), res.getString(R.string.connect_error_blocking_hint), true)
 
         has("Таймаут", "Timeout") -> r(res.getString(R.string.connect_error_no_response), net)
 
-        has("отклонил соединение", "refused the connection") -> r(res.getString(R.string.connect_error_refused), other)
+        has("отклонил соединение", "refused the connection") -> r(res.getString(R.string.connect_error_refused), other, true)
 
         has("закрыл соединение", "оборвал поток", "Соединение прервано", "closed the connection", "dropped the stream", "Connection aborted") ->
             r(res.getString(R.string.connect_error_dropped), update)
@@ -79,45 +80,37 @@ internal fun errorReason(res: Resources, message: String?): ErrorReason {
 
         has("Неправильная конфигурация", "Invalid configuration") -> r(res.getString(R.string.connect_error_misconfigured), update)
 
-        has("Не поддерживается", "not supported") -> r(res.getString(R.string.connect_error_unsupported), other)
+        has("Не поддерживается", "not supported") -> r(res.getString(R.string.connect_error_unsupported), other, true)
 
-        has("Ядро остановилось", "Core stopped") -> r(res.getString(R.string.connect_error_interrupted), res.getString(R.string.connect_error_try_again))
+        has("Служба VPN остановилась", "VPN service stopped") -> r(res.getString(R.string.connect_error_interrupted), res.getString(R.string.connect_error_try_again))
 
         else -> {
-            val head = m.substringBefore(": ").removePrefix("Ошибка").removePrefix("Error").trim().ifEmpty { failed }
+            val head = m.substringBefore(": ").trim().takeUnless { it.isEmpty() || it.startsWith("Ошибка") || it.startsWith("Error") } ?: failed
             ErrorReason(head.replaceFirstChar { it.uppercase() }, net, m.takeIf { it != head })
         }
     }
 }
 
 @Composable
-internal fun ConnectError(message: String?, onRetry: () -> Unit, onServers: (() -> Unit)?, modifier: Modifier = Modifier, align: Alignment.Horizontal = Alignment.CenterHorizontally) {
-    val res = LocalResources.current
-    val reason = remember(message, res) { errorReason(res, message) }
-    Column(modifier.fillMaxWidth(), horizontalAlignment = align) {
-        ReasonCard(reason)
-        Spacer(Modifier.height(16.dp))
-        RetryActions(onRetry, onServers)
+internal fun RetryActions(onRetry: () -> Unit, onServers: (() -> Unit)?, modifier: Modifier = Modifier, move: Boolean = false, onUnblock: (() -> Unit)? = null) {
+    val other = move && onServers != null
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (other) PillButton(stringResource(R.string.connect_error_another_server), onServers)
+        PillButton(stringResource(R.string.connect_error_retry), onRetry, accent = !other, haptic = Haptic.Confirm, leading = { Icon(Glyph.Refresh, null, modifier = Modifier.size(22.dp)) })
+        if (onUnblock != null) PillButton(stringResource(R.string.home_unblock), onUnblock, accent = false)
+        if (onServers != null && !other) PillButton(stringResource(R.string.connect_error_another_server), onServers, accent = false)
     }
 }
 
 @Composable
-internal fun RetryActions(onRetry: () -> Unit, onServers: (() -> Unit)?, modifier: Modifier = Modifier) {
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        PillButton(stringResource(R.string.connect_error_retry), onRetry, haptic = Haptic.Confirm, leading = { Icon(Glyph.Refresh, null, modifier = Modifier.size(22.dp)) })
-        if (onServers != null) PillButton(stringResource(R.string.connect_error_another_server), onServers, accent = false)
-    }
-}
-
-@Composable
-private fun ReasonCard(reason: ErrorReason) {
+internal fun ReasonCard(reason: ErrorReason) {
     val c = MaterialTheme.colorScheme
     var open by rememberSaveable(reason) { mutableStateOf(false) }
     val turn by animateFloatAsState(if (open) 180f else 0f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "more")
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(MaterialTheme.shapes.extraLarge)
+            .clip(Segments.Card)
             .background(c.errorContainer)
             .padding(16.dp)
     ) {
@@ -141,7 +134,8 @@ private fun ReasonCard(reason: ErrorReason) {
         Row(
             Modifier
                 .padding(start = 20.dp, top = 4.dp)
-                .clip(MaterialTheme.shapes.small)
+                .heightIn(min = 40.dp)
+                .clip(MaterialTheme.shapes.medium)
                 .clickable(role = Role.Button, onClickLabel = if (open) stringResource(R.string.connect_error_hide) else stringResource(R.string.connect_error_details)) { open = !open }
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,

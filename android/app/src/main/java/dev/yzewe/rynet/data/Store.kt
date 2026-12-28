@@ -3,6 +3,7 @@ package dev.yzewe.rynet.data
 import android.content.Context
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 import org.json.JSONObject
 
 object Store {
@@ -21,14 +22,31 @@ object Store {
 
     fun json(ctx: Context, name: String): JSONObject? = jsonOrNull(read(ctx, name))
 
-    fun write(ctx: Context, name: String, text: String): Boolean {
-        val tmp = file(ctx, "$name.tmp")
-        return try {
-            tmp.writeText(text)
-            tmp.renameTo(file(ctx, name))
+    fun write(ctx: Context, name: String, text: String): Boolean = try {
+        file(ctx, name).replaceText(text)
+        true
+    } catch (e: IOException) {
+        false
+    }
+
+    private val busy = Any()
+    private var held = false
+
+    fun <T> alone(ctx: Context, block: () -> T): T = synchronized(busy) {
+        if (held) return block()
+        val file = try {
+            RandomAccessFile(file(ctx, "write.lock"), "rw")
         } catch (e: IOException) {
-            runCatching { tmp.delete() }
-            false
+            null
+        }
+        file.use {
+            runCatching { file?.channel?.lock() }
+            held = true
+            try {
+                block()
+            } finally {
+                held = false
+            }
         }
     }
 

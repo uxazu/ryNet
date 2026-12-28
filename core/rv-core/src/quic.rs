@@ -50,7 +50,12 @@ impl rustls::compress::CertDecompressor for Brotli {
     }
 }
 
-pub(crate) fn endpoint(socket: Arc<dyn AsyncUdpSocket>, runtime: Arc<dyn Runtime>, cid_len: usize, chrome: bool) -> io::Result<quinn::Endpoint> {
+pub(crate) fn endpoint(
+    socket: Arc<dyn AsyncUdpSocket>,
+    runtime: Arc<dyn Runtime>,
+    cid_len: usize,
+    chrome: bool,
+) -> io::Result<quinn::Endpoint> {
     let mut cfg = quinn::EndpointConfig::default();
     cfg.grease_quic_bit(false).quic_go_compat(true).chrome_parrot(chrome);
     cfg.max_udp_payload_size(if chrome { 1472 } else { 1452 }).map_err(io::Error::other)?;

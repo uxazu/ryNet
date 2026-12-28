@@ -4,6 +4,7 @@ package dev.yzewe.rynet.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -40,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,7 +57,6 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -130,7 +131,7 @@ fun ServersSheet(
                 targetState = contentKey to profiles,
                 modifier = if (searching) Modifier.weight(1f) else Modifier,
                 contentKey = { it.first },
-                transitionSpec = { fadeIn(tween(220, delayMillis = 60)) togetherWith fadeOut(tween(90)) },
+                transitionSpec = { fadeIn(tween(220, delayMillis = 60)) togetherWith fadeOut(tween(90)) using SizeTransform(clip = false) },
                 label = "servers"
             ) { (_, list) ->
                 ServersContent(
@@ -179,15 +180,16 @@ fun ServersContent(
     stretch: Boolean = false,
     connectedProfile: String? = null,
     onDisconnect: (() -> Unit)? = null,
+    kept: String? = null,
     onSelect: (Profile) -> Unit
 ) {
-    var details by remember { mutableStateOf<Profile?>(null) }
-    var balancer by remember { mutableStateOf<Profile?>(null) }
-    balancer?.let { b ->
-        BalancerSheet(b, selected, pings, errors, pinging, progress, waiting, info, onCheck, onSpeed, prefs, connectedProfile = connectedProfile, onDisconnect = onDisconnect, onDismiss = { balancer = null }, onSelect = onSelect)
+    var details by rememberKept("server:$kept")
+    val opened = remember(details, profiles.isEmpty()) { profiles.byRemarks(details) }
+    opened?.takeIf { it.members.isNotEmpty() }?.let { b ->
+        BalancerSheet(b, selected, pings, errors, pinging, progress, waiting, info, onCheck, onSpeed, prefs, connectedProfile = connectedProfile, onDisconnect = onDisconnect, onDismiss = { details = null }, onSelect = onSelect)
     }
-    val longPress = { p: Profile -> if (p.members.isNotEmpty()) balancer = p else details = p }
-    details?.let { p ->
+    val longPress = { p: Profile -> details = p.remarks }
+    opened?.takeIf { it.members.isEmpty() }?.let { p ->
         ServerDetails(p, pings[p.remarks], errors[p.remarks], pinging, p.remarks == selected, waiting = waiting(p.remarks), onCheck = { onCheck(p) }, onSpeed = onSpeed?.let { f -> { f(p) } }, onDismiss = { details = null }, edit = edit, prefs = prefs, connected = p.remarks == connectedProfile, onDisconnect = onDisconnect) {
             onSelect(p)
         }
@@ -206,8 +208,9 @@ fun ServersContent(
         }
     }
     var picked by remember { mutableStateOf<String?>(null) }
-    val byName = remember(found, sort) { if (sort == ServerSort.Ping) found else sorted(found, sort, emptyMap()) }
-    val sections = if (sort == ServerSort.Ping) remember(byName, pings) { sorted(byName, sort, pings) } else byName
+    val last = remember(found, prefs) { found.flatMap { it.items }.filter { prefs?.last?.invoke(it) == true }.mapTo(HashSet()) { it.remarks } }
+    val byName = remember(found, sort, last) { if (sort == ServerSort.Ping) found else sorted(found, sort, emptyMap(), last) }
+    val sections = if (sort == ServerSort.Ping) remember(byName, pings, last) { sorted(byName, sort, pings, last) } else byName
     val keys = remember(profiles) {
         val seen = HashMap<String, Int>()
         IdentityHashMap<Profile, String>().apply {
@@ -228,6 +231,9 @@ fun ServersContent(
             profiles.pinnedBy(prefs.pinned).filter { it.remarks != current?.remarks }
         }
     }
+    val lead = sections.firstOrNull()?.takeIf { pinned.isNotEmpty() && view != ServerView.Single && it.title.isEmpty() && it.note == null && it.items.size == 1 }
+    val every = stringResource(R.string.servers_all_servers)
+    KeepTop(state, pinned.size)
     val lastQuery = remember { arrayOf(q) }
     LaunchedEffect(q) {
         if (q != lastQuery[0]) {
@@ -235,11 +241,12 @@ fun ServersContent(
             state.scrollToItem(0)
         }
     }
-    val fabHide = remember { FabHide() }
+    val fabHide = rememberFabHide(q, kept)
     Column(if (fill || stretch) Modifier.fillMaxHeight() else Modifier) {
         if (pingWave) PingWave(pinging, progress)
         BoxWithConstraints(Modifier.weight(1f, fill = fill || stretch).then(if (pingFab) Modifier.nestedScroll(fabHide) else Modifier)) {
             val cols = adaptiveColumns(maxWidth.value.toInt(), columns)
+            val tight = tightTile(maxWidth, cols)
             LazyVerticalGrid(
                 state = state,
                 columns = GridCells.Fixed(cols),
@@ -247,11 +254,23 @@ fun ServersContent(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                fun tiles(list: List<Profile>, from: Int, prefix: String = "") = itemsIndexed(list, key = { _, p -> prefix + (keys[p] ?: p.remarks) }, contentType = { _, _ -> "server" }) { j, p ->
+                    ServerTile(
+                        p, pings[p.remarks], errors[p.remarks], p.remarks == selected, cols == 1, info,
+                        Modifier.animateItem(placementSpec = placement).then(if (q.isEmpty()) Modifier.enter(from + j / cols, since) else Modifier),
+                        waiting = waiting(p.remarks), tight = tight, onLongClick = { longPress(p) }
+                    ) {
+                        picked = p.remarks
+                        onSelect(p)
+                    }
+                }
+
+                fun rest(section: Section) = section.items.filter { it !== current && it !in pinned }
                 header?.let { h -> item(key = "header", span = { GridItemSpan(maxLineSpan) }, contentType = "header") { h() } }
                 current?.let { p ->
                     item(key = "current:" + (keys[p] ?: p.remarks), span = { GridItemSpan(maxLineSpan) }, contentType = "current") {
                         val land = remember { androidx.compose.animation.core.Animatable(if (picked == p.remarks) 0.86f else 1f) }
-                        LaunchedEffect(Unit) { if (land.value < 1f) land.animateTo(1f, androidx.compose.animation.core.spring(0.45f, 420f)) }
+                        LaunchedEffect(Unit) { if (land.value < 1f) land.animateTo(1f, Springs.bouncy()) }
                         ServerTile(
                             p, pings[p.remarks], errors[p.remarks], true, true, info,
                             Modifier.animateItem(fadeInSpec = Springs.effects(), placementSpec = placement, fadeOutSpec = Springs.effects())
@@ -270,41 +289,25 @@ fun ServersContent(
                 if (q.isNotEmpty() && sections.isEmpty()) {
                     item(key = "none", span = { GridItemSpan(maxLineSpan) }, contentType = "none") { NothingFound() }
                 }
+                val alone = lead?.let(::rest).orEmpty()
+                tiles(alone, 0)
                 if (pinned.isNotEmpty()) {
                     item(key = "pinned", span = { GridItemSpan(maxLineSpan) }, contentType = "section") {
-                        Box { SectionHeader(Section(stringResource(R.string.servers_pinned), pinned), pinned.size) }
+                        Box(Modifier.animateItem(placementSpec = placement)) { SectionHeader(Section(stringResource(R.string.servers_pinned), pinned), pinned.size) }
                     }
-                    itemsIndexed(pinned, key = { _, p -> "pin:" + (keys[p] ?: p.remarks) }, contentType = { _, _ -> "server" }) { j, p ->
-                        ServerTile(
-                            p, pings[p.remarks], errors[p.remarks], p.remarks == selected, cols == 1, info,
-                            Modifier.animateItem(placementSpec = placement).enter(j / cols, since),
-                            waiting = waiting(p.remarks), onLongClick = { longPress(p) }
-                        ) {
-                            picked = p.remarks
-                            onSelect(p)
-                        }
-                    }
+                    tiles(pinned, alone.size, "pin:")
                 }
-                var base = (pinned.size + cols - 1) / cols
+                var base = alone.size + (pinned.size + cols - 1) / cols
                 sections.forEachIndexed { i, full ->
-                    val section = full.copy(items = full.items.filter { it !== current && it !in pinned })
-                    if (full.items.isNotEmpty() && section.items.isEmpty()) return@forEachIndexed
+                    val section = full.copy(title = if (pinned.isNotEmpty() && full.items.isNotEmpty()) full.title.ifEmpty { every } else full.title, items = rest(full))
+                    if (full === lead || full.items.isNotEmpty() && section.items.isEmpty()) return@forEachIndexed
                     val gone = section.items.isEmpty() && notices?.hidden("", noticeText(section)) == true
                     if (!gone && (section.title.isNotEmpty() || section.note != null)) {
-                        item(key = "s$i", span = { GridItemSpan(maxLineSpan) }, contentType = "section") { Box { SectionHeader(section, full.items.size) } }
+                        item(key = "s$i", span = { GridItemSpan(maxLineSpan) }, contentType = "section") { Box(Modifier.animateItem(fadeInSpec = null, placementSpec = placement, fadeOutSpec = null)) { SectionHeader(section, full.items.size) } }
                     }
                     val from = base
                     base += (section.items.size + cols - 1) / cols
-                    itemsIndexed(section.items, key = { _, p -> keys[p] ?: p.remarks }, contentType = { _, _ -> "server" }) { j, p ->
-                        ServerTile(
-                            p, pings[p.remarks], errors[p.remarks], p.remarks == selected, cols == 1, info,
-                            Modifier.animateItem(placementSpec = placement).then(if (q.isEmpty()) Modifier.enter(from + j / cols, since) else Modifier),
-                            waiting = waiting(p.remarks), onLongClick = { longPress(p) }
-                        ) {
-                            picked = p.remarks
-                            onSelect(p)
-                        }
-                    }
+                    tiles(section.items, from)
                 }
             }
             if (pingFab) {
@@ -318,6 +321,15 @@ fun ServersContent(
                 )
             }
         }
+    }
+}
+
+@Composable
+internal fun KeepTop(state: androidx.compose.foundation.lazy.grid.LazyGridState, pinned: Int) {
+    val was = remember { intArrayOf(pinned) }
+    SideEffect {
+        if (pinned > was[0] && state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0) state.requestScrollToItem(0)
+        was[0] = pinned
     }
 }
 
@@ -339,15 +351,7 @@ private fun PingWave(pinging: Boolean, progress: Pair<Int, Int>) {
 }
 
 @Composable
-internal fun NothingFound() {
-    Text(
-        stringResource(R.string.servers_nothing_found),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        style = MaterialTheme.typography.bodyLarge,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp)
-    )
-}
+internal fun NothingFound() = EmptyPage(Glyph.Search, stringResource(R.string.servers_nothing_found), stringResource(R.string.servers_nothing_found_hint), top = 48.dp)
 
 private fun names(sections: List<Section>): List<String> = sections.flatMap { it.items }.filter { it.usable }.map { it.remarks }
 
@@ -369,13 +373,13 @@ internal fun search(sections: List<Section>, query: String): List<Section> {
     }
 }
 
-internal fun sorted(sections: List<Section>, sort: ServerSort, pings: Map<String, Int>): List<Section> = when (sort) {
+internal fun sorted(sections: List<Section>, sort: ServerSort, pings: Map<String, Int>, last: Set<String> = emptySet()): List<Section> = when (sort) {
     ServerSort.Default -> sections
 
     ServerSort.Ping -> sections.map { s ->
         s.copy(
             items = s.items.sortedWith(
-                compareBy<Profile> { it.members.isEmpty() }.thenBy { p ->
+                compareBy<Profile> { it.remarks in last }.thenBy { p ->
                     when (val v = pings[p.remarks]) {
                         null -> Int.MAX_VALUE - 2
                         Pings.FAILED -> Int.MAX_VALUE
@@ -389,7 +393,7 @@ internal fun sorted(sections: List<Section>, sort: ServerSort, pings: Map<String
 
     ServerSort.Name -> {
         val c = Collator.getInstance()
-        sections.map { s -> s.copy(items = s.items.sortedWith(compareBy<Profile> { it.members.isEmpty() }.thenBy(c) { it.name })) }
+        sections.map { s -> s.copy(items = s.items.sortedWith(compareBy<Profile> { it.members.isEmpty() }.thenBy { it.remarks in last }.thenBy(c) { it.name })) }
     }
 }
 
@@ -490,9 +494,11 @@ private fun BalancerSheet(
                             Modifier.weight(1f),
                             accent = false
                         )
+                    } else if (b.remarks == selected) {
+                        SelectedPlate(Modifier.weight(1f))
                     } else {
                         PillButton(
-                            if (b.remarks == selected) stringResource(R.string.servers_selected) else stringResource(R.string.servers_connect),
+                            stringResource(LocalServerCta.current),
                             {
                                 chosen = b
                                 close++
@@ -509,6 +515,7 @@ private fun BalancerSheet(
             PingWave(pinging && b.members.any { waiting(it.remarks) }, progress)
             BoxWithConstraints {
                 val cols = adaptiveColumns(maxWidth.value.toInt())
+                val tight = tightTile(maxWidth, cols)
                 LazyVerticalGrid(
                     state = state,
                     columns = GridCells.Fixed(cols),
@@ -523,7 +530,7 @@ private fun BalancerSheet(
                     itemsIndexed(members, key = { _, p -> p.remarks }) { j, p ->
                         ServerTile(
                             p, pings[p.remarks], errors[p.remarks], p.remarks == selected, cols == 1, info,
-                            Modifier.enter(j / cols, since), waiting = waiting(p.remarks), onLongClick = { details = p }
+                            Modifier.enter(j / cols, since), waiting = waiting(p.remarks), tight = tight, onLongClick = { details = p }
                         ) {
                             chosen = p
                             close++

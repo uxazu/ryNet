@@ -260,7 +260,7 @@ private class CameraScanner(private val ctx: Context, private val onResult: (Str
                 },
                 bg
             )
-        }.onFailure { onError(ctx.getString(R.string.settings_qr_camera_error, it.message.orEmpty())) }
+        }.onFailure { onError(ctx.getString(R.string.settings_qr_camera_unavailable)) }
     }
 
     fun close() {

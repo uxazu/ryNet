@@ -6,6 +6,7 @@ object Usage {
     private const val PREFS = "server-usage"
     private const val SEP = "\u0000"
     private const val TAB = "\u0000tab"
+    private const val HINT = "\u0000hint"
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -26,6 +27,13 @@ object Usage {
 
     fun keepTab(ctx: Context, id: String) {
         prefs(ctx).edit().putString(TAB, id).apply()
+    }
+
+    fun firstHint(ctx: Context): Boolean {
+        val p = prefs(ctx)
+        if (p.getBoolean(HINT, false)) return false
+        p.edit().putBoolean(HINT, true).apply()
+        return true
     }
 
     fun forget(ctx: Context, sub: String) {

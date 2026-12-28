@@ -3,14 +3,13 @@
 package dev.yzewe.rynet.ui
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -51,11 +50,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -63,10 +64,12 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -79,6 +82,8 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 internal class Item(
     val icon: ImageVector,
@@ -86,6 +91,7 @@ internal class Item(
     val summary: String?,
     val checked: Boolean? = null,
     val action: Boolean = false,
+    val plays: Boolean = checked != null,
     val busy: Boolean = false,
     val enabled: Boolean = true,
     val onClick: (() -> Unit)?
@@ -131,15 +137,7 @@ internal fun GroupCard(content: @Composable () -> Unit) {
 }
 
 @Composable
-internal fun Reveal(visible: Boolean, content: @Composable () -> Unit) {
-    AnimatedVisibility(
-        visible,
-        enter = fadeIn(tween(180)) + expandVertically(tween(220)),
-        exit = fadeOut(tween(140)) + shrinkVertically(tween(180))
-    ) {
-        Column { content() }
-    }
-}
+internal fun Reveal(visible: Boolean, content: @Composable () -> Unit) = Unroll(visible, content = content)
 
 @Composable
 internal fun NoteText(text: String?) {
@@ -155,7 +153,7 @@ internal fun Fold(visible: Boolean, content: @Composable () -> Unit) {
 }
 
 @Composable
-internal fun RowIcon(icon: ImageVector, source: InteractionSource, checked: Boolean? = null, circle: Boolean = false) {
+internal fun RowIcon(icon: ImageVector, source: InteractionSource? = null, checked: Boolean? = null, circle: Boolean = false, beat: Any? = null) {
     val c = MaterialTheme.colorScheme
     if (circle) {
         Box(Modifier.size(40.dp).clip(CircleShape).background(c.primaryContainer), contentAlignment = Alignment.Center) {
@@ -163,7 +161,7 @@ internal fun RowIcon(icon: ImageVector, source: InteractionSource, checked: Bool
         }
     } else {
         val tint by animateColorAsState(if (checked == true) c.primary else c.onSurfaceVariant, Springs.effects(), label = "rowIcon")
-        LiveIcon(icon, checked, source, tint)
+        LiveIcon(icon, checked, source, tint, beat = beat)
     }
 }
 
@@ -175,7 +173,7 @@ internal fun SettingRow(it: Item, circle: Boolean = false) {
     val src = remember { MutableInteractionSource() }
     SettingsRow(
         shape = RoundedCornerShape(Segments.Inner),
-        onClick = click?.let { f ->
+        onClick = click?.takeUnless { _ -> it.busy }?.let { f ->
             {
                 view.haptic(
                     when (it.checked) {
@@ -187,8 +185,8 @@ internal fun SettingRow(it: Item, circle: Boolean = false) {
                 f()
             }
         },
-        enabled = it.enabled && !it.busy,
-        leading = { RowIcon(it.icon, src, it.checked, circle) },
+        enabled = it.enabled,
+        leading = { RowIcon(it.icon, src.takeIf { _ -> it.plays }, it.checked, circle) },
         title = it.title,
         summary = it.summary,
         modifier = Modifier.semantics { if (it.checked != null) role = Role.Switch },
@@ -216,6 +214,7 @@ internal fun SettingsRow(
     overflow: TextOverflow = TextOverflow.Ellipsis,
     enabled: Boolean = true,
     faded: Boolean = false,
+    rolls: Boolean = false,
     onLongClick: (() -> Unit)? = null,
     interactionSource: MutableInteractionSource? = null,
     below: (@Composable () -> Unit)? = null,
@@ -224,7 +223,7 @@ internal fun SettingsRow(
 ) {
     val c = MaterialTheme.colorScheme
     val src = interactionSource ?: remember { MutableInteractionSource() }
-    val alpha by androidx.compose.animation.core.animateFloatAsState(if (enabled && !faded) 1f else 0.38f, Springs.effects(), label = "rowAlpha")
+    val alpha by androidx.compose.animation.core.animateFloatAsState(if (!enabled) 0.38f else if (faded) 0.7f else 1f, Springs.effects(), label = "rowAlpha")
     val dim = Modifier.alpha(alpha)
     Row(
         modifier
@@ -246,7 +245,10 @@ internal fun SettingsRow(
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f).then(dim), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, color = c.onSurface, style = PageType.rowTitle, maxLines = if (oneLine) 1 else Int.MAX_VALUE, overflow = overflow)
-            summary?.let { s -> Text(s, color = c.onSurfaceVariant, style = PageType.rowSummary, maxLines = if (oneLine) 1 else 3, overflow = if (oneLine) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis) }
+            summary?.let {
+                if (rolls) GlideText(it, c.onSurfaceVariant, PageType.rowSummary, maxLines = 3)
+                else Text(it, color = c.onSurfaceVariant, style = PageType.rowSummary, maxLines = if (oneLine) 1 else 3, overflow = if (oneLine) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis)
+            }
             below?.let {
                 Spacer(Modifier.height(6.dp))
                 it()
@@ -312,6 +314,8 @@ internal fun <T> DropdownChecks(
     }
 }
 
+private const val PICKED_MS = 170L
+
 @Composable
 private fun DropdownShell(
     icon: ImageVector,
@@ -324,6 +328,7 @@ private fun DropdownShell(
     val c = MaterialTheme.colorScheme
     val view = LocalView.current
     val src = remember { MutableInteractionSource() }
+    val scope = rememberCoroutineScope()
     var open by rememberSaveable { mutableStateOf(false) }
     val turn by animateFloatAsState(if (open && enabled) 180f else 0f, Springs.spatial(), label = "dropTurn")
     Column {
@@ -333,15 +338,23 @@ private fun DropdownShell(
                 view.haptic(Haptic.Tap)
                 open = !open
             },
-            leading = { RowIcon(icon, src) },
+            leading = { RowIcon(icon, beat = summary) },
             title = title,
             summary = summary,
             enabled = enabled,
+            rolls = true,
             interactionSource = src
         ) {
             Icon(Glyph.ExpandMore, contentDescription = null, tint = c.onSurfaceVariant, modifier = Modifier.graphicsLayer { rotationZ = turn })
         }
-        Reveal(open && enabled) { options { open = false } }
+        Reveal(open && enabled) {
+            options {
+                scope.launch {
+                    delay((PICKED_MS * (coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f)).toLong())
+                    open = false
+                }
+            }
+        }
     }
 }
 
@@ -437,11 +450,11 @@ internal fun <T> PickMenu(
 }
 
 @Composable
-internal fun BlockTitle(title: String, value: String? = null) {
+internal fun BlockTitle(title: String, value: String? = null, rank: Int = 0, inner: Boolean = false, first: Boolean = false) {
     val c = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, color = c.primary, style = PageType.header, modifier = Modifier.weight(1f))
-        value?.let { Text(it, color = c.onSurfaceVariant, style = PageType.header) }
+    Row(Modifier.fillMaxWidth().padding(top = if (first) 0.dp else 20.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, color = if (inner) c.onSurface else c.primary, style = PageType.header, modifier = Modifier.weight(1f))
+        value?.let { Text(it, color = c.onSurfaceVariant, style = PageType.header, modifier = Modifier.nudge(rank)) }
     }
 }
 
@@ -453,19 +466,20 @@ internal fun <T> ChoiceBlock(
     label: (T) -> String,
     summary: ((T) -> String)? = null,
     enabled: Boolean = true,
+    inner: Boolean = false,
     extra: @Composable (T) -> Unit = {},
     onSelect: (T) -> Unit
 ) {
     val c = MaterialTheme.colorScheme
     val alpha by animateFloatAsState(if (enabled) 1f else 0.38f, Springs.effects(), label = "choiceAlpha")
     Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-        BlockTitle(title)
-        Column(Modifier.alpha(alpha)) {
-            Choice(options, selected, label, onSelect, enabled = enabled)
+        BlockTitle(title, inner = inner)
+        Column {
+            Box(Modifier.alpha(alpha)) { Choice(options, selected, label, onSelect, enabled = enabled) }
             if (summary != null && options.any { summary(it).isNotEmpty() }) {
                 AnimatedContent(
                     targetState = selected,
-                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) using SizeTransform(clip = false) },
                     label = "choiceSummary"
                 ) { o ->
                     Text(summary(o), style = PageType.rowSummary, color = c.onSurfaceVariant, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
@@ -485,6 +499,8 @@ internal fun <T> StepBlock(
     label: (T) -> String,
     tick: (T) -> String = label,
     enabled: Boolean = true,
+    inner: Boolean = false,
+    first: Boolean = false,
     live: Boolean = false,
     onSelect: (T) -> Unit
 ) {
@@ -504,35 +520,48 @@ internal fun <T> StepBlock(
         heard = at
         view.haptic(Haptic.Segment)
     }
-    LaunchedEffect(at) { if (live && steps[at] != latestSelected) latestSelect(steps[at]) }
+    var held by remember { mutableStateOf(false) }
+    val grip by animateFloatAsState(if (held) 1f else 0f, Springs.spatial(), label = "stepGrip")
+    val glide = animateFloatAsState(state.coercedValueAsFraction, spring(dampingRatio = 0.8f, stiffness = 900f), label = "stepGlide")
+    var reach by remember { mutableIntStateOf(0) }
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val tickStyle = MaterialTheme.typography.labelMedium
     val alpha by animateFloatAsState(if (enabled) 1f else 0.38f, Springs.effects(), label = "stepAlpha")
     Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-        BlockTitle(title, label(steps[at]))
+        BlockTitle(title, label(steps[at]), at, inner, first)
         Slider(
             state = state,
-            onValueChange = { state.value = it },
+            onValueChange = {
+                held = true
+                state.value = it
+                if (live) latestSteps[it.roundToInt().coerceIn(latestSteps.indices)].let { step -> if (step != latestSelected) latestSelect(step) }
+            },
             onValueChangeFinished = {
+                held = false
                 latestSteps[state.value.roundToInt().coerceIn(latestSteps.indices)].let { if (it != latestSelected) latestSelect(it) }
             },
             enabled = enabled,
             modifier = Modifier.alpha(alpha).fillMaxWidth().height(60.dp).semantics { stateDescription = label(steps[at]) },
             thumb = {
-                Box(Modifier.size(16.dp, 60.dp)) {
-                    Box(Modifier.align(Alignment.TopCenter).width(4.dp).height(36.dp).drawBehind { drawRoundRect(scheme.value.primary, cornerRadius = CornerRadius(2.dp.toPx())) })
+                Box(Modifier.size(16.dp, 60.dp).graphicsLayer { translationX = (glide.value - state.coercedValueAsFraction) * reach }) {
+                    Box(
+                        Modifier.align(Alignment.TopCenter).width(4.dp).height(36.dp).drawBehind {
+                            val slim = 1.dp.toPx() * grip
+                            drawRoundRect(scheme.value.primary, Offset(slim, 0f), Size(size.width - 2 * slim, size.height), CornerRadius(2.dp.toPx()))
+                        }
+                    )
                 }
             },
             track = { state ->
-                Canvas(Modifier.fillMaxWidth().height(60.dp)) {
+                Canvas(Modifier.fillMaxWidth().height(60.dp).onSizeChanged { reach = it.width }) {
                     val c = scheme.value
                     val h = 16.dp.toPx()
                     val mid = 18.dp.toPx()
                     val top = mid - h / 2
                     val w = size.width
-                    val x = state.coercedValueAsFraction * w
+                    val x = glide.value * w
                     val gap = 6.dp.toPx()
-                    val half = 2.dp.toPx()
+                    val half = (2.dp - 1.dp * grip).toPx()
                     val small = CornerRadius(2.dp.toPx())
                     val round = CornerRadius(h / 2)
                     val activeEnd = x - half - gap
