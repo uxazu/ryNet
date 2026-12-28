@@ -41,5 +41,8 @@ jobs:
             ~/.cargo/registry
             core/target
           key: core-check-${{ hashFiles('core/Cargo.lock') }}
+      - run: |
+          pip install -q ziglang
+          python -c "import ziglang, os; print(os.path.dirname(ziglang.__file__))" >> $env:GITHUB_PATH
       - run: cargo check --locked --tests -p rv-desktop -p rv-core -p rv-host -p rv-tray
         working-directory: core
