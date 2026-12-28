@@ -10,6 +10,7 @@ pub fn build(name: &str, about: &str, version: &str) -> String {
     let numbers = version.split('.').chain(std::iter::repeat("0")).take(3).collect::<Vec<_>>().join(", ");
     let text = std::fs::read_to_string(pack.join("rynet.rc"))
         .unwrap()
+        .replace("\r\n", "\n")
         .replace("#include <winver.h>\n#include \"rynet_version.h\"\n", "")
         .replace("RYNET_VERSION_MAJOR, RYNET_VERSION_MINOR, RYNET_VERSION_PATCH", &numbers)
         .replace("RYNET_VERSION_STR", &format!("{version:?}"))

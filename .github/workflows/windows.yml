@@ -26,7 +26,7 @@ jobs:
       CARGO_PROFILE_RELEASE_LTO: "off"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
     steps:
-      - run: git config --global core.longpaths true
+      - run: git config --global core.longpaths true; git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - run: Copy-Item desktop/packaging/windows/test_killswitch.py $env:RUNNER_TEMP
@@ -54,7 +54,7 @@ jobs:
           - { dir: core, args: -p rv-desktop -p rv-service --features rv-desktop/plugins }
           - { dir: desktop, args: "" }
     steps:
-      - run: git config --global core.longpaths true
+      - run: git config --global core.longpaths true; git config --global core.autocrlf false
       - uses: actions/checkout@v4
       - run: |
           pip install -q ziglang
@@ -66,7 +66,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 90
     steps:
-      - run: git config --global core.longpaths true
+      - run: git config --global core.longpaths true; git config --global core.autocrlf false
       - uses: actions/checkout@v4
       - run: |
           pip install -q ziglang
