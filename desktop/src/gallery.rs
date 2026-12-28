@@ -86,6 +86,7 @@ fn gallery() {
         window.set_size(PhysicalSize::new(w, h));
         app.ui.compact = w < 600;
         app.ui.split = w >= 1000;
+        app.ui.cols = (w as usize / 308).max(1);
         view::sync(app, ALL);
         let mut pixels = SharedPixelBuffer::<Rgb8Pixel>::new(w, h);
         // The first pass makes what has just appeared, its animations start after it.
