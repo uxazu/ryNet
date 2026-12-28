@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+use std::collections::HashSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -10,6 +12,7 @@ use crate::util::*;
 use crate::{corelink, store};
 
 pub const WINDOWS: bool = cfg!(windows);
+pub const BY_HAND: &str = "by-hand:";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn speaks_russian(tag: &str) -> bool {
@@ -205,6 +208,49 @@ pub fn launcher() -> PathBuf {
     }
 }
 
+#[cfg(unix)]
+pub fn start_after_exit() -> bool {
+    let exe = launcher().to_string_lossy().trim_end_matches(" (deleted)").to_string();
+    let wait = "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; exec \"$2\"";
+    detached("sh", &["-c", wait, "sh", &std::process::id().to_string(), &exe]);
+    true
+}
+
+#[cfg(windows)]
+pub fn start_after_exit() -> bool {
+    false
+}
+
+#[cfg(target_os = "linux")]
+pub fn install_package(file: &Path, sha: &str) -> Result<(), String> {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let put = match name.rsplit('.').next() {
+        Some("deb") => "DEBIAN_FRONTEND=noninteractive apt-get install -y \"$f\"",
+        Some("rpm") => {
+            "if command -v dnf >/dev/null; then dnf install -y \"$f\"; \
+             elif command -v zypper >/dev/null; then zypper --non-interactive install --allow-unsigned-rpm \"$f\"; \
+             else rpm -U \"$f\"; fi"
+        }
+        _ => "pacman -U --noconfirm \"$f\"",
+    };
+    let script = format!(
+        "d=$(mktemp -d) && chmod 755 \"$d\" && f=\"$d/\"{} && cp -- {} \"$f\" && test \"$(sha256sum \"$f\" | cut -c1-64)\" = {} && {{ {put}; }}; \
+         r=$?; rm -rf \"$d\"; exit $r",
+        quoted(&name),
+        quoted(&file.to_string_lossy()),
+        quoted(sha)
+    );
+    let refused = t("установка отменена", "installation canceled");
+    let replaced = || std::env::current_exe().is_ok_and(|p| p.to_string_lossy().ends_with(" (deleted)"));
+    let asked = as_root(&script, &t("anet: установка обновления", "anet: installing the update"), refused.clone())?;
+    if asked && !replaced() { Err(refused) } else { Ok(()) }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn install_package(_: &Path, _: &str) -> Result<(), String> {
+    Err(String::new())
+}
+
 pub fn autostart(on: bool) -> Result<(), String> {
     let cmd = launcher().to_string_lossy().into_owned();
     let failed = || t("Не удалось изменить автозапуск", "Couldn't change autostart");
@@ -245,8 +291,61 @@ pub fn autostart(on: bool) -> Result<(), String> {
     }
 }
 
-pub fn processes() -> Vec<String> {
-    let mut all: Vec<String> = Vec::new();
+#[derive(Clone, Debug)]
+pub struct Program {
+    pub name: String,
+    pub title: String,
+    pub app: bool,
+}
+
+#[cfg(target_os = "linux")]
+fn shortcut(text: &str) -> Option<String> {
+    let body = text.split_once("[Desktop Entry]")?.1.split("\n[").next()?;
+    let value = |key: &str| body.lines().find_map(|l| l.strip_prefix(key)?.trim_start().strip_prefix('=')).map(str::trim);
+    if [value("NoDisplay"), value("Hidden")].contains(&Some("true")) {
+        return None;
+    }
+    let mut words = value("Exec")?.split_whitespace().map(|w| w.trim_matches('"')).skip_while(|w| *w == "env" || w.contains('='));
+    let program = match base(words.next()?) {
+        "flatpak" => words.find_map(|w| w.strip_prefix("--command="))?,
+        "sh" | "bash" => return None,
+        program => program,
+    };
+    Some(program.to_lowercase())
+}
+
+#[cfg(target_os = "linux")]
+fn shortcuts() -> HashSet<String> {
+    let shared = std::env::var("XDG_DATA_DIRS").ok().filter(|d| !d.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    let own = store::xdg("XDG_DATA_HOME", ".local/share");
+    let dirs = shared.split(':').map(PathBuf::from).chain([own]).filter_map(|d| std::fs::read_dir(d.join("applications")).ok());
+    dirs.flatten().flatten().filter_map(|e| shortcut(&std::fs::read_to_string(e.path()).ok()?)).collect()
+}
+
+#[cfg(not(windows))]
+fn base(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+#[cfg(windows)]
+fn image(pid: u32) -> Option<String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::*;
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len);
+        CloseHandle(h);
+        (ok != 0).then(|| narrow(&buf[..len as usize]))
+    }
+}
+
+pub fn processes() -> Vec<Program> {
+    let mut all: Vec<Program> = Vec::new();
     #[cfg(windows)]
     unsafe {
         use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
@@ -256,29 +355,43 @@ pub fn processes() -> Vec<String> {
             let mut e: PROCESSENTRY32W = std::mem::zeroed();
             e.dwSize = size_of::<PROCESSENTRY32W>() as u32;
             let mut ok = Process32FirstW(snap, &mut e);
+            let system = std::env::var("SystemRoot").unwrap_or_default().to_lowercase();
             while ok != 0 {
-                all.push(narrow(&e.szExeFile));
+                let name = narrow(&e.szExeFile);
+                let app = image(e.th32ProcessID).is_some_and(|p| !p.to_lowercase().starts_with(&system));
+                all.push(Program { title: name.clone(), name, app });
                 ok = Process32NextW(snap, &mut e);
             }
             CloseHandle(snap);
         }
     }
     #[cfg(target_os = "macos")]
-    all.extend(out("ps", &["-axco", "comm="]).unwrap_or_default().lines().map(|l| l.trim().to_string()));
+    all.extend(out("ps", &["-axo", "comm="]).unwrap_or_default().lines().map(|l| {
+        let name = base(l.trim()).to_string();
+        Program { title: name.clone(), name, app: l.contains(".app/Contents/MacOS/") && !l.starts_with("/System/Library/") }
+    }));
     #[cfg(target_os = "linux")]
     if let Ok(dir) = std::fs::read_dir("/proc") {
+        let known = shortcuts();
         for e in dir.flatten() {
             if e.file_name().to_string_lossy().starts_with(|c: char| c.is_ascii_digit())
                 && let Ok(name) = std::fs::read_to_string(e.path().join("comm"))
                 && !name.trim().is_empty()
                 && !name.starts_with("kworker")
             {
-                all.push(name.trim().to_string());
+                let name = name.trim().to_string();
+                let started = std::fs::read(e.path().join("cmdline")).unwrap_or_default();
+                let started = String::from_utf8_lossy(started.split(|b| *b == 0).next().unwrap_or_default()).into_owned();
+                let file = std::fs::read_link(e.path().join("exe")).unwrap_or_default();
+                let names = [base(&started), base(file.to_str().unwrap_or_default())];
+                let title = names.into_iter().find(|n| name.len() == 15 && n.starts_with(&name)).unwrap_or(&name).to_string();
+                let app = known.contains(&name.to_lowercase()) || names.iter().any(|n| known.contains(&n.to_lowercase()));
+                all.push(Program { name, title, app });
             }
         }
     }
-    all.sort_by_key(|n| n.to_lowercase());
-    all.dedup();
+    all.sort_by_key(|p| (p.title.to_lowercase(), !p.app));
+    all.dedup_by(|a, b| a.name == b.name);
     all
 }
 
@@ -407,7 +520,7 @@ pub fn firewall_ready() -> bool {
 pub fn grant_tun() -> Result<(), String> {
     Err(t(
         "Режим «Весь трафик» на macOS пока не поддерживается: работает режим прокси",
-        "\"All traffic\" mode isn't supported on macOS yet: proxy mode works",
+        "“All traffic” mode isn't supported on macOS yet: proxy mode works",
     ))
 }
 
@@ -453,14 +566,14 @@ fn terminal() -> Option<Vec<&'static str>> {
 pub fn grant_tun() -> Result<(), String> {
     if std::env::var_os("RYNET_CORE").is_some_and(|e| !e.is_empty()) {
         return Err(t(
-            "Задана переменная RYNET_CORE: права выдаются только ядру из комплекта приложения. Уберите её и повторите",
-            "RYNET_CORE is set: the permission is granted only to the core shipped with the app. Unset it and try again",
+            "Задана переменная RYNET_CORE: права выдаются только службе из комплекта приложения. Уберите её и повторите",
+            "RYNET_CORE is set: the permission is granted only to the service shipped with the app. Unset it and try again",
         ));
     }
-    let missing = || t("Не найдено ядро приложения", "The app's core wasn't found");
+    let missing = || t("Не найден файл rynet-core: переустановите anet", "The rynet-core file wasn't found: reinstall anet");
     let core = corelink::bundled().canonicalize().map_err(|_| missing())?;
     let sum = digest(&core).ok_or_else(missing)?;
-    let q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    let q = quoted;
     let dst = corelink::GRANTED;
     let (dir, tmp) = (dst.rsplit_once('/').map_or("", |p| p.0), format!("{dst}.new"));
     let (dir, tmp) = (q(dir), q(&tmp));
@@ -468,7 +581,7 @@ pub fn grant_tun() -> Result<(), String> {
         format!(
             "{{ mkdir -p {dir} && chown 0:0 {dir} && chmod 755 {dir} && rm -f {tmp} && cp -- {} {tmp} && test \"$(sha256sum {tmp} | cut -c1-64)\" = {} \
              && chown 0:0 {tmp} && chmod 755 {tmp} && setcap cap_net_admin,cap_net_raw+ep {tmp} && mv -f {tmp} {}; }} \
-             || {{ rm -f {tmp}; echo 'ryNet: the core was not installed'; exit 1; }}",
+             || {{ rm -f {tmp}; echo 'anet: the core was not installed'; exit 1; }}",
             q(&core.to_string_lossy()),
             q(&sum),
             q(dst)
@@ -478,33 +591,41 @@ pub fn grant_tun() -> Result<(), String> {
         "if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q 'Status: active'; then ufw allow in on rynet0 >/dev/null; fi".into(),
     ]
     .join(" && ");
-    let not_granted = || t("Разрешение не выдано", "Permission not granted");
-    let ran = run_for("pkexec", &["sh", "-c", &script], 300_000);
-    if matches!(ran, Some((0, _))) {
-        return corelink::granted().then_some(()).ok_or_else(not_granted);
-    }
+    let title = t("anet: разрешение режима «Весь трафик»", "anet: allowing “All traffic” mode");
+    let in_terminal = as_root(&script, &title, t("Разрешение отменено", "Permission canceled"))?;
+    let ready = (!in_terminal || firewall_ready()) && corelink::granted();
+    ready.then_some(()).ok_or_else(|| t("Разрешение не выдано", "Permission not granted"))
+}
+
+#[cfg(target_os = "linux")]
+fn quoted(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+#[cfg(target_os = "linux")]
+fn as_root(script: &str, title: &str, refused: String) -> Result<bool, String> {
+    let ran = run_for("pkexec", &["sh", "-c", script], 300_000);
     let (code, text) = ran.unwrap_or((127, String::new()));
+    if code == 0 {
+        return Ok(false);
+    }
     if code != 127 && !text.to_lowercase().contains("authentication agent") {
-        return Err(if text.is_empty() { t("Разрешение отменено", "Permission canceled") } else { text });
+        return Err(if code == 126 || text.is_empty() { refused } else { text });
     }
     let Some(term) = terminal() else {
-        return Err(t(
-            "Нет агента polkit и терминала — выполните в терминале: sudo sh -c %1",
-            "No polkit agent or terminal — run in a terminal: sudo sh -c %1",
-        )
-        .replace("%1", &q(&script)));
+        return Err(format!("{BY_HAND}sudo sh -c {}", quoted(script)));
     };
     let ask = format!(
         "echo {}; sudo sh -c {} && echo {} || echo {}; sleep 2",
-        q(&t("anet: разрешение режима «Весь трафик»", "anet: allowing \"All traffic\" mode")),
-        q(&script),
-        q(&t("Готово", "Done")),
-        q(&t("Не удалось", "Failed"))
+        quoted(title),
+        quoted(script),
+        quoted(&t("Готово", "Done")),
+        quoted(&t("Не удалось", "Failed"))
     );
     let mut args = term[1..].to_vec();
     args.extend(["sh", "-c", &ask]);
     run_for(term[0], &args, 600_000);
-    (firewall_ready() && corelink::granted()).then_some(()).ok_or_else(not_granted)
+    Ok(true)
 }
 
 #[cfg(windows)]
@@ -513,13 +634,15 @@ pub fn grant_tun() -> Result<(), String> {
     if !win::can_elevate() {
         return Err(t(
             "Режим «Весь трафик» работает только в учётной записи администратора Windows",
-            "\"All traffic\" mode works only in a Windows administrator account",
+            "“All traffic” mode works only in a Windows administrator account",
         ));
     }
     let core = corelink::bundled();
-    let dll =
-        corelink::resource(rv_service::DLL, false).ok_or_else(|| t("Нет wintun.dll в пакете", "wintun.dll is missing from the package"))?;
-    let sum = |f: &Path| digest(f).ok_or_else(|| t("Не найдено ядро приложения", "The app's core wasn't found"));
+    let dll = corelink::resource(rv_service::DLL, false)
+        .ok_or_else(|| t("Не хватает файла wintun.dll: переустановите anet", "wintun.dll is missing: reinstall anet"))?;
+    let sum = |f: &Path| {
+        digest(f).ok_or_else(|| t("Не найден файл rynet-core: переустановите anet", "The rynet-core file wasn't found: reinstall anet"))
+    };
     let args = format!(
         "--install --client {} --core-sum {} --dll-sum {} --lang {}",
         rv_service::quote(&win::my_path()),
@@ -533,7 +656,56 @@ pub fn grant_tun() -> Result<(), String> {
         Err(e) if e.raw_os_error() == Some(1223) => return Err(t("Разрешение отменено", "Permission canceled")),
         Err(e) => e.to_string(),
     };
-    Err(t("Не удалось установить ядро: %1", "Couldn't install the core: %1").replace("%1", &why))
+    Err(t("Не удалось настроить службу VPN: %1", "Couldn't set up the VPN service: %1").replace("%1", &why))
+}
+
+#[cfg(windows)]
+pub fn revocable() -> bool {
+    true
+}
+
+#[cfg(windows)]
+pub fn revoke_tun() -> Result<(), String> {
+    use rv_service::win;
+    let args = format!("--uninstall --client {} --lang {}", rv_service::quote(&win::my_path()), if ru() { "ru" } else { "en" });
+    let why = match win::elevate(&corelink::bundled(), &args) {
+        Ok(0) => return Ok(()),
+        Ok(code) => failure(code),
+        Err(e) if e.raw_os_error() == Some(1223) => return Err(t("Разрешение осталось", "Permission kept")),
+        Err(e) => e.to_string(),
+    };
+    Err(t("Не удалось забрать разрешение: %1", "Couldn't remove the permission: %1").replace("%1", &why))
+}
+
+#[cfg(target_os = "linux")]
+pub fn revocable() -> bool {
+    Path::new(corelink::GRANTED).exists()
+}
+
+#[cfg(target_os = "linux")]
+pub fn revoke_tun() -> Result<(), String> {
+    let script = [
+        format!("rm -f {0} {0}.new", corelink::GRANTED).as_str(),
+        "rm -f /etc/polkit-1/rules.d/49-rynet-resolved.rules /etc/polkit-1/localauthority/50-local.d/49-rynet-resolved.pkla",
+        "rmdir /usr/local/lib/rynet 2>/dev/null",
+        "if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then firewall-cmd --permanent --zone=trusted --remove-interface=rynet0 >/dev/null 2>&1 && firewall-cmd --reload >/dev/null 2>&1; fi",
+        "if command -v ufw >/dev/null; then ufw delete allow in on rynet0 >/dev/null 2>&1; fi",
+        "true",
+    ]
+    .join("; ");
+    let title = t("anet: отмена разрешения режима «Весь трафик»", "anet: removing “All traffic” permission");
+    as_root(&script, &title, t("Разрешение осталось", "Permission kept"))?;
+    (!revocable()).then_some(()).ok_or_else(|| t("Разрешение осталось", "Permission kept"))
+}
+
+#[cfg(target_os = "macos")]
+pub fn revocable() -> bool {
+    false
+}
+
+#[cfg(target_os = "macos")]
+pub fn revoke_tun() -> Result<(), String> {
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -555,8 +727,10 @@ fn failure(code: i32) -> String {
         Step::Rights => t("нет прав администратора", "no administrator rights"),
         Step::Copy => t("файлы не скопировались в Program Files", "the files weren't copied to Program Files"),
         Step::Changed => t("файлы изменились во время установки, повторите", "the files changed during the setup, try again"),
-        Step::Stop => t("прежнее ядро не остановилось", "the previous core didn't stop"),
-        Step::Replace => t("прежнее ядро занято другой программой", "the previous core is in use by another app"),
+        Step::Stop => t("прежняя служба anet не остановилась", "the previous anet service didn't stop"),
+        Step::Replace => {
+            t("файлы прежней службы anet заняты другой программой", "the previous anet service's files are in use by another app")
+        }
         Step::Service => t("служба не установилась", "the service wasn't installed"),
         Step::Remove => t("служба не удалилась", "the service wasn't removed"),
     };
@@ -690,5 +864,20 @@ pub mod reg {
 
     pub fn remove_key(key: &str) {
         unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(key).as_ptr()) };
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcuts_name_their_program() {
+        let of = |exec: &str| shortcut(&format!("[Desktop Entry]\nName=X\nExec={exec}\n\n[Desktop Action new]\nExec=other\n"));
+        assert_eq!(of("/usr/bin/Telegram -- %u").as_deref(), Some("telegram"));
+        assert_eq!(of("env A=1 \"/opt/some/code\" %F").as_deref(), Some("code"));
+        assert_eq!(of("/usr/bin/flatpak run --command=zen org.zen %U").as_deref(), Some("zen"));
+        assert_eq!(of("sh -c \"x\""), None);
+        assert_eq!(of("htop\nNoDisplay=true"), None);
     }
 }

@@ -47,6 +47,7 @@ struct Activity {
     eof: Cell<bool>,
     eof_side: Cell<Option<Side>>,
     gap: Cell<Duration>,
+    waited: Cell<Duration>,
     wake: Notify,
     failed: Cell<Option<Side>>,
 }
@@ -58,6 +59,9 @@ impl Activity {
         if n == 0 {
             if !self.eof.replace(true) {
                 self.eof_side.set(Some(from));
+                if from == Side::Local {
+                    self.waited.set(now - self.last.get());
+                }
                 self.last.set(now);
                 self.wake.notify_one();
             }
@@ -294,6 +298,7 @@ where
         eof: Cell::new(false),
         eof_side: Cell::new(None),
         gap: Cell::new(Duration::ZERO),
+        waited: Cell::new(Duration::ZERO),
         wake: Notify::new(),
         failed: Cell::new(None),
     };
@@ -330,8 +335,8 @@ where
         }
     };
     let error_side = error.as_ref().and(act.failed.get());
-    let quiet = Instant::now() - act.last.get();
-    for _ in 0..2 {
+    let quiet = (Instant::now() - act.last.get()).max(act.waited.get());
+    for _ in 0..if cut { 0 } else { 2 } {
         if !matches!(tokio::time::timeout(CLOSE_TIMEOUT, tokio::io::AsyncWriteExt::shutdown(&mut *remote)).await, Ok(Ok(()))) {
             break;
         }

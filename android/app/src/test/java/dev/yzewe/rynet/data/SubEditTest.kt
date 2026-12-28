@@ -42,7 +42,7 @@ class SubEditTest {
     fun editKeepsIdAndOldUrlWhenTheNewOneFails() {
         Subs.import(ctx, Sub("a", info), "[]")
         Subs.select(ctx, Selection("a", "p"))
-        Settings.save(ctx, Settings().pin("a", "p", true).serverDns("a", "p", "1.1.1.1").autoWlServer("a", "p", true))
+        Settings.save(ctx, Settings().pin("a", "p", true).serverDns("a", "p", "1.1.1.1").autoWlMany("a", listOf("p"), true))
         assertThrows(Exception::class.java) { Subs.edit(ctx, "a", "Новое", "http://127.0.0.1:9/sub") }
         assertEquals("https://sub.example/a", sub("a").info.url)
         assertEquals("Панель", sub("a").info.title)
@@ -119,5 +119,42 @@ class SubEditTest {
         val (_, new) = Backup.apply(ctx, Backup.read(file), setOf(Backup.Part.App))
         assertEquals(0xFF6750A4.toInt(), new.seedColor)
         assertFalse(new.wallpaperColors)
+    }
+
+    private fun serve(answers: Int, body: String, before: () -> Unit = {}): Int {
+        val s = java.net.ServerSocket(0)
+        repeat(answers) {
+            kotlin.concurrent.thread(isDaemon = true) {
+                s.accept().use { c ->
+                    val r = c.getInputStream().bufferedReader()
+                    while (r.readLine()?.isNotEmpty() == true) Unit
+                    before()
+                    c.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body".toByteArray())
+                }
+            }
+        }
+        return s.localPort
+    }
+
+    private val link = "ss://YWVzLTI1Ni1nY206dGVzdA==@a.example:8388#One"
+
+    @Test
+    fun refreshingAllAtOnceKeepsEveryResult() {
+        val ids = (1..12).map { "s$it" }
+        val port = serve(ids.size, link)
+        ids.forEach { Subs.import(ctx, Sub(it, info.copy(url = "http://127.0.0.1:$port/$it")), "[]") }
+        ids.map { id -> kotlin.concurrent.thread { Subs.fetch(ctx, sub(id).info.url, id) } }.forEach { it.join() }
+        assertEquals(ids, Subs.list(ctx).map { it.id })
+        assertTrue(Subs.list(ctx).all { it.info.updatedAt > 1 })
+    }
+
+    @Test
+    fun aSubscriptionRemovedDuringItsRefreshStaysRemoved() {
+        val port = serve(1, link) { Subs.remove(ctx, "a") }
+        val url = "http://127.0.0.1:$port/a"
+        Subs.import(ctx, Sub("a", info.copy(url = url)), "[]")
+        Subs.fetch(ctx, url, "a")
+        assertTrue(Subs.list(ctx).none { it.id == "a" })
+        assertNull(Subs.body(ctx, "a"))
     }
 }

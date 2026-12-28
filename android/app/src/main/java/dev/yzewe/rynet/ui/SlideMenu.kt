@@ -1,12 +1,17 @@
 package dev.yzewe.rynet.ui
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
+import androidx.compose.animation.core.rememberTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -27,7 +32,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -35,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,12 +55,15 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -69,10 +77,14 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -91,7 +103,16 @@ class SlideItem(
     internal fun flipped() = SlideItem(id, title, subtitle, flag, trailing, selected, icon, danger, checked?.not())
 }
 
-internal class SlideMenu(val items: List<SlideItem>, val anchor: Rect, val onPick: (SlideItem) -> Unit, val corner: Dp = 28.dp, val ring: Boolean = true)
+internal class SlideMenu(val items: List<SlideItem>, val anchor: Rect, val onPick: (SlideItem) -> Unit, val corner: Dp = 28.dp, val ring: Boolean = true, val squeeze: Squeeze? = null)
+
+typealias Squeeze = Animatable<Float, AnimationVector1D>
+
+fun Modifier.squeezed(by: Squeeze): Modifier = graphicsLayer {
+    scaleX = 1f - SQUEEZE * by.value
+    scaleY = scaleX
+}
+
+private const val SQUEEZE = 0.035f
 
 @Stable
 class SlideMenuState {
@@ -101,10 +122,10 @@ class SlideMenuState {
     internal val bounds = mutableStateMapOf<Int, Rect>()
     val isOpen get() = menu != null
 
-    internal fun open(items: List<SlideItem>, anchor: Rect, onPick: (SlideItem) -> Unit, corner: Dp = 28.dp, ring: Boolean = true) {
+    internal fun open(items: List<SlideItem>, anchor: Rect, onPick: (SlideItem) -> Unit, corner: Dp = 28.dp, ring: Boolean = true, squeeze: Squeeze? = null) {
         bounds.clear()
         hovered = null
-        menu = SlideMenu(items, anchor, onPick, corner, ring).also { last = it }
+        menu = SlideMenu(items, anchor, onPick, corner, ring, squeeze).also { last = it }
     }
 
     internal fun hit(p: Offset): Int? = bounds.entries.firstOrNull { it.value.contains(p) }?.key
@@ -127,7 +148,7 @@ class SlideMenuState {
         if (item?.checked != null) {
             val next = item.flipped()
             hovered = null
-            menu = SlideMenu(m.items.toMutableList().also { it[i] = next }, m.anchor, m.onPick, m.corner, m.ring).also { last = it }
+            menu = SlideMenu(m.items.toMutableList().also { it[i] = next }, m.anchor, m.onPick, m.corner, m.ring, m.squeeze).also { last = it }
             m.onPick(next)
             return
         }
@@ -153,7 +174,8 @@ fun Modifier.holdToSlide(
     onTap: () -> Unit = {},
     tapOpens: Boolean = false,
     corner: Dp = 28.dp,
-    ring: Boolean = true
+    ring: Boolean = true,
+    squeeze: Squeeze? = null
 ): Modifier = composed {
     val items by androidx.compose.runtime.rememberUpdatedState(items)
     val onPick by androidx.compose.runtime.rememberUpdatedState(onPick)
@@ -164,7 +186,7 @@ fun Modifier.holdToSlide(
     val interaction = remember { MutableInteractionSource() }
     var held by remember { mutableStateOf(false) }
     this
-        .onGloballyPositioned { anchor = it.boundsInRoot() }
+        .onGloballyPositioned { if (squeeze == null || squeeze.value == 0f) anchor = it.boundsInRoot() }
         .then(if (indicate) Modifier.indication(interaction, ripple()) else Modifier)
         .onKeyEvent { e ->
             val down = e.type == KeyEventType.KeyDown
@@ -186,20 +208,35 @@ fun Modifier.holdToSlide(
                 if (e.nativeKeyEvent.repeatCount == 1 && enabled) {
                     held = true
                     view.haptic(Haptic.LongPress)
-                    state.open(items(), anchor, onPick, corner, ring)
+                    state.open(items(), anchor, onPick, corner, ring, squeeze)
                 }
             } else if (!held) {
-                if (tapOpens && enabled) state.open(items(), anchor, onPick, corner, ring) else onTap()
+                if (tapOpens && enabled) state.open(items(), anchor, onPick, corner, ring, squeeze) else onTap()
             }
             true
         }
         .focusable(interactionSource = interaction)
+        .semantics(mergeDescendants = true) {
+            role = Role.Button
+            onClick {
+                if (tapOpens && enabled) state.open(items(), anchor, onPick, corner, ring, squeeze) else onTap()
+                true
+            }
+            if (enabled) {
+                onLongClick {
+                    state.open(items(), anchor, onPick, corner, ring, squeeze)
+                    true
+                }
+            }
+        }
         .pointerInput(enabled) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val press = PressInteraction.Press(down.position)
                 scope.launch { interaction.emit(press) }
+                if (enabled) squeeze?.let { scope.launch { it.animateTo(1f, tween(viewConfiguration.longPressTimeoutMillis.toInt(), easing = FastOutSlowInEasing)) } }
                 val long = if (enabled) awaitLongPressOrCancellation(down.id) else null
+                squeeze?.let { scope.launch { it.animateTo(0f, Springs.spatial()) } }
                 if (long == null) {
                     val tapped = tapped(down.id)
                     if (!enabled) {
@@ -211,7 +248,7 @@ fun Modifier.holdToSlide(
                     scope.launch { interaction.emit(if (tapped) PressInteraction.Release(press) else PressInteraction.Cancel(press)) }
                     if (tapped && tapOpens) {
                         view.haptic(Haptic.Tap)
-                        state.open(items(), anchor, onPick, corner, ring)
+                        state.open(items(), anchor, onPick, corner, ring, squeeze)
                     } else if (tapped) {
                         onTap()
                     }
@@ -219,7 +256,7 @@ fun Modifier.holdToSlide(
                 }
                 scope.launch { interaction.emit(PressInteraction.Release(press)) }
                 view.haptic(Haptic.LongPress)
-                state.open(items(), anchor, onPick, corner, ring)
+                state.open(items(), anchor, onPick, corner, ring, squeeze)
                 val origin = long.position
                 var moved = false
                 long.consume()
@@ -252,6 +289,7 @@ fun BoxScope.SlideMenuHost(state: SlideMenuState) {
     val c = MaterialTheme.colorScheme
     val scrim by animateFloatAsState(if (state.isOpen) 0.32f else 0f, MaterialTheme.motionScheme.defaultEffectsSpec(), label = "scrim")
     val m = state.shown ?: state.lastShown
+    BackHandler(state.isOpen) { state.close() }
     Box(
         Modifier.matchParentSize().onGloballyPositioned {
             origin = it.positionInRoot()
@@ -263,30 +301,55 @@ fun BoxScope.SlideMenuHost(state: SlideMenuState) {
                 if (m == null) return@drawBehind drawRect(c.scrim.copy(alpha = scrim))
                 val ring = if (m.ring) 2.dp.toPx() else 0f
                 val hole = Path().apply {
-                    addRoundRect(RoundRect(m.anchor.translate(-origin).inflate(ring / 2), CornerRadius(m.corner.toPx() + ring / 2)))
+                    val sink = SQUEEZE * (m.squeeze?.value ?: 0f) / 2
+                    val at = m.anchor.translate(-origin)
+                    val card = Rect(at.left + at.width * sink, at.top + at.height * sink, at.right - at.width * sink, at.bottom - at.height * sink)
+                    addRoundRect(RoundRect(card.inflate(ring / 2), CornerRadius(m.corner.toPx() + ring / 2)))
                 }
                 clipPath(hole, ClipOp.Difference) { drawRect(c.scrim.copy(alpha = scrim)) }
                 if (m.ring) drawPath(hole, c.primary.copy(alpha = scrim / 0.32f), style = Stroke(ring))
             }
     )
-    m ?: return
+    val seen = remember { MutableTransitionState(false) }
+    seen.targetState = state.isOpen
+    if (m == null || !seen.currentState && !seen.targetState) return
+    val rise = rememberTransition(seen, "rise").animateFloat({ if (targetState) spring(0.86f, 260f) else spring(Spring.DampingRatioNoBouncy, 620f) }, label = "rise") { if (it) 1f else 0f }
     val above = m.anchor.center.y - origin.y > hostH / 2
     val gap = with(density) { 8.dp.toPx() }
-    AnimatedVisibility(
-        state.isOpen,
-        enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleIn(MaterialTheme.motionScheme.fastSpatialSpec(), 0.86f, TransformOrigin(0.5f, if (above) 1f else 0f)),
-        exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleOut(MaterialTheme.motionScheme.fastSpatialSpec(), 0.92f, TransformOrigin(0.5f, if (above) 1f else 0f)),
-        modifier = Modifier
+    val round = Segments.Outer + 6.dp
+    Column(
+        Modifier
             .layoutAt(above, m.anchor, origin, gap)
             .width(with(density) { m.anchor.width.toDp() }.coerceAtLeast(260.dp))
+            .graphicsLayer {
+                val p = rise.value
+                alpha = (p * 4f).coerceIn(0f, 1f)
+                translationY = (1f - p) * if (above) gap else -gap
+                shape = Unrolled(p.coerceIn(0f, 1f), above, round)
+                clip = true
+            }
+            .background(c.card)
+            .padding(6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        Column(
-            Modifier.clip(RoundedCornerShape(Segments.Outer + 6.dp)).background(c.card).padding(6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            val order = if (above) m.items.indices.reversed() else m.items.indices
-            order.forEachIndexed { k, i -> SlideRow(state, i, m.items[i], Segments.shape(k, m.items.size)) }
-        }
+        val order = if (above) m.items.indices.reversed() else m.items.indices
+        order.forEachIndexed { k, i -> SlideRow(state, i, m.items[i], Segments.shape(k, m.items.size), Modifier.risen(rise, i.toFloat() / m.items.size, above)) }
+    }
+}
+
+private fun Modifier.risen(rise: State<Float>, far: Float, above: Boolean): Modifier = graphicsLayer {
+    val q = ((rise.value - far * 0.7f) / 0.3f).coerceIn(0f, 1f)
+    val left = (1f - q) * (1f - q)
+    alpha = q
+    translationY = left * 28.dp.toPx() * if (above) 1f else -1f
+}
+
+private data class Unrolled(val part: Float, val above: Boolean, val round: Dp) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val r = with(density) { round.toPx() }
+        val h = (size.height * part).coerceIn(minOf(r * 2, size.height), size.height)
+        val top = if (above) size.height - h else 0f
+        return Outline.Rounded(RoundRect(0f, top, size.width, top + h, CornerRadius(r)))
     }
 }
 
@@ -302,7 +365,7 @@ private fun Modifier.layoutAt(above: Boolean, anchor: Rect, origin: Offset, gap:
 )
 
 @Composable
-private fun SlideRow(state: SlideMenuState, i: Int, item: SlideItem, shape: androidx.compose.ui.graphics.Shape) {
+private fun SlideRow(state: SlideMenuState, i: Int, item: SlideItem, shape: Shape, modifier: Modifier) {
     val c = MaterialTheme.colorScheme
     val view = LocalView.current
     val hot = state.hovered == i
@@ -326,7 +389,7 @@ private fun SlideRow(state: SlideMenuState, i: Int, item: SlideItem, shape: andr
     }
     val grow by animateFloatAsState(if (hot) 0.98f else 1f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "grow")
     Row(
-        Modifier.fillMaxWidth().scale(grow).heightIn(min = 56.dp).clip(shape).background(bg)
+        modifier.fillMaxWidth().scale(grow).heightIn(min = 56.dp).clip(shape).background(bg)
             .onGloballyPositioned { state.bounds[i] = it.boundsInRoot() }
             .clickable {
                 item.checked?.let { view.haptic(if (it) Haptic.ToggleOff else Haptic.ToggleOn) }
@@ -345,9 +408,9 @@ private fun SlideRow(state: SlideMenuState, i: Int, item: SlideItem, shape: andr
                 item.icon,
                 null,
                 tint = tone(c.onSurfaceVariant),
-                modifier = Modifier.padding(start = 4.dp).size(24.dp)
+                modifier = Modifier.size(width = 40.dp, height = 24.dp)
             )
-            Spacer(Modifier.width(16.dp))
+            Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {
             Text(

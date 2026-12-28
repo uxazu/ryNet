@@ -168,10 +168,7 @@ open class HomeActivity : ComponentActivity() {
         val new = Settings.load(this)
         state.settings = new
         if (old.exitFlags != new.exitFlags) state.reloadSubs(this)
-        val sel = Subs.active(this)
-        if (old.on(sel).tunnelDiffers(new.on(sel)) && state.vpn.status.active) {
-            state.selection?.let { RynetService.connect(this, it) }
-        }
+        RynetService.applyTunnel(this)
         state.auto = AutoSelect.load(this)
         val filter = IntentFilter(VpnState.ACTION).apply {
             addAction(Pings.ACTION)

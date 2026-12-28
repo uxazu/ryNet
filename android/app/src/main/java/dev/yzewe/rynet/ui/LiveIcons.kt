@@ -54,14 +54,15 @@ import kotlinx.coroutines.launch
 fun LiveIcon(
     icon: ImageVector,
     checked: Boolean?,
-    source: InteractionSource,
+    source: InteractionSource?,
     tint: Color,
     modifier: Modifier = Modifier,
-    size: Dp = 24.dp
+    size: Dp = 24.dp,
+    beat: Any? = null
 ) {
     val live = remember(icon) { liveFor(icon) }
     if (live == null) {
-        GenericIcon(icon, checked, source, tint, modifier, size)
+        GenericIcon(icon, checked, source, tint, modifier, size, beat)
         return
     }
     val parts = remember(live) { Parts(live, checked) }
@@ -78,8 +79,10 @@ fun LiveIcon(
             parts.busy = false
         }
     }
+    OnBeat(live, beat) { live.tap(this, parts) }
     val toggles by rememberUpdatedState(checked != null)
     LaunchedEffect(live, source) {
+        if (source == null) return@LaunchedEffect
         var release: Job? = null
         source.interactions.collect { i ->
             when (i) {
@@ -101,6 +104,16 @@ fun LiveIcon(
     Canvas(modifier.size(size)) {
         val s = this.size.minDimension / 24f
         scale(s, s, pivot = Offset.Zero) { live.draw(this, parts, tint) }
+    }
+}
+
+@Composable
+private fun OnBeat(icon: Any, beat: Any?, play: suspend CoroutineScope.() -> Unit) {
+    var last by remember(icon) { mutableStateOf(beat) }
+    LaunchedEffect(icon, beat) {
+        if (beat == last) return@LaunchedEffect
+        last = beat
+        play()
     }
 }
 
@@ -157,42 +170,55 @@ private fun liveFor(icon: ImageVector): Live? = when (icon) {
     Glyph.Speed -> SpeedLive
     Glyph.Grid -> GridLive
     Glyph.Swap -> SwapLive
-    Glyph.Palette -> PaletteLive
     Glyph.Globe -> GlobeLive
     Glyph.Flag -> FlagLive
-    Glyph.Wifi -> WifiLive
     Glyph.Timer -> TimerLive
     Glyph.TimerOff -> TimerOffLive
-    Glyph.Ping -> PingLive
-    Glyph.IpCheck -> IpCheckLive
     Glyph.Bell -> BellLive
     Glyph.Heart -> HeartLive
     Glyph.Send -> SendLive
     Glyph.Refresh -> RefreshLive
     Glyph.Tower -> TowerLive
     Glyph.Ruler -> RulerLive
-    Glyph.Edit -> EditLive
+    Glyph.Auto -> AutoLive
+    Glyph.Remote -> RemoteLive
+    Glyph.Smartphone -> SmartphoneLive
+    Glyph.List -> ListLive
+    Glyph.Tag -> TagLive
+    Glyph.Lan -> LanLive
+    Glyph.Memory -> MemoryLive
+    Glyph.Battery -> BatteryLive
+    Glyph.Route -> RouteLive
+    Glyph.Shield -> ShieldLive
+    Glyph.Download -> DownloadLive
+    Glyph.Copy -> CopyLive
     else -> null
 }
 
 @Composable
-private fun GenericIcon(icon: ImageVector, checked: Boolean?, source: InteractionSource, tint: Color, modifier: Modifier, size: Dp) {
+private fun GenericIcon(icon: ImageVector, checked: Boolean?, source: InteractionSource?, tint: Color, modifier: Modifier, size: Dp, beat: Any?) {
     val line = remember(icon) { outline(icon) }
     val fill = remember(icon) { GlyphFill.of(icon) }
-    val ink by animateFloatAsState(if (checked == true && fill != null) 1f else 0f, spring(dampingRatio = 1f, stiffness = 320f), label = "ink")
-    Canvas(modifier.iconMotion(source, motionFor(icon)).popOnChange(checked).size(size)) {
+    val ink by animateFloatAsState(if (checked == true && fill != null) 1f else 0f, FillSpring, label = "ink")
+    val sink = remember(icon) { Animatable(0f) }
+    OnBeat(icon, checked to beat) { sink.dip(1f, ms = 90, damping = 0.45f, stiffness = 480f) }
+    Canvas((if (source == null) modifier else modifier.pressSquish(source, 0.88f)).size(size)) {
         val k = this.size.minDimension / 24f
         scale(k, k, pivot = Offset.Zero) {
-            val fade = (1f - (ink - 0.35f) / 0.5f).coerceIn(0f, 1f)
-            if (fade > 0f) drawPath(line, tint, alpha = fade)
-            if (fill != null && ink > 0.001f) {
-                if (ink >= 0.999f) {
-                    drawPath(fill, tint)
-                } else {
-                    clipPath(fill) { drawPath(fill, tint, style = Stroke(width = 2f + ink * 20f, join = StrokeJoin.Round)) }
-                }
-            }
+            val s = 1f - 0.12f * sink.value
+            scale(s, s, Offset(12f, 12f)) { inked(line, fill, tint, ink) }
         }
+    }
+}
+
+internal fun DrawScope.inked(line: Path, solid: Path?, tint: Color, ink: Float) {
+    val fade = (1f - (ink - 0.35f) / 0.5f).coerceIn(0f, 1f)
+    if (fade > 0f) drawPath(line, tint, alpha = fade)
+    if (solid == null || ink <= 0.001f) return
+    if (ink >= 0.999f) {
+        drawPath(solid, tint)
+    } else {
+        clipPath(solid) { drawPath(solid, tint, style = Stroke(width = 2f + ink * 20f, join = StrokeJoin.Round)) }
     }
 }
 

@@ -1,5 +1,7 @@
 package dev.yzewe.rynet.ui
 
+import dev.yzewe.rynet.data.Settings
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
@@ -33,8 +36,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +68,7 @@ fun OnboardingScreen(
     onBack: (() -> Unit)?,
     onFixHwid: (() -> Unit)? = null,
     onSettings: (() -> Unit)? = null,
+    onRestored: (Settings) -> Unit = {},
     onTvOffer: (TvLink.Offer) -> Unit = {},
     done: Boolean = false,
     tvReceive: (suspend (TvLink.Payload) -> String?)? = null,
@@ -77,12 +81,17 @@ fun OnboardingScreen(
     var scanError by rememberSaveable { mutableStateOf<String?>(null) }
     val submit = { if (!loading && !done && url.isNotBlank()) onSubmit(url.trim()) }
     val paste: () -> Unit = {
-        clipboard.getText()?.text?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            url = it
+        val copied = clipboard.getText()?.text?.trim().orEmpty()
+        if (copied.isEmpty()) {
+            scanError = ctx.getString(R.string.settings_onboarding_empty)
+            runCatching { fieldFocus.requestFocus() }
+        } else {
+            url = copied
             scanError = null
-            if (!loading && !done) onSubmit(it)
+            if (!loading && !done) onSubmit(copied)
         }
     }
+    val restore = rememberRestore(onRestored) { scanError = it }
     var scanning by rememberSaveable { mutableStateOf(false) }
     val scan = {
         scanError = null
@@ -117,7 +126,7 @@ fun OnboardingScreen(
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.page).windowInsetsPadding(bars).padding(horizontal = if (tvReceive != null) 32.dp else 0.dp, vertical = if (tvReceive != null) 12.dp else 0.dp)) {
         BoxWithConstraints(
             Modifier.fillMaxSize().layout { measurable, c ->
-                val pad = maxOf(ime.getBottom(this) - bars.getBottom(this) + 16.dp.roundToPx(), minBottom.roundToPx()).coerceIn(0, c.maxHeight)
+                val pad = ((ime.getBottom(this) - bars.getBottom(this)).coerceAtLeast(0) + minBottom.roundToPx()).coerceIn(0, c.maxHeight)
                 val p = measurable.measure(c.copy(minHeight = (c.minHeight - pad).coerceAtLeast(0), maxHeight = c.maxHeight - pad))
                 layout(p.width, p.height + pad) { p.place(0, 0) }
             }
@@ -129,7 +138,7 @@ fun OnboardingScreen(
             ) {
                 val title = if (onBack == null) stringResource(R.string.settings_onboarding_add) else stringResource(R.string.settings_onboarding_new)
                 val field: @Composable () -> Unit = {
-                    OutlinedTextField(
+                    TextField(
                         value = url,
                         onValueChange = {
                             url = it
@@ -144,14 +153,18 @@ fun OnboardingScreen(
                         },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                         keyboardActions = KeyboardActions(onGo = { submit() }),
-                        shape = MaterialTheme.shapes.large,
-                        modifier = span.fillMaxWidth().focusRequester(fieldFocus).remoteField(MaterialTheme.shapes.large)
+                        shape = Segments.Card,
+                        colors = fieldColors(),
+                        modifier = span.fillMaxWidth().focusRequester(fieldFocus).remoteField(Segments.Card)
                     )
                     Reveal(tvReceive == null && !loading && !done && (url.isBlank() || (scanError ?: error) != null)) {
                         Row(span.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             PillButton(stringResource(R.string.settings_onboarding_paste), paste, Modifier.weight(1f), padding = 16.dp, leading = { Icon(Glyph.Paste, null, Modifier.size(22.dp)) })
                             PillButton(stringResource(R.string.settings_onboarding_qr), scan, Modifier.weight(1f), accent = false, padding = 16.dp, leading = { Icon(Glyph.QrScan, null, Modifier.size(22.dp)) })
                         }
+                    }
+                    Reveal(onBack == null && tvReceive == null && !loading && !done && url.isBlank()) {
+                        TextButton(onClick = restore, modifier = Modifier.padding(top = 8.dp)) { Text(stringResource(R.string.settings_onboarding_restore)) }
                     }
                     Reveal(onFixHwid != null && !loading) {
                         FilledTonalButton(
@@ -197,19 +210,18 @@ fun OnboardingScreen(
             url.isNotBlank() || loading,
             enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.slideInVertically { it / 2 },
             exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.slideOutVertically { it / 2 },
-            modifier = Modifier.align(Alignment.BottomCenter)
+            modifier = Modifier.align(Alignment.BottomCenter).imePadding()
         ) {
             Button(
                 onClick = submit,
                 enabled = !loading && !done && url.isNotBlank(),
                 shapes = ButtonDefaults.shapes(),
-                contentPadding = ButtonDefaults.contentPaddingFor(ButtonDefaults.MediumContainerHeight),
-                modifier = Modifier.padding(16.dp).then(span).fillMaxWidth().height(ButtonDefaults.MediumContainerHeight)
+                modifier = Modifier.padding(16.dp).then(span).fillMaxWidth().heightIn(min = ButtonDefaults.MediumContainerHeight)
             ) {
                 if (loading) {
                     LoadingIndicator(Modifier.size(28.dp))
                 } else {
-                    Text(stringResource(R.string.settings_onboarding_continue), style = MaterialTheme.typography.labelLarge)
+                    Text(stringResource(if (onBack != null) R.string.settings_onboarding_finish else R.string.settings_onboarding_continue), style = MaterialTheme.typography.labelLarge)
                 }
             }
         }

@@ -6,6 +6,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.res.Resources
 import android.os.Build
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,12 +24,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
@@ -47,12 +45,11 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
+import dev.yzewe.rynet.Lang
 import dev.yzewe.rynet.R
 import dev.yzewe.rynet.data.Part
 import dev.yzewe.rynet.data.Piece
@@ -73,19 +70,22 @@ import kotlinx.coroutines.withContext
 
 internal data class App(val pkg: String, val label: String, val system: Boolean = false)
 
+private var knownApps: List<App> = emptyList()
+
 @Composable
 internal fun rememberApps(): List<App> {
     val ctx = LocalContext.current
-    val apps by produceState<List<App>>(emptyList()) {
+    val apps by produceState(knownApps) {
         val pm = ctx.packageManager
         val launcher = withContext(Dispatchers.IO) {
-            pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            listOf(Intent.CATEGORY_LAUNCHER, Intent.CATEGORY_LEANBACK_LAUNCHER)
+                .flatMap { pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(it), 0) }
                 .map { App(it.activityInfo.packageName, it.loadLabel(pm).toString()) }
                 .filter { it.pkg != ctx.packageName }
                 .distinctBy { it.pkg }
                 .sortedBy { it.label.lowercase() }
         }
-        value = launcher
+        if (value.isEmpty()) value = launcher
         value = withContext(Dispatchers.IO) {
             val known = launcher.mapTo(HashSet()) { it.pkg } + ctx.packageName
             val all = if (Build.VERSION.SDK_INT >= 33) {
@@ -98,6 +98,7 @@ internal fun rememberApps(): List<App> {
                 .map { App(it.packageName, runCatching { it.loadLabel(pm).toString() }.getOrDefault(it.packageName), system = true) }
             (launcher + system).sortedBy { it.label.lowercase() }
         }
+        knownApps = value
     }
     return apps
 }
@@ -125,7 +126,7 @@ internal fun setIcon(i: Int) = SET_ICONS.let { it[i.mod(it.size)] }
 internal class Named(val name: String, val pieces: List<Piece>, val icon: ImageVector = Glyph.Globe, val service: ReadyService? = null, val app: String? = null)
 
 private val SERVICES = ReadyService.entries.associateBy { it.category }
-private val CATEGORIES = mapOf(
+internal val CATEGORIES = mapOf(
     "category-ru" to R.string.routes_look_ru,
     "category-ai-!cn" to R.string.routes_look_ai,
     "category-ads-all" to R.string.routes_look_ads,
@@ -134,7 +135,7 @@ private val CATEGORIES = mapOf(
     "category-gov-ru" to R.string.routes_look_gov
 )
 
-internal fun country(code: String): String = Locale.Builder().setRegion(code).build().displayCountry
+internal fun country(code: String): String = Locale.Builder().setRegion(code).build().getDisplayCountry(Lang.locale)
 
 internal fun Resources.look(p: Piece, labels: Map<String, String>): Named = when (p.part) {
     Part.Category -> SERVICES[p.value]?.let { Named(it.title, listOf(p), service = it) } ?: Named(CATEGORIES[p.value]?.let(::getString) ?: p.value.removePrefix("category-"), listOf(p), Glyph.List)
@@ -148,7 +149,7 @@ internal fun Resources.look(p: Piece, labels: Map<String, String>): Named = when
     Part.Net -> Named(
         if (p.value.startsWith(Routes.GEOIP)) {
             val name = p.value.removePrefix(Routes.GEOIP)
-            getString(R.string.routes_look_net, if (name.length == 2) country(name) else name.replaceFirstChar { it.uppercase() })
+            if (name == "private") getString(R.string.rules_private) else getString(R.string.routes_look_net, if (name.length == 2) country(name) else name.replaceFirstChar { it.uppercase() })
         } else {
             p.value.removeSuffix("/32").removeSuffix("/128")
         },
@@ -197,7 +198,7 @@ internal fun Mark(look: Named, size: Dp, ring: Color? = null) {
         val shown = icon
         when {
             shown != null -> Image(shown, null, Modifier.fillMaxSize())
-            look.service != null -> Icon(painterResource(look.service.icon), null, tint = c.onSurface, modifier = Modifier.size(size * 0.52f))
+            look.service != null -> Icon(painterResource(look.service.icon), null, tint = c.onSurface, modifier = Modifier.size(size * 0.46f))
             else -> Icon(if (look.app != null) Glyph.Apps else look.icon, null, tint = c.onSurfaceVariant, modifier = Modifier.size(size * 0.55f))
         }
     }
@@ -219,45 +220,47 @@ internal fun Stack(looks: List<Named>, size: Dp = 28.dp, ring: Color = MaterialT
 }
 
 @Composable
-internal fun PieceChip(look: Named, container: Color, onRemove: (() -> Unit)?) {
+internal fun PieceChip(look: Named, container: Color, onRemove: (() -> Unit)?, modifier: Modifier = Modifier) {
     val c = MaterialTheme.colorScheme
     val view = LocalView.current
     val src = remember { MutableInteractionSource() }
-    val click = if (onRemove == null) {
-        Modifier
-    } else {
-        Modifier.remoteFocus(src, PIECE, inward = true).clickable(src, ripple(), onClickLabel = stringResource(R.string.rules_remove)) {
-            view.haptic(Haptic.Tap)
-            onRemove()
-        }
-    }
     Row(
-        Modifier.heightIn(min = 40.dp).clip(PIECE).background(container).then(click).padding(start = 6.dp, end = if (onRemove == null) 14.dp else 10.dp),
+        modifier.heightIn(min = 40.dp).clip(PIECE).background(container).padding(start = 6.dp, end = if (onRemove == null) 14.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (look.service != null || look.app != null) Mark(look, 28.dp) else Icon(look.icon, null, tint = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp).size(18.dp))
         Spacer(Modifier.width(6.dp))
         Text(look.name, color = c.onSurface, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f, fill = false))
-        if (onRemove != null) Icon(Glyph.Close, null, tint = c.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp).size(16.dp))
+        if (onRemove != null) {
+            Box(
+                Modifier.size(width = 36.dp, height = 40.dp).remoteFocus(src, PIECE, inward = true).clickable(src, ripple(bounded = false, radius = 16.dp)) {
+                    view.haptic(Haptic.Tap)
+                    onRemove()
+                },
+                contentAlignment = Alignment.Center
+            ) { Icon(Glyph.Close, stringResource(R.string.rules_remove) + " " + look.name, tint = c.onSurfaceVariant, modifier = Modifier.size(16.dp)) }
+        }
     }
 }
 
 private val PIECE = RoundedCornerShape(12.dp)
 
 @Composable
-internal fun PlusChip(text: String, icon: ImageVector = Glyph.Add, on: Boolean = false, onClick: () -> Unit) {
+internal fun PlusChip(text: String, icon: ImageVector = Glyph.Add, on: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val view = LocalView.current
     val src = remember { MutableInteractionSource() }
+    val bg by animateColorAsState(if (on) c.primary else c.secondaryContainer, Springs.effects(), label = "plusBg")
+    val fg = inkOn(bg, c.onSecondaryContainer, c.onPrimary)
     Row(
-        Modifier.heightIn(min = 40.dp).clip(PIECE).background(if (on) c.primary else c.secondaryContainer).remoteFocus(src, PIECE, inward = true).clickable(src, ripple()) {
+        modifier.heightIn(min = 40.dp).clip(PIECE).background(bg).remoteFocus(src, PIECE, inward = true).clickable(src, ripple()) {
             view.haptic(Haptic.Tap)
             onClick()
         }.padding(start = 10.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, null, tint = if (on) c.onPrimary else c.onSecondaryContainer, modifier = Modifier.size(18.dp))
-        Text(text, color = if (on) c.onPrimary else c.onSecondaryContainer, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp))
+        Swap(icon) { Icon(it, null, tint = fg, modifier = Modifier.size(18.dp)) }
+        Text(text, color = fg, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp))
     }
 }
 
@@ -274,7 +277,7 @@ internal class Dest(val action: RuleAction, val name: String, val flag: String =
 
 private fun server(ctx: Context, sel: Selection, all: List<Profile>?): Dest {
     val (flag, name) = if (sel.profile.isEmpty()) "" to ctx.getString(R.string.routes_best) else all?.byRemarks(sel.profile)?.let { it.flag to it.name } ?: Subscription.splitName(sel.profile)
-    return Dest(RuleAction.Server, name, flag, gone = all != null && sel.profile.isNotEmpty() && all.byRemarks(sel.profile) == null)
+    return Dest(RuleAction.Server, name, flag, gone = all != null && (if (sel.profile.isEmpty()) all.isEmpty() else all.byRemarks(sel.profile) == null))
 }
 
 @Composable
@@ -350,23 +353,6 @@ internal fun DestText(d: Dest, color: Color, modifier: Modifier = Modifier, styl
 }
 
 @Composable
-internal fun FindField(value: String, hint: String, modifier: Modifier = Modifier, onValue: (String) -> Unit) {
-    val c = MaterialTheme.colorScheme
-    TextField(
-        value,
-        onValue,
-        placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        leadingIcon = { Icon(Glyph.Search, null, tint = c.onSurfaceVariant) },
-        trailingIcon = if (value.isEmpty()) null else ({ IconButton(onClick = { onValue("") }) { Icon(Glyph.Close, stringResource(R.string.routes_clear), tint = c.onSurfaceVariant) } }),
-        singleLine = true,
-        shape = CircleShape,
-        colors = fieldColors(c.card),
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Text),
-        modifier = modifier.fillMaxWidth().remoteField(CircleShape)
-    )
-}
-
-@Composable
 internal fun Line(
     index: Int,
     count: Int,
@@ -376,13 +362,15 @@ internal fun Line(
     modifier: Modifier = Modifier,
     error: Boolean = false,
     container: Color = MaterialTheme.colorScheme.card,
+    held: Boolean = false,
     onClick: (() -> Unit)? = null,
     trailing: @Composable () -> Unit = {}
 ) {
     val c = MaterialTheme.colorScheme
     val view = LocalView.current
     val src = remember { MutableInteractionSource() }
-    val shape = Segments.shape(index, count)
+    val shape = Segments.animated(if (held) 0 else index, if (held) 1 else count)
+    val bg by animateColorAsState(if (held) c.surfaceContainerHighest else container, Springs.effects(), label = "line")
     val click = if (onClick == null) {
         Modifier
     } else {
@@ -391,7 +379,7 @@ internal fun Line(
             onClick()
         }
     }
-    Row(modifier.padding(bottom = Segments.Gap).fillMaxWidth().clip(shape).background(container).then(click).heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.padding(bottom = Segments.Gap).lifted(held, shape).fillMaxWidth().clip(shape).background(bg).then(click).heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         leading()
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {

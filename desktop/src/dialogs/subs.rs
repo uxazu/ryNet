@@ -1,3 +1,5 @@
+use serde_json::{Value, json};
+
 use super::*;
 use crate::backup::valid_link;
 use crate::filepick;
@@ -29,8 +31,8 @@ pub fn edit_sub(app: &mut App, id: &str) {
         title: s.name(),
         panel: s.title.clone().unwrap_or_default(),
         name: s.custom_name.clone().unwrap_or_default(),
-        link: if s.is_local() { String::new() } else { s.url.clone() },
-        local: s.is_local(),
+        link: if s.is_local() || s.plugin().is_some() { String::new() } else { s.url.clone() },
+        local: s.is_local() || s.plugin().is_some(),
         split,
         dedupe: has(&app.settings.dedupe_subs),
         balancers: split,
@@ -44,6 +46,10 @@ pub fn edit_sub(app: &mut App, id: &str) {
             app.mark(DIALOG);
         }
     });
+}
+
+fn typing(link: &str) -> bool {
+    "https://".starts_with(link) || "http://".starts_with(link)
 }
 
 pub fn edited(app: &mut App, id: &str, err: String) {
@@ -79,8 +85,8 @@ impl Dlg for SubEdit {
             let link = self.link.trim();
             let wrong = if !self.failed.is_empty() && link == self.tried {
                 self.failed.clone()
-            } else if !link.is_empty() && !self.ok() {
-                t("Неверная ссылка подписки", "Invalid subscription link")
+            } else if !link.is_empty() && !self.ok() && !typing(link) {
+                t("Укажите корректную ссылку, например https://example.com/sub", "Enter a valid link, e.g. https://example.com/sub")
             } else {
                 String::new()
             };
@@ -90,14 +96,14 @@ impl Dlg for SubEdit {
         if self.balancers {
             out.push(switch(
                 "split",
-                t("Разобрать балансеры", "Split balancers"),
+                t("Разворачивать балансеры", "Expand balancers"),
                 t("Каждый сервер балансера — отдельной строкой", "Each balancer server on its own row"),
                 self.split,
             ));
         }
         out.push(switch(
             "dedupe",
-            t("Скрыть дубли", "Hide duplicates"),
+            t("Скрывать дубли", "Hide duplicates"),
             t("Одинаковые серверы под разными названиями — один раз", "Same servers under different names appear once"),
             self.dedupe,
         ));
@@ -149,11 +155,11 @@ impl Dlg for Qr {
     }
 
     fn rows(&self, _: &App) -> Vec<R> {
-        vec![row("image", "qr", "").flag(self.link.clone()), text(host_of(&self.link)).on(true)]
+        vec![row("image", "qr", "").flag(self.link.clone()), text(local::host(&self.link)).on(true)]
     }
 
     fn buttons(&self, _: &App) -> Vec<O> {
-        vec![btn("copy", t("Скопировать", "Copy"), "soft"), btn("close", t("Закрыть", "Close"), "main")]
+        vec![btn("close", t("Закрыть", "Close"), "soft"), btn("copy", t("Скопировать ссылку", "Copy link"), "main")]
     }
 
     fn act(&mut self, app: &mut App, _: &str, _: &str) -> bool {
@@ -175,11 +181,11 @@ impl Dlg for ServerAdd {
     }
 
     fn rows(&self, _: &App) -> Vec<R> {
-        vec![area("text", t("Ссылка на сервер или конфиг", "Server link or configuration"), self.0.clone(), 180).on(true)]
+        vec![area("text", t("Ссылка на сервер или JSON", "Server link or JSON"), self.0.clone(), 180).on(true)]
     }
 
     fn buttons(&self, _: &App) -> Vec<O> {
-        vec![cancel(), btn("add", t("Добавить", "Add"), "main").off(self.0.trim().is_empty())]
+        vec![cancel(), btn("add", t("Добавить сервер", "Add server"), "main").off(self.0.trim().is_empty())]
     }
 
     fn act(&mut self, app: &mut App, id: &str, v: &str) -> bool {
@@ -212,9 +218,30 @@ pub fn added(app: &mut App, link: &str) {
     }
 }
 
+pub fn refused(app: &mut App, err: &str) -> bool {
+    let Some(d) = app.dialogs.find::<Add>() else { return false };
+    d.note = err.into();
+    app.mark(DIALOG);
+    true
+}
+
+pub fn pick_qr(_: &mut App, then: fn(&mut App, String)) {
+    let ask = filepick::Ask {
+        save: false,
+        name: String::new(),
+        title: t("Картинка с QR-кодом", "Image with a QR code"),
+        ext: "png jpg jpeg webp bmp",
+    };
+    filepick::pick(ask, move |app, file| {
+        if !file.is_empty() {
+            app.read_qr(Some(file), then);
+        }
+    });
+}
+
 fn take(app: &mut App, text: String) {
     if let Some(d) = app.dialogs.find::<Add>() {
-        d.note = if text.is_empty() { t("QR-код не нашёлся", "No QR code found") } else { String::new() };
+        d.note = if text.is_empty() { t("QR-код не найден", "No QR code found") } else { String::new() };
         if !text.is_empty() {
             d.text = text;
         }
@@ -242,7 +269,12 @@ impl Dlg for Add {
     }
 
     fn buttons(&self, app: &App) -> Vec<O> {
-        vec![cancel(), btn("add", t("Добавить", "Add"), "main").off(self.text.trim().is_empty() || app.busy())]
+        let yes = if local::is_servers(self.text.trim()) {
+            t("Добавить сервер", "Add server")
+        } else {
+            t("Добавить подписку", "Add subscription")
+        };
+        vec![cancel(), btn("add", yes, "main").off(self.text.trim().is_empty() || app.busy())]
     }
 
     fn act(&mut self, app: &mut App, id: &str, v: &str) -> bool {
@@ -252,19 +284,7 @@ impl Dlg for Add {
                 self.note.clear();
             }
             ("from", "clip") => app.read_qr(None, take),
-            ("from", "file") => {
-                let ask = filepick::Ask {
-                    save: false,
-                    name: String::new(),
-                    title: t("Картинка с QR-кодом", "Image with a QR code"),
-                    ext: "png jpg jpeg webp bmp",
-                };
-                filepick::pick(ask, |app, file| {
-                    if !file.is_empty() {
-                        app.read_qr(Some(file), take);
-                    }
-                });
-            }
+            ("from", "file") => pick_qr(app, take),
             ("from", _) => {
                 rt::later(0, pair);
                 return false;
@@ -281,10 +301,128 @@ impl Dlg for Add {
     }
 }
 
+pub struct Send {
+    to: local::Offer,
+    picked: Vec<String>,
+    extra: String,
+    hwid: bool,
+    waiting: bool,
+    failed: String,
+}
+
+pub fn send_subs(app: &mut App, to: local::Offer) {
+    app.dialogs.close::<Add>();
+    open(app, Send { to, picked: Vec::new(), extra: String::new(), hwid: false, waiting: false, failed: String::new() });
+}
+
+impl Send {
+    fn ready(&self) -> bool {
+        !self.waiting && (valid_link(self.extra.trim()) || self.extra.trim().is_empty() && !self.picked.is_empty())
+    }
+
+    fn payload(&self, app: &App) -> Value {
+        let chosen: Vec<_> = app.subs.iter().filter(|s| self.picked.contains(&s.id)).collect();
+        let extra = Some(self.extra.trim().to_string()).filter(|l| !l.is_empty());
+        let subs: Vec<String> = chosen.iter().filter(|s| !s.is_local()).map(|s| s.url.clone()).chain(extra).collect();
+        let mut out = json!({"v": 1, "subs": subs});
+        if let Some(body) = chosen.iter().find(|s| s.is_local()).and_then(|s| crate::store::body(&s.id)) {
+            out["servers"] = json!(body);
+        }
+        if self.hwid {
+            let own = app.settings.hwid.trim();
+            out["hwid"] = json!(if own.is_empty() { &app.hwid_default } else { own });
+        }
+        out
+    }
+}
+
+impl Dlg for Send {
+    fn head(&self, _: &App) -> Head {
+        Head { width: 480, busy: self.waiting, ..Head::new(t("Передать подписки", "Send subscriptions")) }
+    }
+
+    fn rows(&self, app: &App) -> Vec<R> {
+        let mut out = vec![text(t("Устройство %1", "Device %1").replace("%1", &self.to.host))];
+        let subs: Vec<R> = app
+            .subs
+            .iter()
+            .filter(|s| s.plugin().is_none())
+            .map(|s| {
+                let host = if s.is_local() || s.name() == s.host() { String::new() } else { s.host() };
+                row("check", format!("sub:{}", s.id), s.name()).sub(host).on(self.picked.contains(&s.id)).off(self.waiting)
+            })
+            .collect();
+        if !subs.is_empty() {
+            out.push(head(t("Подписки", "Subscriptions")));
+            out.extend(subs);
+        }
+        let link = self.extra.trim();
+        let wrong = if link.is_empty() || valid_link(link) || typing(link) {
+            String::new()
+        } else {
+            t("Укажите корректную ссылку, например https://example.com/sub", "Enter a valid link, e.g. https://example.com/sub")
+        };
+        out.push(row("gap", "g", ""));
+        out.push(
+            field("extra", "https://…", self.extra.clone()).title(t("Добавить ещё подписку", "Add another subscription")).error(wrong),
+        );
+        out.push(row("gap", "h", ""));
+        out.push(switch(
+            "hwid",
+            t("Передать ID этого компьютера (HWID)", "Send this computer's ID (HWID)"),
+            t(
+                "Другое устройство представится тем же и не займёт лишний слот",
+                "The other device will use the same ID and won't take an extra slot",
+            ),
+            self.hwid,
+        ));
+        if !self.failed.is_empty() {
+            out.push(text(t("Не удалось передать: %1", "Couldn't send: %1").replace("%1", &self.failed)).tone(BAD));
+        }
+        out
+    }
+
+    fn buttons(&self, _: &App) -> Vec<O> {
+        vec![cancel(), btn("send", t("Передать", "Send"), "main").off(!self.ready())]
+    }
+
+    fn act(&mut self, app: &mut App, id: &str, v: &str) -> bool {
+        match id {
+            "extra" => self.extra = v.into(),
+            "hwid" => self.hwid = v == "1",
+            "send" if self.ready() => {
+                self.waiting = true;
+                self.failed.clear();
+                let (to, payload) = (self.to.clone(), self.payload(app));
+                app.pair_send(&to, payload, |app, err| {
+                    if err.is_empty() {
+                        app.dialogs.close::<Send>();
+                        app.say(t("Подписки отправлены", "Subscriptions sent"));
+                    } else if let Some(d) = app.dialogs.find::<Send>() {
+                        d.waiting = false;
+                        d.failed = err;
+                    }
+                    app.mark(DIALOG);
+                });
+            }
+            _ => {
+                if let Some(sub) = id.strip_prefix("sub:") {
+                    self.picked.retain(|x| x != sub);
+                    if v == "1" {
+                        self.picked.push(sub.into());
+                    }
+                }
+            }
+        }
+        true
+    }
+}
+
 #[derive(Default)]
 pub struct Pair {
     link: String,
     failed: String,
+    offline: bool,
 }
 
 pub fn pair(app: &mut App) {
@@ -295,8 +433,9 @@ pub fn pair(app: &mut App) {
 fn start(app: &mut App) {
     app.pair_start(|app, url| {
         if let Some(d) = app.dialogs.find::<Pair>() {
+            d.offline = url.is_empty();
             d.failed = if url.is_empty() {
-                t("Компьютер не подключён к домашней сети", "This computer is not on a local network")
+                t("Компьютер не подключён к локальной сети", "This computer is not on a local network")
             } else {
                 String::new()
             };
@@ -330,15 +469,18 @@ impl Dlg for Pair {
         let code = if self.link.is_empty() { row("wait", "", "") } else { row("image", "qr", "").flag(self.link.clone()) };
         vec![
             code,
-            text(t("Отсканируйте камерой телефона с ryNet в той же сети Wi-Fi", "Scan with a phone that has ryNet on the same Wi-Fi"))
-                .on(true),
+            text(t(
+                "Отсканируйте QR-код телефоном с ryNet в той же локальной сети",
+                "Scan the QR code with ryNet on a phone in the same local network",
+            ))
+            .on(true),
         ]
     }
 
     fn buttons(&self, _: &App) -> Vec<O> {
         let mut out = vec![btn("close", t("Закрыть", "Close"), "soft")];
         if !self.failed.is_empty() {
-            out.push(btn("again", t("Новый код", "New code"), "main"));
+            out.push(btn("again", if self.offline { t("Проверить снова", "Try again") } else { t("Новый код", "New code") }, "main"));
         }
         out
     }

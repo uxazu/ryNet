@@ -14,9 +14,9 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,14 +49,15 @@ fun RouteTextScreen(initial: String, onSave: (String) -> Unit, onBack: () -> Uni
     val res = LocalResources.current
     Scaffold(containerColor = pageColor(), topBar = { PageTopBar(stringResource(R.string.routes_own_text), true, onBack) }) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).imePadding().padding(16.dp)) {
-            androidx.compose.material3.OutlinedButton(
+            PillButton(
+                stringResource(R.string.rules_text_import),
                 onClick = {
                     val input = clipboard.getText()?.text?.trim().orEmpty()
                     scope.launch {
                         note = runCatching {
                             if (input.isEmpty()) error(res.getString(R.string.rules_text_clipboard_empty))
                             val r = withContext(Dispatchers.Default) { org.json.JSONObject(Native.importRules(input)) }
-                            text = r.getString("rules")
+                            text = listOf(text.trimEnd(), r.getString("rules")).filter { it.isNotBlank() }.joinToString("\n")
                             val skipped = r.getJSONArray("skipped").length()
                             if (skipped == 0) {
                                 res.getString(R.string.rules_text_imported)
@@ -66,17 +67,19 @@ fun RouteTextScreen(initial: String, onSave: (String) -> Unit, onBack: () -> Uni
                         }.getOrElse { it.message ?: res.getString(R.string.rules_text_parse_failed) }
                     }
                 },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text(stringResource(R.string.rules_text_import)) }
+                modifier = Modifier.fillMaxWidth(),
+                accent = false
+            )
             note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp)) }
             Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
+            TextField(
                 value = text,
                 onValueChange = { text = it },
                 placeholder = { Text(RULES_HINT, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) },
                 textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                shape = MaterialTheme.shapes.large,
-                modifier = Modifier.fillMaxWidth().weight(1f).remoteField(MaterialTheme.shapes.large)
+                shape = Segments.Card,
+                colors = fieldColors(),
+                modifier = Modifier.fillMaxWidth().weight(1f).remoteField(Segments.Card)
             )
             Spacer(Modifier.height(12.dp))
             Button(onClick = { onSave(text) }, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth().height(56.dp)) { Text(stringResource(R.string.rules_save)) }

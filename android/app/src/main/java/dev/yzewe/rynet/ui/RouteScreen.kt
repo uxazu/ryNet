@@ -1,6 +1,7 @@
 package dev.yzewe.rynet.ui
 
 import android.os.Build
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,13 +14,14 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -63,6 +65,14 @@ fun RouteScreen(id: String, settings: Settings, onChange: (Settings) -> Unit, on
     var sharing by rememberSaveable { mutableStateOf(false) }
     var deleting by rememberSaveable { mutableStateOf(false) }
     fun save(r: Route) = onChange(settings.copy(routes = Routes.put(settings.routes, r)))
+    val now by rememberUpdatedState(settings)
+    val snackbars = LocalSnackbars.current
+    fun remove(l: Named, r: Route, back: (Route) -> Route) {
+        save(r)
+        snackbars.removed(res.getString(R.string.rules_removed, l.name)) {
+            now.routes.firstOrNull { it.id == id }?.let { onChange(now.copy(routes = Routes.put(now.routes, back(it)))) }
+        }
+    }
     var servers by remember(route.servers) { mutableStateOf(route.servers) }
     val list = rememberLazyListState()
     val keys = servers.map { "to:${it.sub}:${it.profile}" }
@@ -73,41 +83,43 @@ fun RouteScreen(id: String, settings: Settings, onChange: (Settings) -> Unit, on
         list = list,
         actions = {
             if (!route.empty) CircleIconButton(Glyph.Share, stringResource(R.string.rules_share), { sharing = true }, size = 48.dp, raised = true)
+            if (!route.empty) {
+                CircleIconButton(Glyph.Copy, stringResource(R.string.routes_menu_copy), {
+                    onChange(settings.copy(routes = settings.routes.toMutableList().apply { add(indexOf(route) + 1, route.copy(id = Routes.newId())) }))
+                    snackbars.notice(res.getString(R.string.routes_copied))
+                }, size = 48.dp, raised = true)
+            }
             CircleIconButton(Glyph.Delete, stringResource(R.string.rules_delete), { deleting = true }, size = 48.dp, raised = true)
         }
     ) {
         item(key = "look") {
             LookCard(route.name, route.icon, SET_ICONS.size, { save(route.copy(name = it.take(Routes.MAX_NAME))) }, { save(route.copy(icon = it)) }, c.card, remember(route, looks) { res.title(route.copy(name = ""), looks) }) { i, tint, size -> Icon(setIcon(i), null, tint = tint, modifier = Modifier.size(size)) }
         }
-        if (!route.enabled) {
-            item(key = "off") {
-                Line(0, 1, { Icon(Glyph.Power, null, tint = c.onSurfaceVariant) }, stringResource(R.string.routes_off), null, Modifier.padding(top = 8.dp), onClick = { save(route.copy(enabled = true)) }) { Switch(false, null) }
-            }
-        }
         item(key = "what") {
             Header(stringResource(R.string.routes_what))
-            Pieces(looks, onRemove = { save(route.copy(what = route.what - it.pieces)) }, c.card) {
-                if (route.rows.isNotEmpty()) PlusChip(stringResource(R.string.routes_text_lines, pluralStringResource(R.plurals.rules_lines, route.rows.size, route.rows.size)), Glyph.Code) { onText(id) }
-                PlusChip(stringResource(R.string.rules_add)) { onPick(id, false) }
+            Pieces(looks, onRemove = { l -> remove(l, route.copy(what = route.what - l.pieces)) { it.copy(what = it.what + l.pieces) } }, c.card) { glide ->
+                if (route.rows.isNotEmpty()) PlusChip(stringResource(R.string.routes_text_lines, pluralStringResource(R.plurals.rules_lines, route.rows.size, route.rows.size)), Glyph.Code, modifier = glide) { onText(id) }
+                PlusChip(stringResource(R.string.rules_add), modifier = glide) { onPick(id, false) }
             }
             Notes(settings, route, labels)
         }
         item(key = "except") {
             Header(stringResource(R.string.routes_except))
-            Pieces(rememberLooks(route.except, labels), onRemove = { save(route.copy(except = route.except - it.pieces)) }, c.card) { PlusChip(stringResource(R.string.rules_add)) { onPick(id, true) } }
+            Pieces(rememberLooks(route.except, labels), onRemove = { l -> remove(l, route.copy(except = route.except - l.pieces)) { it.copy(except = it.except + l.pieces) } }, c.card) { glide -> PlusChip(stringResource(R.string.rules_add), modifier = glide) { onPick(id, true) } }
         }
         if (subs.isNotEmpty()) {
             item(key = "scope") {
                 Header(stringResource(R.string.routes_for))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PlusChip(stringResource(R.string.routes_for_all), if (route.scope.isEmpty()) Glyph.Check else Glyph.Globe, on = route.scope.isEmpty()) { save(route.copy(scope = emptyList())) }
+                Chips { glide ->
+                    PlusChip(stringResource(R.string.routes_for_all), if (route.scope.isEmpty()) Glyph.Check else Glyph.Globe, on = route.scope.isEmpty(), modifier = glide) { save(route.copy(scope = emptyList())) }
                     val dests = rememberServerDests(route.scope)
-                    route.scope.forEachIndexed { i, s ->
-                        val name = if (s.profile.isEmpty()) subs.firstOrNull { it.id == s.sub }?.title.orEmpty() else dests[i].name
-                        PlusChip(name, Glyph.Check, on = true) { save(route.copy(scope = route.scope - s)) }
+                    val whole = subs.map { Selection(it.id, "") }.filter { s -> s in route.scope || subs.size > 1 && route.scope.none { it.sub == s.sub } }
+                    (whole + (route.scope - whole.toSet())).forEach { s ->
+                        val on = s in route.scope
+                        val name = if (s.profile.isEmpty()) subs.firstOrNull { it.id == s.sub }?.let { subTitle(it) }.orEmpty() else dests[route.scope.indexOf(s)].name
+                        key(s.sub, s.profile) { PlusChip(name, if (on) Glyph.Check else Glyph.Add, on, glide) { save(route.copy(scope = if (on) route.scope - s else route.scope + s)) } }
                     }
-                    subs.filter { s -> subs.size > 1 && route.scope.none { it.sub == s.id } }.forEach { s -> PlusChip(s.title) { save(route.copy(scope = route.scope + Selection(s.id, ""))) } }
-                    PlusChip(stringResource(R.string.routes_for_servers), Glyph.Servers) { scope = true }
+                    PlusChip(stringResource(R.string.routes_for_servers), Glyph.Servers, modifier = glide) { scope = true }
                 }
             }
         }
@@ -117,7 +129,7 @@ fun RouteScreen(id: String, settings: Settings, onChange: (Settings) -> Unit, on
                 itemsIndexed(servers, key = { _, s -> "to:${s.sub}:${s.profile}" }) { i, s ->
                     val key = "to:${s.sub}:${s.profile}"
                     Box(order.row(key, Modifier.animateItem())) {
-                        ServerRow(s, i, servers.size, subs.firstOrNull { it.id == s.sub }?.title.takeIf { subs.size > 1 }, order.handle(key), order.held == key) { step -> save(route.copy(servers = servers.moved(i, i + step))) }
+                        ServerRow(s, i, servers.size, subs.firstOrNull { it.id == s.sub }?.let { subTitle(it) }.takeIf { subs.size > 1 }, order.handle(key), order.dragged == key) { step -> save(route.copy(servers = servers.moved(i, i + step))) }
                     }
                 }
             } else {
@@ -141,7 +153,7 @@ fun RouteScreen(id: String, settings: Settings, onChange: (Settings) -> Unit, on
     if (scope) ScopeSheet(route.scope, { scope = false }) { save(route.copy(scope = it)) }
     if (sharing) ShareRouteSheet(route, labels) { sharing = false }
     if (deleting) {
-        DeleteDialog(stringResource(R.string.routes_delete), res.title(route, looks), stringResource(R.string.rules_delete), {
+        DeleteDialog(stringResource(R.string.routes_delete), res.getString(R.string.routes_delete_text, res.title(route, looks)), stringResource(R.string.routes_delete_confirm), {
             onChange(settings.copy(routes = settings.routes - route))
             onBack()
         }, { deleting = false })
@@ -155,13 +167,18 @@ private fun Note(text: String, error: Boolean = false) {
 }
 
 @Composable
-internal fun Pieces(looks: List<Named>, onRemove: ((Named) -> Unit)?, container: Color = MaterialTheme.colorScheme.inner, end: @Composable () -> Unit) {
+internal fun Chips(content: @Composable (Modifier) -> Unit) {
+    FlowRow(Modifier.animateContentSize(Springs.spatial()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { content(Modifier.slideInRow()) }
+}
+
+@Composable
+internal fun Pieces(looks: List<Named>, onRemove: ((Named) -> Unit)?, container: Color = MaterialTheme.colorScheme.inner, end: @Composable (Modifier) -> Unit) {
     var all by rememberSaveable { mutableStateOf(false) }
     val shown = if (all) looks else looks.take(LOOKS_MAX)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        shown.forEach { l -> PieceChip(l, container, onRemove?.let { f -> { f(l) } }) }
-        if (shown.size < looks.size) PlusChip(stringResource(R.string.rules_more_count, looks.size - shown.size), Glyph.ExpandMore) { all = true }
-        end()
+    Chips { glide ->
+        shown.forEach { l -> key(l.pieces) { PieceChip(l, container, onRemove?.let { f -> { f(l) } }, glide) } }
+        if (shown.size < looks.size) PlusChip(stringResource(R.string.rules_more_count, looks.size - shown.size), Glyph.ExpandMore, modifier = glide) { all = true }
+        end(glide)
     }
 }
 
@@ -171,11 +188,11 @@ private fun ServerRow(s: Selection, index: Int, count: Int, sub: String?, handle
     val c = MaterialTheme.colorScheme
     val d = rememberServerDests(listOf(s)).first()
     val ping by produceState<Int?>(null, s) { value = withContext(Dispatchers.IO) { Pings.forSub(ctx, s.sub).results[s.profile] }?.takeIf { it >= 0 } }
-    val note = listOfNotNull(sub, if (d.gone) stringResource(R.string.routes_where_gone) else ping?.let { stringResource(R.string.auto_ms, it) }).joinToString(" · ").ifEmpty { null }
+    val note = listOfNotNull(sub, if (d.gone) stringResource(if (s.profile.isEmpty()) R.string.routes_sub_gone else R.string.routes_where_gone) else ping?.let { stringResource(R.string.auto_ms, it) }).joinToString(" · ").ifEmpty { null }
     var grabbed by remember { mutableStateOf(false) }
     Line(
-        if (held) 0 else index,
-        if (held) 1 else count,
+        index,
+        count,
         {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (count > 1) Text("${index + 1}", style = PageType.rowTitle, color = c.onSurfaceVariant, modifier = Modifier.width(20.dp))
@@ -185,7 +202,7 @@ private fun ServerRow(s: Selection, index: Int, count: Int, sub: String?, handle
         d.name,
         note,
         error = d.gone,
-        container = if (held || grabbed) c.surfaceContainerHighest else c.card
+        held = held || grabbed
     ) { if (count > 1) Handle(handle, grabbed, { grabbed = it }, index > 0, index < count - 1, onStep) }
 }
 

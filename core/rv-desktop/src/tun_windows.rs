@@ -3,7 +3,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -68,7 +68,22 @@ static PHYS_V4: AtomicU32 = AtomicU32::new(0);
 static PHYS_V6: AtomicU32 = AtomicU32::new(0);
 static OURS: AtomicU32 = AtomicU32::new(0);
 static CHECKED: Mutex<Option<Instant>> = Mutex::new(None);
-static DIRECT: Mutex<Vec<(IpAddr, u8)>> = Mutex::new(Vec::new());
+type Net = (IpAddr, u8);
+
+#[derive(Default)]
+struct Direct {
+    rules: Vec<Net>,
+    detours: Vec<Net>,
+}
+
+impl Direct {
+    fn sync(&self) -> Vec<Net> {
+        sync_direct(&[&self.rules[..], &self.detours].concat())
+    }
+}
+
+static DIRECT: Mutex<Direct> = Mutex::new(Direct { rules: Vec::new(), detours: Vec::new() });
+const DETOURS_MAX: usize = 64;
 const DIRECT_METRIC: u32 = 7590;
 
 struct Up {
@@ -361,7 +376,18 @@ fn another_core() -> bool {
 }
 
 fn busy_elsewhere() -> bool {
-    STATE.lock().unwrap_or_else(|e| e.into_inner()).is_none() && another_core() && tunnel_up()
+    if STATE.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+        return false;
+    }
+    another_core() && tunnel_up()
+}
+
+fn busy() -> String {
+    rv_core::lang::t(
+        "anet уже подключён в другом сеансе Windows или в терминале: сначала отключите его там",
+        "anet is already connected in another Windows session or in a terminal: disconnect it there first",
+    )
+    .into()
 }
 
 #[allow(dead_code)]
@@ -650,8 +676,8 @@ fn refresh_physical(force: bool) {
     PHYS_V4.store(default_route(AF_INET).map_or(0, |r| r.0), Ordering::Relaxed);
     PHYS_V6.store(default_route(AF_INET6).map_or(0, |r| r.0), Ordering::Relaxed);
     let want = DIRECT.lock().unwrap_or_else(|e| e.into_inner());
-    if !want.is_empty() && OURS.load(Ordering::Relaxed) != 0 {
-        sync_direct(&want);
+    if !(want.rules.is_empty() && want.detours.is_empty()) && OURS.load(Ordering::Relaxed) != 0 {
+        want.sync();
     }
 }
 
@@ -731,14 +757,28 @@ fn add_route(net: (IpAddr, u8), index: u32, hop: IpAddr, metric: u32) -> io::Res
 }
 
 fn route_dns(index: u32, hop: Ipv4Addr, dns: &[IpAddr]) {
+    static ROUTED: Mutex<(u32, Vec<IpAddr>)> = Mutex::new((0, Vec::new()));
+    let mut routed = ROUTED.lock().unwrap_or_else(|e| e.into_inner());
+    if routed.0 != index {
+        *routed = (index, Vec::new());
+    }
     for &ns in dns.iter().filter(|ip| ip.is_ipv4()) {
-        if let Err(e) = add_route((ns, 32), index, hop.into(), 0) {
-            tracing::debug!("tun dns: {e}");
+        match add_route((ns, 32), index, hop.into(), 0) {
+            Ok(()) if !routed.1.contains(&ns) => routed.1.push(ns),
+            Ok(()) => {}
+            Err(e) => tracing::debug!("tun dns: {e}"),
         }
     }
+    routed.1.retain(|ns| {
+        dns.contains(ns) || {
+            let e = unsafe { DeleteIpForwardEntry2(&route_row((*ns, 32), index, hop.into(), 0)) };
+            tracing::debug!("tun dns: {ns} is gone from the network, route removed ({e})");
+            false
+        }
+    });
 }
 
-fn sync_direct(want: &[(IpAddr, u8)]) {
+fn sync_direct(want: &[(IpAddr, u8)]) -> Vec<(IpAddr, u8)> {
     let ours = OURS.load(Ordering::Relaxed);
     let rows = routes(AF_UNSPEC);
     let mut kept = Vec::new();
@@ -753,22 +793,51 @@ fn sync_direct(want: &[(IpAddr, u8)]) {
             tracing::warn!("tun direct: delete route {}/{}: error {e}", net.0, net.1);
         }
     }
-    for &net in want.iter().filter(|n| !kept.contains(n)) {
+    for &net in want {
+        if kept.contains(&net) {
+            continue;
+        }
         let Some((index, hop)) = direct_way(net, &rows, ours) else { continue };
         match add_route(net, index, hop, DIRECT_METRIC) {
-            Ok(()) => tracing::info!("tun direct {}/{} via {hop} (if {index})", net.0, net.1),
+            Ok(()) => {
+                tracing::info!("tun direct {}/{} via {hop} (if {index})", net.0, net.1);
+                kept.push(net);
+            }
             Err(e) => tracing::warn!("tun direct: {e}"),
         }
     }
+    kept
 }
 
-pub fn direct(nets: &[(IpAddr, u8)]) {
+pub fn detour(ip: IpAddr) -> bool {
+    let net = (ip, if ip.is_ipv4() { 32 } else { 128 });
+    let mut want = DIRECT.lock().unwrap_or_else(|e| e.into_inner());
+    if want.rules.contains(&net) || want.detours.contains(&net) {
+        return true;
+    }
+    if OURS.load(Ordering::Relaxed) == 0 || want.detours.len() >= DETOURS_MAX {
+        return false;
+    }
+    want.detours.push(net);
+    let done = want.sync().contains(&net);
+    if done {
+        tracing::info!(target: "rv::core", "connections to the server came back into the tunnel, {ip} now has its own direct route");
+    } else {
+        want.detours.pop();
+    }
+    done
+}
+
+pub fn direct(nets: &[(IpAddr, u8)], keep_flows: bool) {
     let mut want = DIRECT.lock().unwrap_or_else(|e| e.into_inner());
     // Past the tunnel the kill switch lets only the local network through: the rest goes direct inside the core.
     let closed = ARMED.lock().unwrap_or_else(|e| e.into_inner()).is_some();
-    *want = nets.iter().copied().filter(|n| !closed || killswitch::near(n.0)).collect();
+    want.rules = nets.iter().copied().filter(|n| !closed || killswitch::near(n.0)).collect();
+    if !keep_flows {
+        want.detours.clear();
+    }
     if OURS.load(Ordering::Relaxed) != 0 {
-        sync_direct(&want);
+        want.sync();
     }
 }
 
@@ -823,6 +892,23 @@ pub fn protect() -> rv_net::Protect {
         } else {
             Err(io::Error::last_os_error())
         }
+    })
+}
+
+/// While the kill switch is on, a socket goes into the tunnel or nowhere.
+pub fn protect_inside() -> rv_net::Protect {
+    Arc::new(|sock| {
+        if inside().is_none() {
+            return Ok(());
+        }
+        let index = OURS.load(Ordering::Relaxed);
+        if index == 0 {
+            return Err(io::ErrorKind::NetworkUnreachable.into());
+        }
+        let v4 = index.to_be();
+        let ok4 = unsafe { setsockopt(sock as usize, IPPROTO_IP, IP_UNICAST_IF, (&v4 as *const u32).cast(), 4) } == 0;
+        let ok6 = unsafe { setsockopt(sock as usize, IPPROTO_IPV6, IPV6_UNICAST_IF, (&index as *const u32).cast(), 4) } == 0;
+        if ok4 || ok6 { Ok(()) } else { Err(io::Error::last_os_error()) }
     })
 }
 
@@ -898,7 +984,7 @@ fn release_ipv6_block() {
 fn block_ipv6() -> io::Result<()> {
     let mut held = IPV6_BLOCKED.lock().unwrap_or_else(|e| e.into_inner());
     if held.is_none() {
-        let session = FilterSession::open()?;
+        let session = FilterSession::open(true)?;
         session.block(IPV6_BLOCK, FWPM_LAYER_OUTBOUND_IPPACKET_V6, &mut [])?;
         *held = Some(session);
     }
@@ -906,9 +992,7 @@ fn block_ipv6() -> io::Result<()> {
 }
 
 fn guard_dns(luid: u64) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    let exe: Vec<u16> = std::env::current_exe()?.as_os_str().encode_wide().chain(Some(0)).collect();
-    let guard = dns_guard::install(&exe, luid)?;
+    let guard = dns_guard::install(luid)?;
     *DNS_GUARD.lock().unwrap_or_else(|e| e.into_inner()) = Some(guard);
     Ok(())
 }
@@ -1201,24 +1285,24 @@ fn create_adapter(w: &wintun::Wintun) -> Result<(Arc<wintun::Adapter>, Arc<wintu
     let (kind, why) = last;
     let hint = match kind {
         AdapterError::Exists => rv_core::lang::t(
-            "адаптер ryNet уже существует и не удаляется: перезапустите приложение или удалите его в диспетчере устройств",
-            "the ryNet adapter already exists and can't be removed: restart the app or delete it in Device Manager",
+            "Адаптер anet уже существует и не удаляется: перезапустите приложение или удалите его в диспетчере устройств",
+            "The anet adapter already exists and can't be removed: restart the app or delete it in Device Manager",
         ),
         AdapterError::QueryTimeout => rv_core::lang::t(
-            "драйвер не ответил вовремя: подождите минуту и повторите, при повторе перезагрузите компьютер",
-            "the driver did not respond in time: wait a minute and retry, reboot if it repeats",
+            "Сетевой адаптер anet не ответил вовремя: повторите попытку, если не поможет — перезагрузите компьютер",
+            "The anet network adapter didn't respond in time: try again, reboot if that doesn't help",
         ),
         AdapterError::Setup => rv_core::lang::t(
-            "система не смогла установить адаптер: проверьте, что антивирус не блокирует wintun.dll, и перезагрузите компьютер",
+            "Система не смогла установить адаптер: проверьте, что антивирус не блокирует wintun.dll, и перезагрузите компьютер",
             "Windows could not set the adapter up: check that an antivirus isn't blocking wintun.dll, and reboot",
         ),
         AdapterError::Session => rv_core::lang::t(
-            "адаптер создан, но не открывается: подождите минуту и повторите, при повторе перезагрузите компьютер",
-            "the adapter was created but does not open: wait a minute and retry, reboot if it repeats",
+            "Сетевой адаптер anet не запустился: повторите попытку, если не поможет — перезагрузите компьютер",
+            "The anet network adapter didn't start: try again, reboot if that doesn't help",
         ),
-        AdapterError::Other => rv_core::lang::t("не удалось создать адаптер", "couldn't create the adapter"),
+        AdapterError::Other => rv_core::lang::t("Не удалось создать адаптер", "Couldn't create the adapter"),
     };
-    Err(format!("Wintun: {hint} ({why})"))
+    Err(format!("{hint} ({why})"))
 }
 
 fn online(ipv4_only: bool) -> bool {
@@ -1230,18 +1314,14 @@ fn bring_up(mtu: usize, kill_switch: bool, ipv4_only: bool) -> Result<Tunnel, St
     if !elevated() {
         return Err(rv_core::lang::t(
             "Нет прав на режим «Весь трафик»: разрешите его в настройках",
-            "No permission for \"All traffic\" mode: allow it in settings",
+            "No permission for “All traffic” mode: allow it in settings",
         )
         .into());
     }
     let w = wintun()?;
     let changes = Changes::watch();
     if !changes.until(Duration::from_secs(3), || !busy_elsewhere()) {
-        return Err(rv_core::lang::t(
-            "anet уже подключён в другом сеансе Windows или в терминале: сначала отключите его там",
-            "anet is already connected in another Windows session or in a terminal: disconnect it there first",
-        )
-        .into());
+        return Err(busy());
     }
     reset();
     if ipv4_only {
@@ -1253,7 +1333,9 @@ fn bring_up(mtu: usize, kill_switch: bool, ipv4_only: bool) -> Result<Tunnel, St
     let dns = system_dns();
     let firewall = (!crate::service::served()).then(|| std::thread::spawn(firewall));
     let (adapter, session) = open_adapter(w)?;
-    let index = adapter.get_adapter_index().map_err(|e| format!("Wintun: {e}"))?;
+    let index = adapter
+        .get_adapter_index()
+        .map_err(|e| format!("{}: {e}", rv_core::lang::t("Не удалось создать адаптер", "Couldn't create the adapter")))?;
     OURS.store(index, Ordering::Relaxed);
     let taken: Vec<_> = addresses(AF_INET)
         .iter()
@@ -1322,14 +1404,13 @@ fn bring_up(mtu: usize, kill_switch: bool, ipv4_only: bool) -> Result<Tunnel, St
     if v6 {
         release_ipv6_block();
     }
-    {
-        let mut rule = NRPT.lock().unwrap_or_else(|e| e.into_inner());
-        *rule = Some(v4.1);
-        match nrpt::add(v4.1) {
-            Ok(()) => tracing::info!("dns rule: all names go to {gw}"),
-            Err(e) => tracing::warn!("dns rule: {e}"),
-        }
+    let mut rule = NRPT.lock().unwrap_or_else(|e| e.into_inner());
+    *rule = Some(v4.1);
+    match nrpt::add(v4.1) {
+        Ok(()) => tracing::info!("dns rule: all names go to {gw}"),
+        Err(e) => tracing::warn!("dns rule: {e}"),
     }
+    drop(rule);
     tracing::info!(
         "tun {NAME} up (if {index}), {}, mtu {mtu}, dns {dns:?}, phys v4 {} v6 {}",
         v4.0,
@@ -1405,6 +1486,7 @@ pub async fn config(
         v6: v6.then_some(V6),
         network,
         stack: rv_tun::Stack::System,
+        tso: false,
     })
 }
 
@@ -1433,8 +1515,8 @@ fn reset() {
     nrpt_remove();
     capture(&[]);
     let mut want = DIRECT.lock().unwrap_or_else(|e| e.into_inner());
-    want.clear();
-    sync_direct(&want);
+    *want = Direct::default();
+    want.sync();
     drop(want);
     let up = STATE.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some(mut up) = up {

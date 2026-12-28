@@ -73,7 +73,11 @@ pub(super) fn connector(
                 let conn = conn.map_err(io::Error::other)?;
                 Ok((conn, endpoint))
             };
-            tokio::time::timeout(Duration::from_secs(10), dial).await.map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
+            let r = tokio::time::timeout(Duration::from_secs(10), dial).await.unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()));
+            if r.is_err() {
+                rv_net::forget_host(&address);
+            }
+            r
         })
     });
     Ok((connect, keepalive))

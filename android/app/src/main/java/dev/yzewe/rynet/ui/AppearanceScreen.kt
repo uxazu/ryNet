@@ -2,6 +2,8 @@
 
 package dev.yzewe.rynet.ui
 
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.animation.AnimatedContent
@@ -12,7 +14,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,20 +27,29 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import dev.yzewe.rynet.R
 import dev.yzewe.rynet.data.AppIcon
+import dev.yzewe.rynet.data.HomeBg
+import dev.yzewe.rynet.data.HomeButton
 import dev.yzewe.rynet.data.SectionDivider
 import dev.yzewe.rynet.data.Settings
 import dev.yzewe.rynet.data.ThemeMode
@@ -48,7 +59,8 @@ private val RADII = listOf(0, 4, 8, 12, 16, 20, 24, 28)
 
 @Composable
 fun AppearanceScreen(settings: Settings, onChange: (Settings) -> Unit, onBack: () -> Unit) {
-    var iconSheet by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    var icon by rememberKept("icon")
     val res = LocalResources.current
     PageScaffold(stringResource(R.string.settings_app_appearance), onBack = onBack) {
         item {
@@ -70,22 +82,25 @@ fun AppearanceScreen(settings: Settings, onChange: (Settings) -> Unit, onBack: (
                             GroupCard { SeedSwatches(settings, onChange) }
                         }
                         SegmentDivider()
-                        IconRow(iconSheet) { iconSheet = true }
+                        IconRow(icon != null) { icon = AppIcon.current(ctx).name }
                     }
                 )
             }
         }
         item {
             Column {
+                SamplePicker(stringResource(R.string.settings_home_bg), HomeBg.entries, settings.homeBg, { it.title }, 0.72f, { onChange(settings.copy(homeBg = it)) }) { bg, _ -> HomeBgSample(bg, Modifier.fillMaxSize(), SAMPLE_CORNER) }
+                if (!isWide()) {
+                    SamplePicker(stringResource(R.string.settings_home_button), HomeButton.entries, settings.homeButton, { it.title }, 1.2f, { onChange(settings.copy(homeButton = it)) }) { b, mark -> ButtonSample(b, settings.homeBg, mark) }
+                }
                 StepBlock(
                     stringResource(R.string.settings_card_corners),
                     RADII,
                     RADII.minBy { abs(it - settings.sectionRadius) },
-                    { "$it dp" },
+                    { "$it" },
                     tick = { "$it" },
                     live = true
                 ) { onChange(settings.copy(sectionRadius = it)) }
-                BgPicker(settings.homeBg) { onChange(settings.copy(homeBg = it)) }
                 ChoiceBlock(
                     stringResource(R.string.settings_group_spacing),
                     SectionDivider.entries,
@@ -95,37 +110,70 @@ fun AppearanceScreen(settings: Settings, onChange: (Settings) -> Unit, onBack: (
             }
         }
     }
-    if (iconSheet) IconSheet(onDismiss = { iconSheet = false })
+    icon?.let { IconSheet(AppIcon.valueOf(it), { i -> icon = i.name }, onDismiss = { icon = null }) }
 }
 
+private val SAMPLE_CORNER = 15.dp
+
 @Composable
-private fun BgPicker(selected: dev.yzewe.rynet.data.HomeBg, onPick: (dev.yzewe.rynet.data.HomeBg) -> Unit) {
+private fun <T> SamplePicker(title: String, options: List<T>, selected: T, label: (T) -> Int, aspect: Float, onPick: (T) -> Unit, sample: @Composable (T, Float) -> Unit) {
     val c = MaterialTheme.colorScheme
-    val view = androidx.compose.ui.platform.LocalView.current
-    BlockTitle(stringResource(R.string.settings_home_bg))
-    androidx.compose.foundation.layout.Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
-        dev.yzewe.rynet.data.HomeBg.entries.forEach { bg ->
-            val on = bg == selected
-            val ring by androidx.compose.animation.animateColorAsState(if (on) c.primary else c.outlineVariant.copy(alpha = 0.6f), label = "bgRing")
-            val width = 3.dp
+    val view = LocalView.current
+    BlockTitle(title)
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        options.forEach { o ->
+            val on = o == selected
+            val ring by animateColorAsState(if (on) c.primary else c.outlineVariant.copy(alpha = 0.6f), label = "bgRing")
+            val mark by animateFloatAsState(if (on) 1f else 0f, Springs.bouncy(), label = "bgMark")
+            val src = remember { MutableInteractionSource() }
             Column(
-                Modifier.weight(1f).clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp)).clickable {
+                Modifier.weight(1f).selectable(on, src, null, role = Role.RadioButton) {
                     view.haptic(Haptic.Segment)
-                    onPick(bg)
+                    onPick(o)
                 },
-                horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                val shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)
+                val shape = RoundedCornerShape(20.dp)
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .aspectRatio(0.72f)
-                        .border(width, ring, shape)
+                        .aspectRatio(aspect)
+                        .border((1.5f + 1.5f * mark).dp, ring, shape)
                         .padding(5.dp)
-                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(17.dp))
-                ) { HomeBgSample(bg, Modifier.fillMaxSize()) }
-                Text(stringResource(bg.title), style = MaterialTheme.typography.labelLarge, color = if (on) c.primary else c.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+                        .graphicsLayer {
+                            scaleX = 1.03f - 0.05f * mark
+                            scaleY = 1.02f - 0.035f * mark
+                        }
+                        .clip(RoundedCornerShape(SAMPLE_CORNER))
+                        .indication(src, androidx.compose.material3.ripple()),
+                    contentAlignment = Alignment.Center
+                ) { sample(o, mark) }
+                Text(stringResource(label(o)), style = MaterialTheme.typography.labelLarge, color = if (on) c.primary else c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
             }
+        }
+    }
+}
+
+@Composable
+private fun ButtonSample(button: HomeButton, bg: HomeBg, mark: Float) {
+    val c = MaterialTheme.colorScheme
+    HomeBgSample(bg, Modifier.fillMaxSize(), SAMPLE_CORNER, 29.dp)
+    Box(
+        Modifier
+            .graphicsLayer {
+                scaleX = 1f + 0.08f * mark
+                scaleY = scaleX
+            }
+            .raised(CircleShape)
+            .size(48.dp)
+            .background(c.card, CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        val tint = lerp(c.onSurfaceVariant, c.onSurface, mark.coerceIn(0f, 1f))
+        when (button) {
+            HomeButton.Routes -> FilledIcon(Glyph.Route, null, tint, Modifier.size(24.dp))
+            HomeButton.Speed -> FilledIcon(Glyph.Speed, null, tint, Modifier.size(24.dp))
+            HomeButton.Pause -> PauseMark(false, tint)
         }
     }
 }
@@ -142,14 +190,14 @@ private fun IconRow(sheetOpen: Boolean, onClick: () -> Unit) {
             view.haptic(Haptic.Tap)
             onClick()
         },
-        leading = { RowIcon(Glyph.Apps, src) },
+        leading = { RowIcon(Glyph.Apps) },
         title = stringResource(R.string.settings_icon),
         summary = stringResource(icon.title),
         interactionSource = src
     ) {
         AnimatedContent(
             targetState = icon,
-            transitionSpec = { (fadeIn(Springs.effects()) + scaleIn(Springs.bouncy(), 0.6f)) togetherWith (fadeOut(Springs.effects()) + scaleOut(targetScale = 0.6f)) },
+            transitionSpec = { (fadeIn(Springs.effects()) + scaleIn(Springs.bouncy(), 0.6f)) togetherWith (fadeOut(Springs.effects()) + scaleOut(targetScale = 0.6f)) using SizeTransform(clip = false) },
             label = "appIcon"
         ) { AppIconImage(it, 36.dp) }
     }

@@ -38,7 +38,7 @@ fun UpdateSection() {
     var note by remember { mutableStateOf<String?>(null) }
 
     fun fail(e: Throwable) {
-        note = ctx.getString(R.string.settings_update_failed, e.message ?: e.javaClass.simpleName)
+        note = ctx.getString(R.string.settings_update_failed, e.reason(ctx))
     }
 
     val found = release
@@ -50,6 +50,7 @@ fun UpdateSection() {
                 if (found == null) stringResource(R.string.settings_update_check) else stringResource(R.string.settings_update_install, found.version),
                 if (found == null) stringResource(R.string.settings_version, version) else stringResource(R.string.settings_update_available, version),
                 action = true,
+                plays = true,
                 busy = busy
             ) {
                 note = null

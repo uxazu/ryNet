@@ -157,7 +157,10 @@ pub fn on_stop(stop: fn()) {
                     ShutdownBlockReasonDestroy(h);
                     0
                 }
-                _ => DefWindowProcW(h, m, w, l),
+                _ => {
+                    crate::pause::heard(m, w, l);
+                    DefWindowProcW(h, m, w, l)
+                }
             }
         }
     }
@@ -172,6 +175,7 @@ pub fn on_stop(stop: fn()) {
         if w.is_null() {
             return;
         }
+        crate::pause::attach(w);
         let mut m: MSG = std::mem::zeroed();
         while GetMessageW(&mut m, none, 0, 0) > 0 {
             DispatchMessageW(&m);

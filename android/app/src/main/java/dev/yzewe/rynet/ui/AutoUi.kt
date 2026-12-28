@@ -29,21 +29,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -51,14 +54,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.yzewe.rynet.R
 import dev.yzewe.rynet.data.AutoSelect
@@ -72,42 +80,6 @@ import dev.yzewe.rynet.data.Subs
 import dev.yzewe.rynet.data.WhitelistMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-
-@Composable
-fun AutoCard(on: Boolean, servers: Int, status: String?, onPick: () -> Unit, modifier: Modifier = Modifier) {
-    val c = MaterialTheme.colorScheme
-    val bg by animateColorAsState(if (on) c.secondaryContainer else c.card, MaterialTheme.motionScheme.defaultEffectsSpec(), label = "autoCard")
-    val content = if (on) c.onSecondaryContainer else c.onSurface
-    val muted = if (on) content.copy(alpha = 0.72f) else c.onSurfaceVariant
-    val src = remember { MutableInteractionSource() }
-    Row(
-        modifier.fillMaxWidth().pressSquish(src, 0.98f).remoteFocus(src, MaterialTheme.shapes.extraLarge, inward = true).clip(MaterialTheme.shapes.extraLarge).background(bg)
-            .clickable(src, PressIndication, onClick = hapticOnClick(onClick = onPick)).padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        ShapeIcon(Glyph.Auto, MaterialShapes.Cookie9Sided, if (on) c.primary else c.primaryContainer, if (on) c.onPrimary else c.onPrimaryContainer)
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(stringResource(R.string.auto_title), color = content, style = MaterialTheme.typography.titleLargeEmphasized, maxLines = 1)
-            Text(
-                status?.takeIf { on } ?: (stringResource(R.string.auto_all_subscriptions) + if (servers > 0) " · " + pluralStringResource(R.plurals.auto_servers, servers, servers) else ""),
-                color = muted,
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        androidx.compose.animation.AnimatedVisibility(
-            on,
-            enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleIn(MaterialTheme.motionScheme.fastSpatialSpec(), 0.6f),
-            exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleOut(MaterialTheme.motionScheme.fastSpatialSpec(), 0.6f)
-        ) {
-            Box(Modifier.size(28.dp).clip(CircleShape).background(c.primary), contentAlignment = Alignment.Center) {
-                Icon(Glyph.Check, null, tint = c.onPrimary, modifier = Modifier.size(18.dp))
-            }
-        }
-    }
-}
 
 @Composable
 fun AutoWhySheet(state: AutoState?, current: dev.yzewe.rynet.data.Selection?, onPick: (dev.yzewe.rynet.data.Selection) -> Unit, onCheck: () -> Unit, onSettings: () -> Unit, onDismiss: () -> Unit) {
@@ -153,7 +125,7 @@ fun AutoWhySheet(state: AutoState?, current: dev.yzewe.rynet.data.Selection?, on
 @Composable
 private fun NetCard(st: AutoState) {
     val c = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.extraLarge).background(c.card).padding(16.dp)) {
+    Column(Modifier.fillMaxWidth().clip(Segments.Card).background(c.card).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 stringResource(R.string.auto_network) + st.network.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty(),
@@ -229,7 +201,7 @@ private fun CandidateRow(x: Candidate, best: Boolean, shape: androidx.compose.ui
         }
         if (x.ok) {
             Spacer(Modifier.width(10.dp))
-            PingText(x.ms, MaterialTheme.typography.titleMediumEmphasized, short = true)
+            PingText(x.ms, MaterialTheme.typography.titleMediumEmphasized)
         }
     }
 }
@@ -247,11 +219,11 @@ internal fun AutoGroup(settings: Settings, onChange: (Settings) -> Unit) {
     val subs by produceState(emptyList<Sub>()) { value = withContext(Dispatchers.IO) { Subs.list(ctx) } }
     val transports by produceState(emptyList<String>()) {
         value = withContext(Dispatchers.IO) {
-            val have = AutoSelect.servers(ctx).flatMap { it.second }.map(AutoSelect::transport).toSet()
+            val have = AutoSelect.servers(ctx).flatMap { AutoSelect.pickable(it.second) }.map(AutoSelect::transport).toSet()
             AutoSelect.TRANSPORTS.filter { it in have }
         }
     }
-    val existing by produceState<Map<String, Set<String>>?>(null) { value = withContext(Dispatchers.IO) { AutoSelect.servers(ctx).associate { (sub, list) -> sub.id to list.map { it.remarks }.toSet() } } }
+    val existing by produceState<Map<String, Set<String>>?>(null) { value = withContext(Dispatchers.IO) { AutoSelect.servers(ctx).associate { (sub, list) -> sub.id to AutoSelect.pickable(list).map { it.remarks }.toSet() } } }
     val skipped = settings.autoSkip.entries.sumOf { (sub, list) -> existing?.let { e -> list.count { it in e[sub].orEmpty() } } ?: list.size }
     val on = settings.autoFeature
     Group(
@@ -261,95 +233,95 @@ internal fun AutoGroup(settings: Settings, onChange: (Settings) -> Unit) {
             }
         )
     )
-    Header(stringResource(R.string.auto_where))
-    if (subs.size > 1) {
-        Pills {
-            subs.forEach { sub ->
-                val use = sub.id !in settings.autoSkipSubs
-                ToggleChip(sub.title, use, enabled = on, small = true) {
-                    onChange(settings.copy(autoSkipSubs = if (use) settings.autoSkipSubs + sub.id else settings.autoSkipSubs - sub.id))
+    Reveal(on && !settings.autoSelect) {
+        Column {
+            Spacer(Modifier.height(8.dp))
+            Group(
+                listOf(
+                    Item(Glyph.Refresh, stringResource(R.string.auto_return), stringResource(R.string.auto_return_text), action = true) { onChange(settings.copy(autoSelect = true)) }
+                )
+            )
+        }
+    }
+    Reveal(on) {
+        Header(stringResource(R.string.auto_where))
+        if (subs.size > 1) {
+            Pills {
+                subs.forEach { sub ->
+                    val use = sub.id !in settings.autoSkipSubs
+                    ToggleChip(subTitle(sub), use, small = true) {
+                        onChange(settings.copy(autoSkipSubs = if (use) settings.autoSkipSubs + sub.id else settings.autoSkipSubs - sub.id))
+                    }
                 }
             }
         }
-    }
-    Group(
-        listOf(
-            Item(Glyph.Block, stringResource(R.string.auto_excluded), if (skipped == 0) stringResource(R.string.auto_excluded_summary) else pluralStringResource(R.plurals.auto_servers, skipped, skipped), enabled = on) { skipSheet = true },
-            Item(Glyph.Pin, stringResource(R.string.auto_pins), stringResource(R.string.auto_pins_summary), settings.autoPins, enabled = on) {
-                onChange(settings.copy(autoPins = !settings.autoPins))
-            }
+        Group(
+            listOf(
+                Item(Glyph.Block, stringResource(R.string.auto_excluded), skipSummary(settings, skipped) ?: stringResource(R.string.auto_excluded_summary)) { skipSheet = true },
+                Item(Glyph.Pin, stringResource(R.string.auto_pins), stringResource(R.string.auto_pins_summary), settings.autoPins) {
+                    onChange(settings.copy(autoPins = !settings.autoPins))
+                }
+            )
         )
-    )
-    ChoiceBlock(
-        stringResource(R.string.auto_wl_title),
-        WhitelistMode.entries,
-        settings.autoWhitelist,
-        { res.getString(it.title) },
-        {
-            when (it) {
-                WhitelistMode.Auto -> res.getString(R.string.auto_wl_auto_summary)
-                WhitelistMode.Always -> res.getString(R.string.auto_wl_always_summary)
-                WhitelistMode.Never -> res.getString(R.string.auto_wl_never_summary)
+        ChoiceBlock(
+            stringResource(R.string.auto_wl_title),
+            WhitelistMode.entries,
+            settings.autoWhitelist,
+            { res.getString(it.title) },
+            {
+                when (it) {
+                    WhitelistMode.Auto -> res.getString(R.string.auto_wl_auto_summary)
+                    WhitelistMode.Always -> res.getString(R.string.auto_wl_always_summary)
+                    WhitelistMode.Never -> res.getString(R.string.auto_wl_never_summary)
+                }
             }
-        },
-        enabled = on
-    ) { onChange(settings.copy(autoWhitelist = it)) }
-    Group(
-        listOf(
-            Item(
-                Glyph.Flag,
-                stringResource(R.string.auto_wl_fallback),
-                listOfNotNull(stringResource(R.string.auto_wl_fallback_summary), wlSummary(settings)).joinToString("\n"),
-                enabled = on
-            ) { wlSheet = true }
-        ) + if (settings.autoWhitelist == WhitelistMode.Auto) {
+        ) { onChange(settings.copy(autoWhitelist = it)) }
+        Group(
             listOf(
                 Item(
-                    Glyph.Home,
-                    stringResource(R.string.auto_reachable),
-                    stringResource(R.string.auto_reachable_summary) + "\n" + AutoSelect.hosts(settings.autoHome).joinToString(", "),
-                    enabled = on
-                ) { hosts = true },
-                Item(
-                    Glyph.Globe,
-                    stringResource(R.string.auto_foreign),
-                    stringResource(R.string.auto_foreign_summary) + "\n" + AutoSelect.hosts(settings.autoFree).joinToString(", "),
-                    enabled = on
-                ) { hosts = false }
+                    Glyph.Flag,
+                    stringResource(R.string.auto_wl_fallback),
+                    listOfNotNull(stringResource(R.string.auto_wl_fallback_summary), wlSummary(settings)).joinToString("\n")
+                ) { wlSheet = true }
             )
-        } else {
-            emptyList()
-        }
-    )
-    ChoiceBlock(
-        stringResource(R.string.auto_interval),
-        AUTO_INTERVALS,
-        settings.autoInterval.takeIf { it in AUTO_INTERVALS } ?: 15,
-        { if (it == 0) res.getString(R.string.auto_interval_failure) else res.getString(R.string.auto_interval_min, it) },
-        enabled = on
-    ) { onChange(settings.copy(autoInterval = it)) }
-    ChoiceBlock(
-        stringResource(R.string.auto_margin),
-        AUTO_MARGINS,
-        settings.autoMargin.takeIf { it in AUTO_MARGINS } ?: 50,
-        { res.getString(R.string.auto_ms, it) },
-        enabled = on
-    ) { onChange(settings.copy(autoMargin = it)) }
-    Group(
-        listOf(
-            Item(Glyph.Speed, stringResource(R.string.auto_speed), stringResource(R.string.auto_speed_summary), settings.autoSpeed, enabled = on) { onChange(settings.copy(autoSpeed = !settings.autoSpeed)) },
-            Item(Glyph.Tower, stringResource(R.string.auto_save_data), stringResource(R.string.auto_save_data_summary), settings.autoSaveData, enabled = on) { onChange(settings.copy(autoSaveData = !settings.autoSaveData)) },
-            Item(Glyph.Bell, stringResource(R.string.auto_notify), stringResource(R.string.auto_notify_summary), settings.autoNotify, enabled = on) { onChange(settings.copy(autoNotify = !settings.autoNotify)) }
         )
-    )
-    val choice = transports + settings.autoTransports.filter { it !in transports }
-    if (choice.size > 1 || settings.autoTransports.isNotEmpty()) {
-        Header(stringResource(R.string.auto_transport))
-        Pills {
-            choice.forEach { t ->
-                val picked = t in settings.autoTransports
-                ToggleChip(t, picked, enabled = on, small = true) {
-                    onChange(settings.copy(autoTransports = if (picked) settings.autoTransports - t else settings.autoTransports + t))
+        ChoiceBlock(
+            stringResource(R.string.auto_interval),
+            AUTO_INTERVALS,
+            settings.autoInterval.takeIf { it in AUTO_INTERVALS } ?: 15,
+            { if (it == 0) res.getString(R.string.auto_interval_failure) else res.getString(R.string.auto_interval_min, it) }
+        ) { onChange(settings.copy(autoInterval = it)) }
+        ChoiceBlock(
+            stringResource(R.string.auto_margin),
+            AUTO_MARGINS,
+            settings.autoMargin.takeIf { it in AUTO_MARGINS } ?: 50,
+            { res.getString(R.string.auto_ms, it) }
+        ) { onChange(settings.copy(autoMargin = it)) }
+        Group(
+            listOf(
+                Item(Glyph.Speed, stringResource(R.string.auto_speed), stringResource(R.string.auto_speed_summary), settings.autoSpeed) { onChange(settings.copy(autoSpeed = !settings.autoSpeed)) },
+                Item(Glyph.Tower, stringResource(R.string.auto_save_data), stringResource(R.string.auto_save_data_summary), settings.autoSaveData) { onChange(settings.copy(autoSaveData = !settings.autoSaveData)) },
+                Item(Glyph.Bell, stringResource(R.string.auto_notify), stringResource(R.string.auto_notify_summary), settings.autoNotify) { onChange(settings.copy(autoNotify = !settings.autoNotify)) }
+            )
+        )
+        Reveal(settings.autoWhitelist == WhitelistMode.Auto) {
+            Header(stringResource(R.string.auto_sites))
+            Group(
+                listOf(
+                    Item(Glyph.Home, stringResource(R.string.auto_reachable), AutoSelect.hosts(settings.autoHome).joinToString(", ")) { hosts = true },
+                    Item(Glyph.Globe, stringResource(R.string.auto_foreign), AutoSelect.hosts(settings.autoFree).joinToString(", ")) { hosts = false }
+                )
+            )
+        }
+        val choice = transports + settings.autoTransports.filter { it !in transports }
+        if (choice.size > 1 || settings.autoTransports.isNotEmpty()) {
+            Header(stringResource(R.string.auto_transport))
+            Pills {
+                choice.forEach { t ->
+                    val picked = t in settings.autoTransports
+                    ToggleChip(t, picked, small = true) {
+                        onChange(settings.copy(autoTransports = if (picked) settings.autoTransports - t else settings.autoTransports + t))
+                    }
                 }
             }
         }
@@ -370,16 +342,16 @@ internal fun AutoGroup(settings: Settings, onChange: (Settings) -> Unit) {
 }
 
 @Composable
-private fun Pills(content: @Composable () -> Unit) {
+private fun Pills(gap: Dp = 12.dp, content: @Composable () -> Unit) {
     FlowRow(
-        Modifier.fillMaxWidth().padding(bottom = 12.dp),
+        Modifier.fillMaxWidth().padding(bottom = gap),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) { content() }
 }
 
 @Composable
-internal fun ToggleChip(text: String, on: Boolean, enabled: Boolean = true, small: Boolean = false, onClick: () -> Unit) {
+internal fun ToggleChip(text: String, on: Boolean, enabled: Boolean = true, small: Boolean = false, end: (@Composable (Color) -> Unit)? = null, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val bg by animateColorAsState(
         if (on) {
@@ -395,17 +367,35 @@ internal fun ToggleChip(text: String, on: Boolean, enabled: Boolean = true, smal
     val alpha by animateFloatAsState(if (enabled) 1f else 0.38f, Springs.effects(), label = "chipAlpha")
     val src = remember { MutableInteractionSource() }
     Row(
-        Modifier.reflow().height(if (small) 32.dp else 40.dp).alpha(alpha).pressSquish(src, 0.95f).remoteFocus(src, if (small) RoundedCornerShape(12.dp) else MaterialTheme.shapes.medium, inward = true).clip(if (small) RoundedCornerShape(12.dp) else MaterialTheme.shapes.medium).background(bg)
+        Modifier.reflow().heightIn(min = if (small) 32.dp else 40.dp).alpha(alpha).pressSquish(src, Springs.PRESS_SMALL).remoteFocus(src, if (small) RoundedCornerShape(12.dp) else MaterialTheme.shapes.medium, inward = true).clip(if (small) RoundedCornerShape(12.dp) else MaterialTheme.shapes.medium).background(bg)
             .clickable(src, PressIndication, enabled = enabled, onClick = hapticOnClick(onClick = onClick)).padding(horizontal = if (small) 12.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         AnimatedVisibility(
-            on,
+            on && end == null,
             enter = expandHorizontally(Springs.spatial()) + scaleIn(Springs.bouncy(), 0.4f) + fadeIn(Springs.effects()),
             exit = shrinkHorizontally(Springs.spatial()) + scaleOut(targetScale = 0.4f) + fadeOut(Springs.effects())
         ) { Icon(Glyph.Check, null, tint = c.onSecondaryContainer, modifier = Modifier.padding(end = 6.dp).size(18.dp)) }
-        Text(text, style = MaterialTheme.typography.labelLarge, color = if (on) c.onSecondaryContainer else c.onSurfaceVariant, maxLines = 1)
+        Text(text, style = MaterialTheme.typography.labelLarge, color = if (on) c.onSecondaryContainer else c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        end?.invoke(if (on) c.onSecondaryContainer else c.onSurfaceVariant)
     }
+}
+
+@Composable
+private fun MoreChip(count: Int, open: Boolean, on: Boolean, onClick: () -> Unit) {
+    val turn by animateFloatAsState(if (open) 180f else 0f, Springs.spatial(), label = "moreTurn")
+    ToggleChip(stringResource(R.string.rules_more_count, count), on, small = true, end = { tint ->
+        Icon(Glyph.ExpandMore, stringResource(if (open) R.string.servers_collapse else R.string.servers_expand), tint = tint, modifier = Modifier.padding(start = 4.dp).size(18.dp).graphicsLayer { rotationZ = turn })
+    }, onClick = onClick)
+}
+
+private const val COUNTRIES_NEAR = 2
+
+internal fun splitCountries(servers: List<String>, picked: List<String>): Pair<List<String>, List<String>> {
+    val count = servers.groupingBy { it }.eachCount()
+    val all = (count.keys + picked).sortedWith(compareBy({ it !in picked }, { -(count[it] ?: 0) }, ::country))
+    val near = maxOf(COUNTRIES_NEAR, picked.size).let { if (all.size == it + 1) all.size else it }
+    return all.take(near) to all.drop(near).sortedBy(::country)
 }
 
 @Composable
@@ -416,7 +406,7 @@ private fun LoadingBox() {
 @Composable
 private fun SubCheck(title: String, on: Boolean, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(top = 8.dp).clip(MaterialTheme.shapes.large).clickable(onClick = onClick).padding(end = 8.dp),
+        Modifier.fillMaxWidth().padding(top = 8.dp).clip(Segments.Card).clickable(onClick = onClick).padding(start = 12.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(title, style = PageType.header, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -425,17 +415,42 @@ private fun SubCheck(title: String, on: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ServerCheck(p: Profile, on: Boolean, shape: androidx.compose.ui.graphics.Shape, restricted: Boolean = false, onClick: () -> Unit) {
+private fun ServerCheck(p: Profile, on: ToggleableState, shape: androidx.compose.ui.graphics.Shape, restricted: Boolean = false, enabled: Boolean = true, inside: Boolean = false, open: Boolean? = null, onOpen: () -> Unit = {}, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(shape).background(c.card).clickable(onClick = onClick).padding(start = 12.dp, end = 8.dp),
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(shape).background(c.card).clickable(enabled = enabled, onClick = onClick).padding(start = if (inside) 28.dp else 12.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         FlagIcon(p.flag, Modifier.size(width = 36.dp, height = 27.dp), MaterialTheme.shapes.small)
         Spacer(Modifier.width(12.dp))
         Text(p.name, style = MaterialTheme.typography.bodyLarge, color = c.onSurface, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (restricted) Chip(stringResource(R.string.auto_restricted), container = c.tertiaryContainer, content = c.onTertiaryContainer)
-        Checkbox(checked = on, onCheckedChange = null, modifier = Modifier.padding(horizontal = 12.dp))
+        if (open != null) {
+            val turn by animateFloatAsState(if (open) 180f else 0f, Springs.spatial(), label = "membersTurn")
+            Text("${p.members.size}", style = MaterialTheme.typography.labelLarge, color = c.onSurfaceVariant)
+            IconButton(onClick = onOpen) { Icon(Glyph.ExpandMore, stringResource(if (open) R.string.auto_members_hide else R.string.auto_members_show), tint = c.onSurfaceVariant, modifier = Modifier.rotate(turn)) }
+        }
+        TriStateCheckbox(on, null, Modifier.padding(horizontal = 12.dp), enabled = enabled)
+    }
+}
+
+private fun LazyListScope.serverChecks(sub: Sub, servers: List<Profile>, open: MutableList<String>, on: (Profile) -> Boolean, locked: (Profile) -> Boolean = { false }, restricted: (Profile) -> Boolean = { false }, onSet: (List<String>, Boolean) -> Unit) {
+    val rows = servers.flatMap { p -> if (sub.id + p.membersKey in open) listOf(p) + p.members else listOf(p) }
+    itemsIndexed(rows, key = { _, p -> sub.id + Profile.MEMBER_SEP + p.remarks }) { i, p ->
+        val all = AutoSelect.pickable(listOf(p))
+        val free = all.filterNot(locked)
+        val marked = all.count { locked(it) || on(it) }
+        val key = sub.id + p.membersKey
+        ServerCheck(
+            p,
+            if (marked == 0) ToggleableState.Off else if (marked == all.size) ToggleableState.On else ToggleableState.Indeterminate,
+            Segments.shape(i, rows.size),
+            restricted = p.members.isEmpty() && restricted(p),
+            enabled = free.isNotEmpty(),
+            inside = servers.none { it === p },
+            open = if (p.members.isEmpty()) null else key in open,
+            onOpen = { if (!open.remove(key)) open.add(key) }
+        ) { onSet(free.map { it.remarks }, free.any { !on(it) }) }
     }
 }
 
@@ -445,15 +460,18 @@ private fun AutoSkipSheet(settings: Settings, onChange: (Settings) -> Unit, onDi
     val groups by produceState<List<Pair<Sub, List<Profile>>>?>(null) { value = withContext(Dispatchers.IO) { AutoSelect.servers(ctx) } }
     val passed by produceState(emptySet<String>()) { value = withContext(Dispatchers.IO) { AutoSelect.passed(ctx) } }
     var current by remember { mutableStateOf(settings) }
+    val open = remember { mutableStateListOf<String>() }
+    var unfolded by rememberSaveable { mutableStateOf(false) }
+    fun set(s: Settings) {
+        current = s
+        onChange(s)
+    }
     LaunchedEffect(groups) {
         groups?.let { g ->
             val spread = AutoSelect.withMembers(current, g)
             val names = g.associate { (sub, list) -> sub.id to list.flatMap { p -> listOf(p.remarks) + p.members.map { it.remarks } }.toSet() }
             val pruned = spread.copy(autoSkip = spread.autoSkip.mapNotNull { (sub, list) -> names[sub]?.let { n -> list.filter { it in n }.takeIf { it.isNotEmpty() }?.let { sub to it } } }.toMap())
-            if (pruned != current) {
-                current = pruned
-                onChange(pruned)
-            }
+            if (pruned != current) set(pruned)
         }
     }
     val list = rememberLazyListState()
@@ -469,26 +487,56 @@ private fun AutoSkipSheet(settings: Settings, onChange: (Settings) -> Unit, onDi
             LoadingBox()
             return@AppSheet
         }
+        val (near, far) = remember(g) { splitCountries(g.flatMap { AutoSelect.pickable(it.second) }.mapNotNull { it.country }, settings.autoSkipCountries) }
         LazyColumn(state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(Segments.Gap)) {
+            if (near.isNotEmpty()) {
+                item(key = "countries") {
+                    val chips: @Composable (List<String>) -> Unit = { codes ->
+                        codes.forEach { code ->
+                            val on = code in current.autoSkipCountries
+                            ToggleChip(country(code), on, small = true) { set(current.copy(autoSkipCountries = if (on) current.autoSkipCountries - code else current.autoSkipCountries + code)) }
+                        }
+                    }
+                    Column(Modifier.padding(bottom = 6.dp)) {
+                        Header(stringResource(R.string.auto_skip_countries))
+                        Pills(6.dp) {
+                            chips(near)
+                            if (far.isNotEmpty()) MoreChip(far.size, unfolded, far.any { it in current.autoSkipCountries }) { unfolded = !unfolded }
+                        }
+                        Reveal(unfolded) { Pills(6.dp) { chips(far) } }
+                    }
+                }
+            }
+            item(key = "names") {
+                Column(Modifier.padding(bottom = 12.dp)) {
+                    Header(stringResource(R.string.auto_skip_names))
+                    OutlinedTextField(
+                        current.autoSkipNames,
+                        { set(current.copy(autoSkipNames = it)) },
+                        placeholder = { Text(stringResource(R.string.auto_skip_names_hint)) },
+                        singleLine = true,
+                        shape = Segments.Card,
+                        modifier = Modifier.fillMaxWidth().remoteField(Segments.Card)
+                    )
+                }
+            }
             g.forEach { (sub, servers) ->
-                val all = servers.isNotEmpty() && servers.all { it.remarks in current.autoSkipped(sub.id) }
+                val each = AutoSelect.pickable(servers)
+                val all = each.all { it.remarks in current.autoSkipped(sub.id) }
                 item(key = "h" + sub.id) {
-                    SubCheck(sub.title, all) {
-                        current = current.autoSkipAll(sub.id, servers.map { it.remarks }, !all)
-                        onChange(current)
-                    }
+                    SubCheck(subTitle(sub), all) { set(current.autoSkipAll(sub.id, each.map { it.remarks }, !all)) }
                 }
-                itemsIndexed(servers, key = { _, p -> sub.id + "\u001f" + p.remarks }) { i, p ->
-                    val skip = p.remarks in current.autoSkipped(sub.id)
-                    ServerCheck(p, skip, Segments.shape(i, servers.size), restricted = AutoSelect.sig(p) in passed) {
-                        current = current.autoSkip(sub.id, p.remarks, !skip)
-                        onChange(current)
-                    }
-                }
+                serverChecks(sub, servers, open, { it.remarks in current.autoSkipped(sub.id) }, { current.autoSkips(it) }, { AutoSelect.sig(it) in passed }) { names, on -> set(current.autoSkipMany(sub.id, names, on)) }
             }
         }
     }
 }
+
+@Composable
+private fun skipSummary(s: Settings, servers: Int): String? = (
+    s.autoSkipCountries.map(::country) + s.autoSkipWords +
+        listOfNotNull(servers.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.auto_servers, it, it) })
+    ).joinToString(", ").ifEmpty { null }
 
 @Composable
 private fun wlSummary(s: Settings): String? {
@@ -507,6 +555,7 @@ private fun AutoWlSheet(settings: Settings, onChange: (Settings) -> Unit, onDism
     val groups by produceState<List<Pair<Sub, List<Profile>>>?>(null) { value = withContext(Dispatchers.IO) { AutoSelect.servers(ctx) } }
     var current by remember { mutableStateOf(settings) }
     val list = rememberLazyListState()
+    val open = remember { mutableStateListOf<String>() }
     fun set(s: Settings) {
         current = s
         onChange(s)
@@ -535,20 +584,11 @@ private fun AutoWlSheet(settings: Settings, onChange: (Settings) -> Unit, onDism
             g.forEach { (sub, servers) ->
                 val whole = sub.id in current.autoWlSubs
                 item(key = "h" + sub.id) {
-                    SubCheck(sub.title, whole) { set(current.autoWlSub(sub.id, !whole)) }
+                    SubCheck(subTitle(sub), whole) { set(current.autoWlSub(sub.id, !whole)) }
                 }
-                itemsIndexed(servers, key = { _, p -> sub.id + "\u001f" + p.remarks }) { i, p ->
-                    val on = current.isAutoWl(sub.id, p.remarks)
-                    ServerCheck(p, on, Segments.shape(i, servers.size)) {
-                        set(
-                            if (whole) {
-                                servers.filter { it.remarks != p.remarks }
-                                    .fold(current.autoWlSub(sub.id, false)) { acc, o -> acc.autoWlServer(sub.id, o.remarks, true) }
-                            } else {
-                                current.autoWlServer(sub.id, p.remarks, !on)
-                            }
-                        )
-                    }
+                serverChecks(sub, servers, open, { current.isAutoWl(sub.id, it.remarks) }) { names, on ->
+                    val rest = AutoSelect.pickable(servers).map { it.remarks }
+                    set((if (whole) current.autoWlSub(sub.id, false).autoWlMany(sub.id, rest, true) else current).autoWlMany(sub.id, names, on))
                 }
             }
         }
@@ -559,6 +599,7 @@ private fun AutoWlSheet(settings: Settings, onChange: (Settings) -> Unit, onDism
 internal fun HostsDialog(title: String, current: String, default: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
     var text by rememberSaveable { mutableStateOf(AutoSelect.hosts(current).joinToString("\n")) }
     val valid = AutoSelect.hosts(text).let { h -> h.isNotEmpty() && h.all { Regex("""^(https?://)?[\w.-]+\.[a-z]{2,}(/\S*)?$""", RegexOption.IGNORE_CASE).matches(it) } }
+    val wrong = wrongAfterPause(text, valid)
     AppSheet(
         title,
         onDismiss,
@@ -571,7 +612,7 @@ internal fun HostsDialog(title: String, current: String, default: String, onDism
         }
     ) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 8.dp)) {
-            MonoField(text, { text = it }, error = !valid, keyboard = KeyboardType.Uri, lines = 3..Int.MAX_VALUE)
+            MonoField(text, { text = it }, hint = stringResource(R.string.auto_rule_hosts), error = wrong, keyboard = KeyboardType.Uri, lines = 3..Int.MAX_VALUE)
         }
     }
 }

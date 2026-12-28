@@ -20,7 +20,21 @@ pub fn ago(s: i64) -> String {
         ..60 => t("только что", "just now"),
         ..3600 => t("%1 мин назад", "%1 min ago").replace("%1", &(s / 60).to_string()),
         ..86400 => t("%1 ч назад", "%1 h ago").replace("%1", &(s / 3600).to_string()),
-        _ => t("%1 дн. назад", "%1 d ago").replace("%1", &(s / 86400).to_string()),
+        ..172_800 => t("вчера", "yesterday"),
+        _ => t("%1 назад", "%1 ago").replace("%1", &days(s / 86400)),
+    }
+}
+
+pub fn days(n: i64) -> String {
+    plural(n, "день", "дня", "дней", "day")
+}
+
+pub fn until(at: i64) -> String {
+    let (.., h, m, s) = local_time(now_s());
+    match (at - now_s() + h * 3600 + m * 60 + s) / 86400 {
+        ..1 => t("сегодня", "today"),
+        1 => t("завтра", "tomorrow"),
+        n => t("через %1", "in %1").replace("%1", &days(n)),
     }
 }
 
@@ -51,6 +65,12 @@ pub fn country_of(flag: &str) -> String {
         .filter_map(|c| (0x1F1E6..=0x1F1FF).contains(&(c as u32)).then(|| (b'a' + (c as u32 - 0x1F1E6) as u8) as char))
         .collect();
     if code.len() == 2 { code } else { String::new() }
+}
+
+pub fn country_name(code: &str) -> String {
+    let code = code.to_uppercase();
+    let line = include_str!("countries.txt").lines().find_map(|l| l.strip_prefix(code.as_str())?.strip_prefix('|')?.split_once('|'));
+    line.map_or(code, |(ru, en)| t(ru, en))
 }
 
 #[cfg(test)]

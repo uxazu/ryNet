@@ -37,6 +37,7 @@ pub mod tun;
 pub mod tun;
 #[cfg(any(windows, test))]
 pub mod tun_setup;
+pub mod usage;
 
 use std::sync::OnceLock;
 

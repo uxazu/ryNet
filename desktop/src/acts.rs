@@ -1,4 +1,5 @@
 use serde_json::json;
+use slint::ComponentHandle;
 
 use crate::app::*;
 use crate::list::{self, SEP};
@@ -7,12 +8,15 @@ use crate::model::{Server, by_remarks};
 use crate::rows::*;
 use crate::subs::Link;
 use crate::util::*;
+use crate::view::S;
 use crate::{dialogs, filepick, pages, platform, routes, store};
 
 pub fn section(app: &mut App, page: &str) {
     app.set_settings_page(page);
-    let open = if page.is_empty() { "Network" } else { page };
-    pages::opened(app, open);
+    if app.ui.narrow() {
+        app.ui.rest();
+    }
+    pages::opened(app, page);
 }
 
 pub fn act(app: &mut App, id: &str, v: &str) {
@@ -27,11 +31,12 @@ pub fn act(app: &mut App, id: &str, v: &str) {
             pages::act(app, rest, v);
             app.mark(SETTINGS);
         }
+        "plug" => dialogs::plugins::act(app, rest, v),
         "log" => log(app, if rest.is_empty() { v } else { rest }, v),
         "intro" => intro(app, rest, v),
         "route" => routes::act(app, rest, v),
         "routes" => routes::go(app, rest, v),
-        "rest" => routes::rest_act(app, rest, v),
+        "rest" => routes::rest_act(app, &app.ui.pane.tab.clone(), v),
         "pane" => routes::pane_act(app, rest, v),
         "chain" if v == "off" => app.set_chain_entry("", ""),
         "chain" => app.open_entry_picker(),
@@ -62,18 +67,23 @@ fn window(app: &mut App, what: &str, v: &str) {
                 app.ui.tint(w);
             }
         }
+        "rest" => app.ui.rest(),
         "paste" => paste(app),
         "back" => {
-            if app.entry_pick {
+            if app.ui.arranging {
+                servers(app, "arranged", "");
+            } else if app.entry_pick {
                 go(app, "home");
             } else if app.adding {
                 app.set_adding(false);
-            } else if app.nav == "routes" && routes::back(app) {
+            } else if app.nav == "routes" && !app.ui.split && routes::back(app) {
                 app.mark(NAV);
-            } else if app.nav == "settings" && !app.settings_page.is_empty() {
-                section(app, "");
-            } else if app.nav != "home" {
-                go(app, if app.ui.compact && matches!(app.nav.as_str(), "routes" | "log") { "settings" } else { "home" });
+            } else if app.nav == "settings"
+                && (app.ui.narrow() && !app.settings_page.is_empty() || !pages::parent(&app.settings_page).is_empty())
+            {
+                section(app, pages::parent(&app.settings_page));
+            } else if app.ui.compact && matches!(app.nav.as_str(), "routes" | "log") {
+                go(app, "settings");
             }
         }
         _ => {}
@@ -90,7 +100,7 @@ fn paste(app: &mut App) {
     }
     if crate::rules::is_link(&clip) {
         app.show_link(Link::Route(clip));
-    } else if local::deep_link(&clip).is_some() {
+    } else if local::deep_link(&clip).is_some() || local::offer(&clip).is_some() {
         app.open_link(&clip);
     } else if local::is_servers(&clip) {
         let names = local::preview(&clip);
@@ -108,7 +118,7 @@ fn go(app: &mut App, to: &str) {
         if profile.is_empty() {
             app.say(t("Сервер не выбран", "No server selected"));
         } else {
-            app.open_speed(&profile);
+            app.open_speed(&app.current_id(), &profile);
         }
         return;
     }
@@ -134,6 +144,13 @@ fn home(app: &mut App, what: &str, v: &str) {
         "card" if app.settings.auto_select => dialogs::why(app),
         "card" => go(app, "servers"),
         "entry" => app.open_entry_picker(),
+        "other" => go(app, "servers"),
+        "port" => {
+            go(app, "settings");
+            section(app, "Dns");
+            pages::act(app, "port", "");
+        }
+        "geo" => app.load_lists(),
         "alert" => {
             app.ui.alert_hidden = app.expiry_alert();
             app.mark(SUBS);
@@ -149,13 +166,13 @@ fn home(app: &mut App, what: &str, v: &str) {
 }
 
 fn load_every(app: &mut App) {
-    app.ui.every.clear();
+    app.every.clear();
     let ids: Vec<String> = app.subs.iter().map(|s| s.id.clone()).collect();
     app.ui.every_waits = ids.len();
     for id in ids {
         app.servers_of(&id.clone(), move |app, all| {
             app.ui.every_waits = app.ui.every_waits.saturating_sub(1);
-            app.ui.every.insert(id, all.into_iter().filter(Server::usable).collect());
+            app.every.insert(id, all);
             app.mark(SERVERS);
         });
     }
@@ -177,6 +194,10 @@ fn servers(app: &mut App, what: &str, v: &str) {
             app.mark(SERVERS);
         }
         "refresh" => app.refresh_all(),
+        "renew" => {
+            let id = app.listed();
+            app.refresh(&id);
+        }
         "query" => {
             app.ui.query = v.into();
             app.mark(SERVERS);
@@ -193,23 +214,30 @@ fn servers(app: &mut App, what: &str, v: &str) {
             if app.entry_pick {
                 app.show_entry_sub(v)
             } else {
-                app.select_sub(v)
+                app.show_sub(v)
             }
             app.mark(SERVERS);
         }
         "flip" => flip(app, v.parse().unwrap_or(1)),
         "add" => dialogs::add(app),
+        "arranged" => {
+            app.ui.arranging = false;
+            app.mark(SERVERS);
+        }
         "ping" if app.pinging => app.stop_ping(),
-        "ping" if app.ui.all => {
+        "ping" if app.ui.all && !app.entry_pick => {
             let id = app.current_id();
-            if let Some(names) = app.ui.every.get(&id).map(|l| l.iter().map(|s| s.remarks.clone()).collect::<Vec<_>>()) {
+            if let Some(names) = app.every.get(&id).map(|l| l.iter().filter(|s| s.usable()).map(|s| s.remarks.clone()).collect::<Vec<_>>())
+            {
                 app.ping_some(&names, &id);
             }
         }
-        "ping" if app.ui.query.trim().is_empty() => app.ping(&[]),
+        "ping" if app.ui.query.trim().is_empty() && !app.peeked() && !app.entry_pick => app.ping(&[]),
         "ping" => {
             let names: Vec<String> = list::shown(app, &app.ui.query).into_iter().filter(Server::usable).map(|s| s.remarks).collect();
-            if !names.is_empty() {
+            if app.peeked() || app.entry_pick {
+                app.ping_some(&names, &app.listed());
+            } else if !names.is_empty() {
                 app.ping(&names);
             }
         }
@@ -222,7 +250,7 @@ fn flip(app: &mut App, by: i64) {
         return;
     }
     let n = app.subs.len() as i64 + 1;
-    let now = if app.ui.all { 0 } else { app.subs.iter().position(|s| app.is_current(&s.id)).map_or(0, |i| i as i64 + 1) };
+    let now = if app.ui.all { 0 } else { app.subs.iter().position(|s| s.id == app.listed()).map_or(0, |i| i as i64 + 1) };
     let to = now + by;
     if to == 0 {
         servers(app, "all", "");
@@ -242,9 +270,30 @@ fn pick(app: &mut App, id: &str) {
             app.set("autoSelect", json!(true), false);
         }
     } else if let Some((sub, remarks)) = id.split_once(SEP) {
-        app.auto_choose(sub, remarks);
+        app.choose(sub, remarks);
     } else {
         app.select_server(id);
+    }
+}
+
+fn seen(app: &mut App, text: String) {
+    if text.is_empty() {
+        app.say(t("QR-код не найден", "No QR code found"));
+    } else {
+        bring(app, &text);
+    }
+}
+
+fn bring(app: &mut App, text: &str) {
+    let text = text.trim();
+    if text.is_empty() {
+        app.say(t("Буфер обмена пуст", "The clipboard is empty"));
+    } else if local::is_servers(text) {
+        app.add_server(text);
+    } else {
+        app.intro_link = text.into();
+        app.mark(NAV);
+        app.add(text);
     }
 }
 
@@ -254,8 +303,13 @@ fn intro(app: &mut App, what: &str, v: &str) {
             app.set_adding(false);
             go(app, "settings");
         }
-        "server" => dialogs::add_server(app),
-        "add" => app.add(v),
+        "add" => bring(app, v),
+        "paste" => {
+            let clip = app.ui.clipboard();
+            bring(app, &clip);
+        }
+        "phone" => dialogs::pair(app),
+        "qr" => app.read_qr(None, |app, text| if text.is_empty() { dialogs::pick_qr(app, seen) } else { bring(app, &text) }),
         "back" => app.set_adding(false),
         "hwid" => app.retry_with_hwid(),
         _ => {}
@@ -266,6 +320,7 @@ fn log(app: &mut App, what: &str, v: &str) {
     match what {
         "pause" => app.log.paused = !app.log.paused,
         "verbose" => app.set_debug_log(!app.settings.debug_log),
+        "send" => pages::act(app, "sendLogs", ""),
         "copy" => {
             let text = app.log.text();
             app.copy_said(&text);
@@ -275,7 +330,7 @@ fn log(app: &mut App, what: &str, v: &str) {
             let ask = filepick::Ask {
                 save: true,
                 name: format!("rynet-diag-{y:04}-{m:02}-{d:02}-{h:02}{min:02}.zip"),
-                title: t("Сохранить журнал", "Save log"),
+                title: t("Сохранить логи", "Save logs"),
                 ext: "zip",
             };
             filepick::pick(ask, |app, file| app.export_diag(&file));
@@ -283,9 +338,9 @@ fn log(app: &mut App, what: &str, v: &str) {
         "folder" => platform::open(&store::dir().to_string_lossy()),
         "clear" => {
             let ask = dialogs::Confirm::new(
-                t("Очистить журнал?", "Clear the log?"),
-                t("Записи удалятся с диска", "The entries are removed from the disk"),
-                t("Очистить", "Clear"),
+                t("Очистить логи?", "Clear logs?"),
+                t("Записанные логи будут удалены", "Recorded logs will be deleted"),
+                t("Очистить логи", "Clear logs"),
                 |app| {
                     app.log.clear();
                     app.mark(LOG);
@@ -316,11 +371,11 @@ fn own(app: &App, id: &str) -> (String, String) {
 fn server(app: &mut App, id: &str, v: &str) {
     let (sub, remarks) = own(app, id);
     match v {
-        "on" => app.connect_to(&remarks),
+        "on" => app.connect_to(&sub, &remarks),
         "off" => app.disconnect(),
         "ping" => app.ping_some(&[remarks], &sub),
-        "speed" => app.open_speed(&remarks),
-        "services" => dialogs::services(app, &remarks),
+        "speed" => app.open_speed(&sub, &remarks),
+        "services" => dialogs::services(app, &sub, &remarks),
         "entry" => {
             if app.is_entry(&sub, &remarks) {
                 app.set_chain_entry("", "")
@@ -335,25 +390,24 @@ fn server(app: &mut App, id: &str, v: &str) {
             app.change_settings(next);
             app.mark(SERVERS);
         }
-        "dns" => dialogs::server_dns(app, &remarks),
-        "details" => dialogs::details(app, &remarks),
+        "dns" => dialogs::server_dns(app, &sub, &remarks),
+        "details" => dialogs::details(app, &sub, &remarks),
         "copy" | "qr" => {
-            let list = if app.is_current(&sub) { &app.servers } else { app.ui.every.get(&sub).unwrap_or(&app.servers) };
-            let Some((name, link)) = by_remarks(list, &remarks).map(|s| (s.name.clone(), s.link.clone())) else { return };
+            let Some((name, link)) = by_remarks(app.servers_in(&sub), &remarks).map(|s| (s.name.clone(), s.link.clone())) else { return };
             if v == "qr" { dialogs::show_qr(app, name, link) } else { app.copy_said(&link) }
         }
         "rename" => {
-            dialogs::prompt(app, dialogs::FieldAsk::new(t("Название", "Name"), &format!("serverName:{remarks}")));
+            dialogs::prompt(app, dialogs::FieldAsk::new(t("Переименовать сервер", "Rename server"), &format!("serverName:{remarks}")));
         }
         "delete" => {
-            let name = by_remarks(&app.servers, &remarks).map(|s| s.name.clone()).unwrap_or_else(|| remarks.clone());
+            let name = by_remarks(app.servers_in(&sub), &remarks).map(|s| s.name.clone()).unwrap_or_else(|| remarks.clone());
             let ask = dialogs::Confirm::new(
-                t("Удалить сервер?", "Delete the server?"),
-                name,
-                t("Удалить", "Delete"),
+                t("Удалить сервер?", "Delete server?"),
+                t("Сервер «%1» будет удалён.", "Server “%1” will be deleted.").replace("%1", &name),
+                t("Удалить сервер", "Delete server"),
                 move |app| app.remove_local(&remarks),
             );
-            dialogs::confirm(app, ask.bad());
+            dialogs::confirm(app, ask.delete());
         }
         _ => {}
     }
@@ -363,21 +417,14 @@ fn server_menu(app: &App, id: &str) -> Vec<O> {
     let (sub, remarks) = own(app, id);
     let here = app.is_current(&sub);
     let picking = app.entry_pick;
-    let list = if picking {
-        &app.entry_servers
-    } else if here {
-        &app.servers
-    } else {
-        app.ui.every.get(&sub).unwrap_or(&app.entry_servers)
-    };
-    let Some(s) = by_remarks(list, &remarks) else { return Vec::new() };
+    let Some(s) = by_remarks(app.servers_in(&sub), &remarks) else { return Vec::new() };
     let fine = s.usable();
-    let local = sub == local::ID && here && !picking;
+    let local = sub == local::ID && (here || app.peeked()) && !picking;
     let mut out = Vec::new();
     if !s.supported && !s.reason.is_empty() {
         out.extend([info("", s.reason.clone()), line()]);
     }
-    if fine && here {
+    if fine && (here || !picking) {
         let live = app.phase == Phase::On && app.connected_server.sub == sub && app.connected_server.remarks == remarks;
         out.push(if live {
             item("off", "power_settings_new", t("Отключиться", "Disconnect"))
@@ -388,8 +435,8 @@ fn server_menu(app: &App, id: &str) -> Vec<O> {
     if fine {
         out.push(item("ping", "bolt", t("Проверить пинг", "Check ping")).off(app.pinging));
     }
-    if fine && here && !picking {
-        out.push(item("speed", "speed", t("Скорость", "Speed")));
+    if fine && !picking {
+        out.push(item("speed", "speed", t("Проверить скорость", "Test speed")));
         out.push(item("services", "chat", t("Проверить сервисы", "Check services")));
     }
     let entry = app.is_entry(&sub, &remarks);
@@ -408,14 +455,14 @@ fn server_menu(app: &App, id: &str) -> Vec<O> {
         let pinned = app.settings.pinned(Some(&sub)).contains(&remarks);
         out.push(item("pin", "push_pin", if pinned { t("Открепить", "Unpin") } else { t("Закрепить", "Pin") }));
     }
-    if fine && here && !picking {
-        out.push(item("dns", "language", "DNS…"));
+    if fine && !picking {
+        out.push(item("dns", "language", t("Настроить DNS", "Configure DNS")));
     }
     if !s.link.is_empty() {
         out.push(item("copy", "content_copy", t("Скопировать ссылку", "Copy link")));
         out.push(item("qr", "qr_code", t("QR-код", "QR code")));
     }
-    if here && !picking {
+    if !picking {
         out.push(item("details", "info", t("Подробности", "Details")));
     }
     if local {
@@ -434,17 +481,19 @@ fn server_menu(app: &App, id: &str) -> Vec<O> {
 fn sub(app: &mut App, id: &str, v: &str) {
     match v {
         "add" => dialogs::add_server(app),
-        "dead" => app.remove_dead(),
+        "dead" => app.ask_remove_dead(),
         "refresh" => app.refresh(id),
-        "left" | "right" => {
-            if let Some(i) = app.subs.iter().position(|s| s.id == id) {
-                let to = if v == "left" { i.checked_sub(1) } else { Some(i + 1) };
-                if let Some(to) = to {
-                    app.move_sub(id, to);
-                }
+        "arrange" => {
+            app.ui.arranging = true;
+            app.mark(SERVERS);
+        }
+        _ if v.starts_with("drop:") => {
+            if let Ok(to) = v[5..].parse() {
+                app.move_sub(id, to);
             }
         }
         "edit" => dialogs::edit_sub(app, id),
+        "services" => dialogs::services_all(app, id),
         "copy" => app.copy_links(id),
         "qr" => dialogs::qr(app, id),
         "help" | "site" => {
@@ -453,49 +502,52 @@ fn sub(app: &mut App, id: &str, v: &str) {
         }
         "delete" => {
             let Some(s) = app.sub(id) else { return };
-            let (title, text) = if s.is_local() {
+            let (title, text, yes) = if s.is_local() {
                 (
                     t("Удалить свои серверы?", "Delete your servers?"),
                     t("Все добавленные вручную серверы будут удалены.", "All manually added servers will be deleted."),
+                    t("Удалить серверы", "Delete servers"),
                 )
             } else {
                 (
                     t("Удалить подписку?", "Delete subscription?"),
-                    t("«%1» и её серверы будут удалены.", "\"%1\" and its servers will be deleted.").replace("%1", &s.name()),
+                    t("Подписка «%1» и её серверы будут удалены.", "Subscription “%1” and its servers will be deleted.")
+                        .replace("%1", &s.name()),
+                    t("Удалить подписку", "Delete subscription"),
                 )
             };
             let id = id.to_string();
-            dialogs::confirm(app, dialogs::Confirm::new(title, text, t("Удалить", "Delete"), move |app| app.remove(&id)).bad());
+            dialogs::confirm(app, dialogs::Confirm::new(title, text, yes, move |app| app.remove(&id)).delete());
         }
         _ => {}
     }
 }
 
 fn sub_menu(app: &App, id: &str) -> Vec<O> {
-    let Some(at) = app.subs.iter().position(|s| s.id == id) else { return Vec::new() };
-    let s = &app.subs[at];
-    let mut out = vec![info(s.name(), app.sub_facts(s))];
+    let Some(s) = app.sub(id) else { return Vec::new() };
+    let used = if s.total > 0 { (s.upload + s.download) as f32 / s.total as f32 } else { 0.0 };
+    let mut out = vec![O { fill: used, ..info(s.name(), app.sub_facts(s)) }];
     if let Some(news) = s.announce.as_deref().map(str::trim).filter(|x| !x.is_empty()) {
         out.push(info("", news));
     }
     out.push(line());
     if s.is_local() {
         out.push(item("add", "add", t("Добавить сервер", "Add server")));
-        out.push(item("dead", "bolt", t("Убрать нерабочие", "Remove dead ones")));
+        out.push(item("dead", "bolt", t("Удалить нерабочие", "Remove unreachable")));
     } else {
         out.push(
-            item("refresh", "refresh", if app.busy() { t("Обновляю…", "Updating…") } else { t("Обновить", "Update") }).off(app.busy()),
+            item("refresh", "refresh", if app.busy() { t("Обновление…", "Updating…") } else { t("Обновить", "Update") }).off(app.busy()),
         );
     }
     out.push(item("edit", "edit", t("Изменить", "Edit")));
-    if at > 0 {
-        out.push(item("left", "arrow_back", t("Сдвинуть левее", "Move left")));
+    if app.subs.len() > 1 {
+        out.push(item("arrange", "swap_horiz", t("Изменить порядок", "Reorder")));
     }
-    if at + 1 < app.subs.len() {
-        out.push(item("right", "arrow_forward", t("Сдвинуть правее", "Move right")));
+    if !app.settings.services.is_empty() {
+        out.push(item("services", "chat", t("Проверить сервисы", "Check services")));
     }
-    out.push(item("copy", "content_copy", t("Скопировать конфиги", "Copy configs")));
-    if !s.is_local() {
+    out.push(item("copy", "content_copy", t("Скопировать ссылки серверов", "Copy server links")));
+    if !s.is_local() && s.plugin().is_none() {
         out.push(item("qr", "qr_code", t("QR-код", "QR code")));
     }
     if s.support_url.as_ref().is_some_and(|x| !x.is_empty()) {
@@ -515,30 +567,20 @@ pub fn ask(app: &mut App, id: &str, x: f32, y: f32) {
         "server" => server_menu(app, rest),
         "sub" => sub_menu(app, rest),
         "route" => routes::menu(app, rest),
-        "rest" => routes::rest_menu(app, rest),
+        "rest" => routes::rest_menu(app, &app.ui.pane.tab),
         "pane" => routes::flow_menu(app, rest.strip_prefix("flow:").unwrap_or_default()),
         "chain" => vec![
             item("entry", "dns", t("Выбрать другой сервер", "Choose another server")),
             item("off", "delete", t("Убрать цепочку", "Remove chain")).bad(true),
         ],
         "sort" => {
-            let all = [
-                ("default", t("Как в подписке", "As in subscription")),
-                ("ping", t("По пингу", "By ping")),
-                ("name", t("По названию", "By name")),
-            ];
+            let all = [("default", t("По умолчанию", "Default")), ("ping", t("По пингу", "By ping")), ("name", t("А–Я", "A–Z"))];
             all.into_iter().map(|(k, name)| opt(k, name).on(app.settings.sort == k)).collect()
         }
         "log" => vec![
-            if app.log.paused {
-                item("pause", "play_arrow", t("Продолжить", "Resume"))
-            } else {
-                item("pause", "pause", t("Пауза", "Pause"))
-            },
-            item("verbose", "bug_report", t("Подробный журнал", "Verbose log")).on(app.settings.debug_log),
+            item("verbose", "bug_report", t("Подробные логи", "Verbose logs")).on(app.settings.debug_log),
             item("copy", "content_copy", t("Скопировать", "Copy")).off(app.log.shown.is_empty()),
-            item("save", "download", t("Сохранить журнал", "Save log")),
-            item("folder", "folder", t("Открыть папку", "Open folder")),
+            item("folder", "folder", t("Открыть папку с логами", "Open logs folder")),
             item("clear", "delete", t("Очистить", "Clear")).bad(true),
         ],
         _ => Vec::new(),

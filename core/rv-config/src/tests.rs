@@ -583,3 +583,21 @@ fn one_profile_is_picked_out_of_the_file() {
     assert_eq!(raw_profile("{\"remarks\":\"x\"}", Some("x")).unwrap()["remarks"], "x");
     assert!(raw_profile("vless://u@h:443#a", Some("a")).is_none());
 }
+
+#[test]
+fn a_host_header_names_the_httpupgrade_host() {
+    let read = |settings: serde_json::Value| {
+        let raw = serde_json::json!({"outbounds": [{"tag": "proxy", "protocol": "vless",
+            "settings": {"vnext": [{"address": "198.51.100.1", "port": 443, "users": [{"id": "9205c503-358f-4d8d-a081-20c98eddf64a", "encryption": "none"}]}]},
+            "streamSettings": {"network": "httpupgrade", "httpupgradeSettings": settings}}]});
+        let p = parse_subscription(&raw.to_string()).unwrap().remove(0);
+        let Network::HttpUpgrade(h) = p.outbounds[0].stream.network.clone() else { panic!() };
+        (h.host, h.headers)
+    };
+    let rest = vec![("X-Custom".to_string(), "1".to_string())];
+    assert_eq!(read(serde_json::json!({"headers": {"Host": "cdn.example", "X-Custom": "1"}})), ("cdn.example".into(), rest.clone()));
+    assert_eq!(
+        read(serde_json::json!({"host": "own.example", "headers": {"host": "cdn.example", "X-Custom": "1"}})),
+        ("own.example".into(), rest)
+    );
+}

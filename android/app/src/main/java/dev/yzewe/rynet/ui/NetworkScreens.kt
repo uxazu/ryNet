@@ -35,11 +35,12 @@ import dev.yzewe.rynet.data.Fragment
 import dev.yzewe.rynet.data.ServerDns
 import dev.yzewe.rynet.data.Settings
 import dev.yzewe.rynet.data.Sub
+import dev.yzewe.rynet.data.WhitelistMode
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun NetworkGroup(settings: Settings, onChange: (Settings) -> Unit) {
+internal fun DnsGroup(settings: Settings, onChange: (Settings) -> Unit) {
     Header("DNS")
     Group(
         top = {
@@ -50,14 +51,53 @@ internal fun NetworkGroup(settings: Settings, onChange: (Settings) -> Unit) {
         },
         items = listOf(
             Item(
-                Glyph.Bolt,
+                Glyph.Tag,
                 "FakeDNS",
                 stringResource(R.string.settings_net_fake_dns_summary),
                 settings.fakeDns
             ) { onChange(settings.copy(fakeDns = !settings.fakeDns)) }
         )
     )
-    Header(stringResource(R.string.settings_net_anti_censorship))
+    TrafficBlock(settings, onChange)
+    Reveal(!settings.proxyMode) {
+        Group(emptyList(), top = { MtuCard(settings.mtu) { onChange(settings.copy(mtu = it)) } })
+    }
+}
+
+@Composable
+internal fun AutoEntry(settings: Settings) {
+    val aside = aside()
+    val state = when {
+        !settings.autoFeature -> stringResource(R.string.auto_state_off)
+        !settings.autoSelect -> stringResource(R.string.auto_state_paused)
+        settings.autoWhitelist == WhitelistMode.Never -> stringResource(R.string.auto_state_on)
+        else -> stringResource(R.string.auto_state_on_whitelists, stringResource(settings.autoWhitelist.title).lowercase())
+    }
+    Group(listOf(Item(Glyph.Auto, stringResource(R.string.settings_page_auto), state) { aside(SettingsActivity.page(SettingsPage.Auto)) }))
+}
+
+@Composable
+internal fun DnsEntry(settings: Settings) {
+    val aside = aside()
+    Header(stringResource(R.string.settings_net))
+    Group(listOf(Item(Glyph.Globe, stringResource(R.string.settings_page_dns), dnsSummary(settings)) { aside(SettingsActivity.page(SettingsPage.Dns)) }))
+}
+
+@Composable
+private fun dnsSummary(settings: Settings): String {
+    val dns = DNS_PRESETS.firstOrNull { it.second == settings.dnsServers.trim() }?.first
+        ?: stringResource(if (settings.dnsServers.isBlank()) R.string.settings_auto else R.string.settings_custom).lowercase()
+    val mode = stringResource(if (settings.proxyMode) R.string.settings_net_mode_proxy else R.string.settings_net_mode_vpn)
+    val parts = listOf(stringResource(R.string.settings_page_dns_state, dns), mode)
+    if (settings.proxyMode) return parts.joinToString(" · ")
+    val mtu = if (settings.mtu > 0) "${settings.mtu}" else stringResource(R.string.settings_auto).lowercase()
+    return (parts + stringResource(R.string.settings_page_mtu_state, mtu)).joinToString(" · ")
+}
+
+@Composable
+internal fun NetworkGroup(settings: Settings, onChange: (Settings) -> Unit) {
+    var entry by rememberSaveable { mutableStateOf(false) }
+    Header(stringResource(R.string.settings_net_protection))
     Group(
         listOf(
             Item(
@@ -65,7 +105,23 @@ internal fun NetworkGroup(settings: Settings, onChange: (Settings) -> Unit) {
                 stringResource(R.string.settings_net_chain),
                 stringResource(R.string.settings_net_chain_summary),
                 settings.chain
-            ) { onChange(settings.copy(chain = !settings.chain)) },
+            ) { onChange(settings.copy(chain = !settings.chain)) }
+        ),
+        after = {
+            Fold(settings.chain) {
+                val dest = rememberServerDests(listOfNotNull(settings.copy(chain = true).chainEntry())).firstOrNull()
+                SettingRow(Item(Glyph.Servers, stringResource(R.string.settings_net_chain_entry), dest?.name ?: stringResource(R.string.settings_net_chain_none)) { entry = true })
+            }
+        }
+    )
+    Group(
+        listOfNotNull(
+            Item(
+                Glyph.Lock,
+                stringResource(R.string.settings_net_kill_switch),
+                stringResource(R.string.settings_net_kill_switch_summary),
+                settings.killSwitch
+            ) { onChange(settings.copy(killSwitch = !settings.killSwitch)) }.takeIf { !settings.proxyMode },
             Item(
                 Glyph.Cut,
                 stringResource(R.string.settings_net_fragment),
@@ -75,20 +131,7 @@ internal fun NetworkGroup(settings: Settings, onChange: (Settings) -> Unit) {
         )
     )
     Reveal(settings.fragment) { FragmentBlock(settings, onChange) }
-    TrafficBlock(settings, onChange)
-    Reveal(!settings.proxyMode) {
-        Group(
-            items = listOf(
-                Item(
-                    Glyph.Lock,
-                    stringResource(R.string.settings_net_kill_switch),
-                    stringResource(R.string.settings_net_kill_switch_summary),
-                    settings.killSwitch
-                ) { onChange(settings.copy(killSwitch = !settings.killSwitch)) }
-            ),
-            top = { MtuCard(settings.mtu) { onChange(settings.copy(mtu = it)) } }
-        )
-    }
+    if (entry) EntrySheet(settings.copy(chain = true).chainEntry(), { entry = false }) { onChange(settings.copy(chainSub = it.sub, chainProfile = it.profile)) }
 }
 
 @Composable
@@ -111,7 +154,7 @@ private fun TrafficBlock(settings: Settings, onChange: (Settings) -> Unit) {
         { if (it) res.getString(R.string.settings_net_mode_proxy_summary, settings.proxyPort) else res.getString(R.string.settings_net_mode_vpn_summary) },
         extra = { proxy ->
             Reveal(proxy) {
-                RangeField(port, stringResource(R.string.settings_net_port), okPort, Modifier.padding(top = 12.dp).fillMaxWidth()) { v -> port = v.filter(Char::isDigit).take(5) }
+                RangeField(port, stringResource(R.string.settings_net_port), okPort, stringResource(R.string.settings_rule_port, 1024, 65535), Modifier.padding(top = 12.dp).fillMaxWidth()) { v -> port = v.filter(Char::isDigit).take(5) }
             }
         }
     ) { onChange(settings.copy(proxyMode = it)) }
@@ -139,13 +182,13 @@ private fun FragmentBlock(settings: Settings, onChange: (Settings) -> Unit) {
         stringResource(R.string.settings_net_fragment_strength),
         Fragment.entries + listOf(null),
         selected,
-        { it?.let { f -> res.getString(f.title) } ?: res.getString(R.string.settings_custom) },
+        { it?.let { f -> res.getString(f.title) } ?: res.getString(R.string.settings_fragment_custom) },
         { it?.let { f -> res.getString(R.string.settings_net_fragment_preset, res.getString(f.summary), f.length, f.interval) } ?: res.getString(R.string.settings_net_fragment_custom) },
         extra = { f ->
             Reveal(f == null) {
                 Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RangeField(length, stringResource(R.string.settings_net_fragment_size), okLength, Modifier.weight(1f)) { length = it }
-                    RangeField(interval, stringResource(R.string.settings_net_fragment_pause), okInterval, Modifier.weight(1f)) { interval = it }
+                    RangeField(length, stringResource(R.string.settings_net_fragment_size), okLength, stringResource(R.string.settings_rule_range, 16384, "100-200"), Modifier.weight(1f)) { length = it }
+                    RangeField(interval, stringResource(R.string.settings_net_fragment_pause), okInterval, stringResource(R.string.settings_rule_range, 1000, "10-20"), Modifier.weight(1f)) { interval = it }
                 }
             }
         }
@@ -160,13 +203,15 @@ private fun FragmentBlock(settings: Settings, onChange: (Settings) -> Unit) {
 }
 
 @Composable
-private fun RangeField(value: String, label: String, valid: Boolean, modifier: Modifier, onValue: (String) -> Unit) {
+private fun RangeField(value: String, label: String, valid: Boolean, rule: String, modifier: Modifier, onValue: (String) -> Unit) {
+    val wrong = wrongAfterPause(value, valid)
     TextField(
         value = value,
         onValueChange = onValue,
         label = { Text(label) },
         singleLine = true,
-        isError = !valid,
+        isError = wrong,
+        supportingText = if (wrong) ({ Text(rule) }) else null,
         textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
         shape = RoundedCornerShape(Segments.Outer),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -176,12 +221,14 @@ private fun RangeField(value: String, label: String, valid: Boolean, modifier: M
 }
 
 @Composable
-private fun CustomField(shown: Boolean, value: String, example: String, valid: Boolean, keyboard: KeyboardType = KeyboardType.Uri, lines: IntRange = 1..4, onValue: (String) -> Unit) {
+private fun CustomField(shown: Boolean, value: String, example: String, valid: Boolean, rule: String, hint: String? = null, keyboard: KeyboardType = KeyboardType.Uri, lines: IntRange = 1..4, onValue: (String) -> Unit) {
+    val wrong = wrongAfterPause(value, valid)
     Fold(shown) {
         GroupCard {
             MonoField(
                 value, onValue, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), example,
-                error = value.isNotBlank() && !valid,
+                hint = if (wrong) rule else hint,
+                error = wrong,
                 keyboard = keyboard,
                 lines = lines,
                 colors = fieldColors(MaterialTheme.colorScheme.inner, error = Color.Transparent)
@@ -239,7 +286,7 @@ private fun DnsCard(value: String, onChange: (String) -> Unit) {
                 else -> onChange(DNS_PRESETS.first { it.first == d }.second)
             }
         }
-        CustomField(custom, text, "https://dns.example/dns-query", valid) { text = it }
+        CustomField(custom, text, "https://dns.example/dns-query", valid, stringResource(R.string.settings_rule_dns)) { text = it }
     }
 }
 
@@ -264,7 +311,7 @@ private fun ServerDnsCard(mode: ServerDns, custom: String, onChange: (ServerDns,
             mode,
             { res.getString(it.title) }
         ) { save(it, if (it == ServerDns.Custom && valid) text.trim() else custom) }
-        CustomField(mode == ServerDns.Custom, text, "https://dns.example/dns-query", valid) { text = it }
+        CustomField(mode == ServerDns.Custom, text, "https://dns.example/dns-query", valid, stringResource(R.string.settings_rule_dns)) { text = it }
     }
 }
 
@@ -286,6 +333,7 @@ private fun MtuCard(mtu: Int, onChange: (Int) -> Unit) {
         save(value!!)
     }
     val res = LocalResources.current
+    val range = stringResource(R.string.settings_rule_mtu, Settings.MTU_RANGE.first, Settings.MTU_RANGE.last)
     Column {
         DropdownRow(
             Glyph.Ruler,
@@ -298,21 +346,12 @@ private fun MtuCard(mtu: Int, onChange: (Int) -> Unit) {
                     MTU_CUSTOM -> res.getString(R.string.settings_custom)
                     else -> "$it"
                 }
-            },
-            {
-                when (it) {
-                    0 -> res.getString(R.string.settings_net_mtu_auto)
-                    1500 -> res.getString(R.string.settings_net_mtu_1500)
-                    1400 -> res.getString(R.string.settings_net_mtu_1400)
-                    1280 -> res.getString(R.string.settings_net_mtu_1280)
-                    else -> res.getString(R.string.settings_net_mtu_custom, Settings.MTU_RANGE.first, Settings.MTU_RANGE.last)
-                }
             }
         ) { m ->
             custom = m == MTU_CUSTOM
             if (m != MTU_CUSTOM) onChange(m)
         }
-        CustomField(custom, text, "1420", valid, KeyboardType.Number, 1..1) { v -> text = v.filter { it.isDigit() }.take(4) }
+        CustomField(custom, text, "1420", valid, range, range, KeyboardType.Number, 1..1) { v -> text = v.filter { it.isDigit() }.take(4) }
     }
 }
 
@@ -325,7 +364,7 @@ internal fun SubChips(subs: List<Sub>, current: String?, onPick: (String) -> Uni
         modifier = Modifier.padding(bottom = 8.dp)
     ) {
         items(subs, key = { it.id }) { s ->
-            SmallChip(s.title, s.id == current, { onPick(s.id) })
+            SubChip(subTitle(s), s.id == current) { onPick(s.id) }
         }
     }
 }

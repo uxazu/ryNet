@@ -59,10 +59,13 @@ internal fun RynetService.checkHealth() {
         if (attempt > 0) Thread.sleep(5000)
         if (gen != generation || handle == 0L) return
         val t0 = SystemClock.elapsedRealtime()
-        val r = probe(l, settings)
+        val mode = if (attempt == 0 && settings.pingMode == PingMode.ProxyWarm) PingMode.ProxyWarm else PingMode.Proxy
+        val r = probe(l, settings, mode)
         if (r is Number && r.toInt() >= 0) {
-            lastPing = r.toInt().takeIf { it > 0 } ?: (SystemClock.elapsedRealtime() - t0).toInt()
-            lastPing?.let { publishPing(it) }
+            if (mode == settings.pingMode) {
+                lastPing = r.toInt().takeIf { it > 0 } ?: (SystemClock.elapsedRealtime() - t0).toInt()
+                lastPing?.let { publishPing(it) }
+            }
             why = null
             break
         }
@@ -77,8 +80,9 @@ internal fun RynetService.checkHealth() {
         autoCheck(AutoWhy.Dead, why)
         return
     }
-    if (settings.healthIdle) return again { notifyDead(why) }
+    if (settings.healthIdle) return again { notifyDead(why, reconnects = false) }
     if (settings.autoSwitch && switchAway(l, why, gen, verified = true)) return
+    renew(Selection(l.sub, l.profile), gen)
     main.post {
         if (gen != generation) return@post
         if (settings.healthNotify) notifyDead(why)
@@ -86,14 +90,14 @@ internal fun RynetService.checkHealth() {
     }
 }
 
-private fun RynetService.pingVia(file: String, names: List<String>, exit: Selection?, settings: Settings): JSONObject {
+private fun RynetService.pingVia(file: String, names: List<String>, exit: Selection?, settings: Settings, mode: PingMode = PingMode.Proxy): JSONObject {
     CaRoots.ensure()
     val tune = Tune.json(this, settings, chain = exit != null, exit = exit, servers = false).toString()
-    return JSONObject(Native.ping(this, file, JSONArray(names).toString(), PingMode.Proxy.code, names.size.coerceIn(1, AUTO_SWITCH_CANDIDATES), (settings.pingTimeout * 1000).coerceAtLeast(5000), null, settings.pingUrl, tune))
+    return JSONObject(Native.ping(Native.PING_LIVE, this, file, JSONArray(names).toString(), mode.code, names.size.coerceIn(1, AUTO_SWITCH_CANDIDATES), (settings.pingTimeout * 1000).coerceAtLeast(5000), null, settings.pingUrl, tune))
 }
 
-internal fun RynetService.probe(l: Live, settings: Settings): Any? = runCatching {
-    Subs.source(this, l.sub)?.let { pingVia(it, listOf(l.profile), Selection(l.sub, l.profile), settings).opt(l.profile) }
+internal fun RynetService.probe(l: Live, settings: Settings, mode: PingMode = PingMode.Proxy): Any? = runCatching {
+    Subs.source(this, l.sub)?.let { pingVia(it, listOf(l.profile), Selection(l.sub, l.profile), settings, mode).opt(l.profile) }
 }.getOrNull()
 
 internal fun RynetService.answers(l: Live, settings: Settings): Boolean = (probe(l, settings) as? Number)?.toInt()?.let { it >= 0 } == true
@@ -165,15 +169,20 @@ internal fun RynetService.switchAway(l: Live, why: String, gen: Int, verified: B
     }.getOrDefault(emptyMap())
     if (!verified && (probe(listOf(l.profile), Selection(l.sub, l.profile))[l.profile] ?: -1) >= 0) {
         Diag.event(this, "vpn", "state" to "auto-switch", "result" to "server answers")
+        flaps.answered(Selection(l.sub, l.profile), SystemClock.elapsedRealtime())
         switchMissed = "server answers"
         return false
     }
+    flaps.failed(Selection(l.sub, l.profile), SystemClock.elapsedRealtime())
+    val avoid = flaps.avoid(SystemClock.elapsedRealtime())
     val pings = Pings.forSub(this, l.sub).results
     val netMode = AutoSelect.load(this)?.mode
-    val others = Subs.servers(this, l.sub).filter {
-        it.supported && it.remarks != l.profile &&
-            !AutoSelect.heldBack(settings, netMode ?: NetMode.Free, AutoSelect.reserve(settings, l.sub, it))
-    }
+    val others = AutoSelect.preferring(
+        Subs.servers(this, l.sub).filter {
+            it.supported && it.remarks != l.profile &&
+                !AutoSelect.heldBack(settings, netMode ?: NetMode.Free, AutoSelect.reserve(settings, l.sub, it))
+        }
+    ) { Selection(l.sub, it.remarks) !in avoid }
     val lastResort = if (netMode == NetMode.Whitelist) {
         emptySet()
     } else {

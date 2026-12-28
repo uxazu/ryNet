@@ -1,6 +1,8 @@
 package dev.yzewe.rynet.ui
 
 import android.net.Uri
+import android.os.Build
+import android.widget.Toast
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -162,6 +164,7 @@ internal fun ShareSheet(
     content: @Composable () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
+    val ctx = LocalContext.current
     AppSheet(title = title, onDismiss = onDismiss) {
         Column(
             Modifier.padding(horizontal = 24.dp).padding(bottom = 20.dp),
@@ -172,7 +175,10 @@ internal fun ShareSheet(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PillButton(
                     copy,
-                    { clipboard.setText(AnnotatedString(text)) },
+                    {
+                        clipboard.setText(AnnotatedString(text))
+                        if (Build.VERSION.SDK_INT < 33) Toast.makeText(ctx, R.string.plugins_copied, Toast.LENGTH_SHORT).show()
+                    },
                     Modifier.weight(1f),
                     accent = false,
                     container = MaterialTheme.colorScheme.inner,

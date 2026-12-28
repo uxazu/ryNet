@@ -71,7 +71,13 @@ object Native {
 
     external fun rawProfile(file: String, remarks: String?): String?
 
+    const val PING_LIST = 0
+    const val PING_CONNECT = 1
+    const val PING_AUTO = 2
+    const val PING_LIVE = 3
+
     external fun ping(
+        scope: Int,
         service: VpnService?,
         file: String,
         remarks: String,
@@ -89,7 +95,7 @@ object Native {
 
     external fun speedtest(service: VpnService?, file: String, remarks: String, tune: String, sink: SpeedSink): String
 
-    external fun pingCancel()
+    external fun pingCancel(scope: Int)
 
     external fun speedtestCancel()
 

@@ -251,7 +251,11 @@ async fn send(out: &Proxy, method: &str, url: &ProbeUrl, headers: &[(&str, &str)
     req.push_str("\r\n");
     req.push_str(body);
     let mut s = crate::ping::secured(s, url).await?;
-    let raw = if page { crate::ping::exchange::<{ 16 * 1024 }>(&mut s, req.as_bytes(), LIMIT).await? } else { crate::ping::answer(&mut s, req.as_bytes(), &mut false).await?.0 };
+    let raw = if page {
+        crate::ping::exchange::<{ 16 * 1024 }>(&mut s, req.as_bytes(), LIMIT).await?
+    } else {
+        crate::ping::answer(&mut s, req.as_bytes(), &mut false).await?.0
+    };
     parse(&raw).ok_or_else(|| Error::Config("bad http answer".into()))
 }
 
@@ -266,7 +270,7 @@ fn parse(raw: &[u8]) -> Option<Answer> {
     }
     if lower.contains("\r\ncontent-encoding: gzip") {
         let mut out = Vec::new();
-        let mut d = flate2::read::GzDecoder::new(&body[..]);
+        let mut d = flate2::read::GzDecoder::new(&body[..]).take(LIMIT as u64);
         let mut chunk = [0u8; 16 * 1024];
         loop {
             match d.read(&mut chunk) {
@@ -313,11 +317,22 @@ mod tests {
 
     #[test]
     fn site_verdicts() {
-        for (status, want) in [(200, Access::Open), (401, Access::Open), (404, Access::Open), (403, Access::Blocked), (451, Access::Blocked), (429, Access::Unknown), (502, Access::Unknown)] {
+        for (status, want) in [
+            (200, Access::Open),
+            (401, Access::Open),
+            (404, Access::Open),
+            (403, Access::Blocked),
+            (451, Access::Blocked),
+            (429, Access::Unknown),
+            (502, Access::Unknown),
+        ] {
             assert_eq!(verdict("", "/", &format!("HTTP/1.1 {status} x\r\nServer: a\r\n\r\n")), want, "{status}");
         }
         assert_eq!(verdict("", "/", "HTTP/1.1 403 Forbidden\r\ncf-mitigated: challenge\r\n\r\n"), Access::Open);
-        assert_eq!(verdict("Not Available", "/", "HTTP/1.1 200 OK\r\nServer: a\r\n\r\n<p>not available in your country</p>"), Access::Blocked);
+        assert_eq!(
+            verdict("Not Available", "/", "HTTP/1.1 200 OK\r\nServer: a\r\n\r\n<p>not available in your country</p>"),
+            Access::Blocked
+        );
         assert_eq!(verdict("why-not-available", "/int/why-not-available/", "HTTP/1.1 200 OK\r\nServer: a\r\n\r\n"), Access::Blocked);
         assert_eq!(verdict("not available", "/", "HTTP/1.1 200 OK\r\nServer: a\r\n\r\nwelcome"), Access::Open);
     }
@@ -327,7 +342,12 @@ mod tests {
         let keys = |v: Value| Service::list(&v).into_iter().map(|s| s.key).collect::<Vec<_>>();
         assert_eq!(keys(serde_json::json!({})), SERVICES);
         assert!(keys(serde_json::json!({ "services": [] })).is_empty());
-        assert_eq!(keys(serde_json::json!({ "services": [{ "key": "claude" }, { "url": "https://a.com" }, { "key": "own", "url": "https://a.com" }] })), ["claude", "own"]);
+        assert_eq!(
+            keys(
+                serde_json::json!({ "services": [{ "key": "claude" }, { "url": "https://a.com" }, { "key": "own", "url": "https://a.com" }] })
+            ),
+            ["claude", "own"]
+        );
     }
 
     async fn server(answers: &'static [(&'static str, &'static str)]) -> Profile {
@@ -348,7 +368,9 @@ mod tests {
                 }
             }
         });
-        let text = format!(r#"{{"outbounds":[{{"tag":"proxy","protocol":"socks","settings":{{"servers":[{{"address":"127.0.0.1","port":{port}}}]}}}}]}}"#);
+        let text = format!(
+            r#"{{"outbounds":[{{"tag":"proxy","protocol":"socks","settings":{{"servers":[{{"address":"127.0.0.1","port":{port}}}]}}}}]}}"#
+        );
         rv_config::parse_subscription(&text).unwrap().remove(0)
     }
 
@@ -362,7 +384,13 @@ mod tests {
         ])
         .await;
         let s = |key: &str, path: &str, deny: &str| Service { key: key.into(), url: format!("http://site.test{path}"), deny: deny.into() };
-        let list = [s("open", "/", ""), s("text", "/", "not available"), s("closed", "/closed", ""), s("loop", "/loop", ""), s("silent", "/drop", "")];
+        let list = [
+            s("open", "/", ""),
+            s("text", "/", "not available"),
+            s("closed", "/closed", ""),
+            s("loop", "/loop", ""),
+            s("silent", "/drop", ""),
+        ];
         let found: Vec<_> = services(&server, None, Duration::from_secs(5), &list).await.into_iter().map(|(_, a)| a).collect();
         assert_eq!(found, [Access::Open, Access::Blocked, Access::Blocked, Access::Open, Access::Silent]);
     }

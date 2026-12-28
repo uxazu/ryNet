@@ -10,7 +10,6 @@ pub mod pipe;
 use obf::{DATA_HEAD, INIT_LEN, Msg, Obf, Range};
 use pipe::{Pipe, Route};
 
-
 const CONSTRUCTION: &[u8] = b"Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s";
 const IDENTIFIER: &[u8] = b"WireGuard v1 zx2c4 Jason@zx2c4.com";
 const LABEL_MAC1: &[u8] = b"mac1----";
@@ -735,7 +734,6 @@ impl Plugin for Wg {
     }
 }
 
-
 pub fn parse_link(link: &str) -> sdk::Result<Value> {
     let l = sdk::link::Link::parse_as(link, &["wireguard", "wg", "awg"], "not a wireguard link")?;
     let private = l.any(&["privatekey", "private_key", "secretkey"]).map(String::from).unwrap_or_else(|| l.user.clone());
@@ -779,7 +777,6 @@ pub fn parse_link(link: &str) -> sdk::Result<Value> {
     settings(&s, (l.host.clone(), l.port.unwrap_or(51820))).map_err(|e| sdk::Error::invalid(&e))?;
     Ok(json!({ "name": l.name, "outbound": { "protocol": proto, "settings": s } }))
 }
-
 
 #[cfg(test)]
 mod tests {

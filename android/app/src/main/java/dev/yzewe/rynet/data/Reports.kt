@@ -1,6 +1,7 @@
 package dev.yzewe.rynet.data
 
 import android.content.Context
+import java.io.File
 import java.net.URL
 import org.json.JSONObject
 
@@ -9,6 +10,7 @@ object Reports {
     private const val FILE = "reports.json"
     const val EVERY_MS = 2 * 60 * 60_000L
     private const val MAX_BYTES = 15L shl 20
+    private const val MAX_LOGS = 200L shl 20
 
     class State(val install: String, val workedMs: Long, val sentAt: Long, val id: String?)
 
@@ -34,15 +36,21 @@ object Reports {
         return next.workedMs >= EVERY_MS
     }
 
+    internal fun pack(ctx: Context, sent: MutableMap<String, Long>, max: Long = MAX_BYTES): File {
+        var keep = MAX_LOGS
+        while (true) {
+            sent.clear()
+            val zip = Diag.export(ctx, root = false, sub = "report", sent = sent, keep = keep)
+            if (zip.length() <= max || keep < max / 2) return zip
+            keep = (minOf(keep, Diag.size(ctx)).toDouble() * max / zip.length() * 0.9).toLong()
+        }
+    }
+
     fun send(ctx: Context, version: String): Boolean {
         if (Diag.size(ctx) == 0L) return done(ctx, null)
         val sent = HashMap<String, Long>()
-        val zip = runCatching { Diag.export(ctx, root = false, sub = "report", sent = sent) }.getOrElse { return false }
+        val zip = runCatching { pack(ctx, sent) }.getOrElse { return false }
         try {
-            if (zip.length() > MAX_BYTES) {
-                Diag.clearExported(ctx, sent)
-                return done(ctx, null)
-            }
             val s = state(ctx)
             val c = openHttp(URL(URL), 20_000, 60_000)
             try {

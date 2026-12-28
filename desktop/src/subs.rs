@@ -6,11 +6,11 @@ use crate::app::{App, ENTRY, NAV, PINGS, Phase, SERVERS, SUBS, Then, countries_f
 use crate::backup::valid_link;
 use crate::fmt;
 use crate::local::{self, Incoming};
-use crate::model::{Server, Settings, Sub, by_remarks};
+use crate::model::{Server, Settings, Sub, by_remarks, plugin_of};
 use crate::re;
 use crate::rules;
 use crate::util::*;
-use crate::{platform, store};
+use crate::{dialogs, platform, store};
 
 const RETRY_S: i64 = 30 * 60;
 
@@ -43,11 +43,15 @@ impl App {
             self.servers_sub = id.clone();
             self.mark(SERVERS);
         }
-        let Some(body) = store::body(&id).filter(|_| !id.is_empty()) else { return };
+        let body = store::body(&id).filter(|_| !id.is_empty());
+        self.reading = body.is_some();
+        let Some(body) = body else { return };
         self.describe(&body, move |app, r| {
             if generation != app.loading || !app.is_current(&id) {
                 return;
             }
+            app.reading = false;
+            app.mark(SERVERS);
             let err = str_of(&r, "error").trim().to_string();
             if !r.contains_key("profiles") && !err.is_empty() {
                 app.reload = true;
@@ -93,6 +97,7 @@ impl App {
             Err(e) => return self.say(e),
         };
         let is_new = id.is_none();
+        self.add_error.clear();
         self.fetching += 1;
         self.mark(SUBS);
         let s = &self.settings;
@@ -101,13 +106,22 @@ impl App {
             "cmd": "fetch", "url": url, "agent": agent, "headers": headers, "sendHwid": s.send_hwid, "hwid": s.hwid,
             "happRetry": s.sub_client == "rynet",
         });
+        let changer = id.as_ref().and_then(|id| self.settings.sub_plugins.get(id));
+        let wait = 60_000 + if plugin_of(url).is_some() { 15_000 } else { 0 } + if changer.is_some() { 75_000 } else { 0 };
+        if let Some(plugin) = changer {
+            cmd["plugin"] = json!(plugin);
+        }
         if let Some(id) = &id {
             cmd["sub"] = json!(id);
         }
         let url = url.to_string();
-        self.core.request(cmd, move |app, r| {
+        self.core.request_in(wait, cmd, move |app, r| {
             app.fetching = app.fetching.saturating_sub(1);
             app.mark(SUBS);
+            let plugin = plugin_of(&url).is_some();
+            if plugin {
+                dialogs::plugins::served(app);
+            }
             if let Some(id) = &id {
                 match app.sub(id) {
                     Some(was) if relink || was.url == url => {}
@@ -115,9 +129,15 @@ impl App {
                 }
             }
             let err = str_of(&r, "error").trim().to_string();
+            if !err.is_empty() && id.is_some() && app.renewing == id {
+                app.renewing = None;
+                return;
+            }
             if !err.is_empty() {
                 if relink {
                     app.sub_edited(&id.unwrap_or_default(), err);
+                } else if is_new && !plugin {
+                    app.not_added(err);
                 } else {
                     app.say(err);
                 }
@@ -170,22 +190,30 @@ impl App {
             }
         }
         let mut next = self.settings.clone();
-        if (is_new || next.sub.is_none()) && next.sub.as_ref() != Some(&id) {
+        let plugin = plugin_of(&url).is_some();
+        if (is_new && !plugin || next.sub.is_none()) && next.sub.as_ref() != Some(&id) {
             self.switch_sub(&mut next, Some(id.clone()));
         }
         if is_new {
             self.set_adding(false);
+            self.peek.clear();
         }
         self.change_settings(next);
         self.mark(SUBS | PINGS);
-        self.load_servers(None);
+        let renewed = self.renewing.take_if(|r| *r == id).is_some();
+        self.load_servers(Some(Box::new(move |app| {
+            app.follow(renewed);
+        })));
+        self.reload(&id);
         if is_new {
             self.link_added(&url);
         }
         if relink {
             self.sub_edited(&id, String::new());
         }
-        if !is_new && !relink && self.settings.refresh_notices {
+        if plugin && !renewed && self.settings_page == "Plugin" {
+            self.say(t("Серверы добавлены в список", "Servers added to the list"));
+        } else if !is_new && !relink && self.settings.refresh_notices {
             self.refresh_notice(&sub);
         }
         if !self.settings.geo_sources.is_empty() {
@@ -203,6 +231,9 @@ impl App {
         }
         next.profile = to.as_ref().and_then(|id| next.last_servers.get(id).cloned());
         self.pings = to.as_ref().and_then(|id| self.pings_by_sub.get(id).cloned()).unwrap_or_default();
+        if to.as_ref() == Some(&self.peek) {
+            self.peek.clear();
+        }
         next.sub = to;
         self.mark(PINGS | SUBS);
     }
@@ -210,7 +241,7 @@ impl App {
     fn refresh_notice(&mut self, sub: &Sub) {
         let Some(body) = store::body(&sub.id) else { return };
         let id = sub.id.clone();
-        let title = sub.title.clone().filter(|x| !x.trim().is_empty()).unwrap_or_else(|| t("Подписка", "Subscription"));
+        let title = sub.name();
         self.describe(&body, move |app, r| {
             let all = app.parse_servers(&r, &id);
             let n = all
@@ -218,7 +249,9 @@ impl App {
                 .map(|p| if p.members.is_empty() { p.usable() as usize } else { p.members.iter().filter(|m| m.usable()).count() })
                 .sum::<usize>();
             let servers = plural(n as i64, "сервер", "сервера", "серверов", "server");
-            app.say(t("%1 обновлена · %2", "%1 updated · %2").replace("%1", title.trim()).replace("%2", &servers));
+            app.say(
+                t("Подписка «%1» обновлена · %2", "Subscription “%1” updated · %2").replace("%1", title.trim()).replace("%2", &servers),
+            );
         });
     }
 
@@ -239,16 +272,25 @@ impl App {
     pub fn add(&mut self, text: &str) {
         let text = text.trim();
         if text.is_empty() {
+        } else if let Some(to) = local::offer(text) {
+            dialogs::send_subs(self, to);
         } else if local::is_servers(text) {
             self.add_local(text);
-        } else {
+        } else if valid_link(text) {
             self.fetch(text, None, false, None);
+        } else {
+            self.not_added(t("Не похоже на ссылку подписки или сервера", "This doesn't look like a subscription or server link"));
         }
     }
 
     pub fn open_link(&mut self, link: &str) {
         if rules::is_link(link) {
             self.show_link(Link::Route(link.trim().into()));
+            return;
+        }
+        if let Some(to) = local::offer(link) {
+            self.show_window();
+            dialogs::send_subs(self, to);
             return;
         }
         match local::deep_link(link) {
@@ -312,7 +354,13 @@ impl App {
         } else {
             self.select_sub(local::ID);
         }
-        self.say(t("Сервер добавлен в «%1»", "Server added to \"%1\"").replace("%1", &local::title()));
+        let count = local::preview(text).len() as i64;
+        let said = if count > 1 {
+            t("Добавлено в «%1»: %2", "Added to “%1”: %2").replace("%2", &plural(count, "сервер", "сервера", "серверов", "server"))
+        } else {
+            t("Сервер добавлен в «%1»", "Server added to “%1”")
+        };
+        self.say(said.replace("%1", &local::title()));
         self.link_added(text);
     }
 
@@ -346,6 +394,7 @@ impl App {
         if self.is_current(local::ID) {
             self.load_servers(None);
         }
+        self.reload(local::ID);
     }
 
     pub fn rename_local(&mut self, remarks: &str, name: &str) {
@@ -453,6 +502,7 @@ impl App {
             } else if id == self.entry_sub {
                 self.show_entry_sub(id);
             }
+            self.reload(id);
         }
         let custom = Some(name.trim().to_string()).filter(|n| !n.is_empty() && Some(n) != sub.title.as_ref());
         let link = url.trim();
@@ -481,25 +531,35 @@ impl App {
         }
     }
 
-    pub fn select_sub(&mut self, id: &str) {
-        if self.settings.auto_select {
-            self.change_settings(Settings { auto_select: false, ..self.settings.clone() });
-        }
-        if self.settings.sub.as_deref() == Some(id) {
+    fn select_sub(&mut self, id: &str) {
+        if self.blocked || matches!(self.phase, Phase::Wait | Phase::On) {
+            self.show_sub(id);
             return;
         }
-        let reconnect = self.phase == Phase::On || self.blocked;
-        if self.phase == Phase::Wait {
-            self.disconnect();
-        }
-        let mut next = self.settings.clone();
+        let mut next = Settings { auto_select: false, ..self.settings.clone() };
         self.switch_sub(&mut next, Some(id.into()));
         self.change_settings(next);
-        self.load_servers(Some(Box::new(move |app| {
-            if reconnect && app.settings.profile.is_some() && (app.phase == Phase::On || app.blocked) {
-                app.connect();
-            }
-        })));
+        self.load_servers(None);
+    }
+
+    pub fn show_sub(&mut self, id: &str) {
+        self.peek = id.into();
+        self.mark(SERVERS);
+        self.reload(id);
+    }
+
+    fn reload(&mut self, id: &str) {
+        if self.peeked() && self.peek == id {
+            let id = id.to_string();
+            self.servers_of(&id.clone(), move |app, all| {
+                app.every.insert(id, all);
+                app.mark(SERVERS);
+            });
+        }
+    }
+
+    pub fn choose(&mut self, sub: &str, remarks: &str) {
+        if self.is_current(sub) { self.select_server(remarks) } else { self.auto_choose(sub, remarks, false) }
     }
 
     pub fn select_server(&mut self, remarks: &str) {
@@ -519,7 +579,11 @@ impl App {
         }
     }
 
-    pub fn connect_to(&mut self, remarks: &str) {
+    pub fn connect_to(&mut self, sub: &str, remarks: &str) {
+        if !self.is_current(sub) {
+            self.auto_choose(sub, remarks, true);
+            return;
+        }
         self.select_server(remarks);
         if self.phase != Phase::On {
             self.connect();
@@ -567,16 +631,40 @@ impl App {
             }
             let text = links.join("\n");
             app.copy(&text);
-            app.say(t("Скопировано серверов: %1", "Servers copied: %1").replace("%1", &links.len().to_string()));
+            app.say(
+                t("Скопировано: %1", "Copied %1").replace("%1", &plural(links.len() as i64, "сервер", "сервера", "серверов", "server")),
+            );
         });
     }
 
-    pub fn remove_dead(&mut self) {
+    fn dead(&self) -> Vec<String> {
+        let known = store::body(local::ID).unwrap_or_default();
+        let failed = self.pings_of(local::ID).iter().filter(|(_, p)| p.ms.is_none_or(|ms| ms < 0)).map(|(n, _)| n.clone());
+        failed.filter(|r| local::without(&known, r).is_none_or(|less| less != known)).collect()
+    }
+
+    pub fn ask_remove_dead(&mut self) {
+        if self.pings_of(local::ID).is_empty() {
+            return self.say(t("Сначала проверьте пинг серверов", "Check server ping first"));
+        }
+        let dead = self.dead();
+        if dead.is_empty() {
+            return self.say(t("Нерабочих серверов нет", "No unreachable servers"));
+        }
+        let count = plural(dead.len() as i64, "сервер", "сервера", "серверов", "server");
+        let ask = dialogs::Confirm::new(
+            t("Удалить нерабочие серверы?", "Delete unreachable servers?"),
+            t("Не ответили на последнюю проверку: %1.", "Didn't respond to the last check: %1.").replace("%1", &count),
+            t("Удалить серверы", "Delete servers"),
+            move |app| app.remove_dead(&dead),
+        );
+        dialogs::confirm(self, ask.delete());
+    }
+
+    fn remove_dead(&mut self, dead: &[String]) {
         let Some(mut next) = store::body(local::ID) else { return };
-        let dead: Vec<String> =
-            self.pings_of(local::ID).iter().filter(|(_, p)| p.ms.is_none_or(|ms| ms < 0)).map(|(n, _)| n.clone()).collect();
         let mut gone = 0;
-        for r in &dead {
+        for r in dead {
             match local::without(&next, r) {
                 Some(less) if less == next => {}
                 Some(less) => {
@@ -591,7 +679,6 @@ impl App {
             }
         }
         if gone == 0 {
-            self.say(t("Нерабочих серверов нет", "No non-working servers"));
             return;
         }
         if dead.iter().any(|r| self.is_connected(local::ID, r)) {
@@ -604,7 +691,7 @@ impl App {
             dead.iter().for_each(|r| s.pin(local::ID, r, false));
             self.save_local(&next, s);
         }
-        self.say(t("Удалено серверов: %1", "Servers deleted: %1").replace("%1", &gone.to_string()));
+        self.say(t("Удалено: %1", "Deleted %1").replace("%1", &plural(gone, "сервер", "сервера", "серверов", "server")));
     }
 
     pub fn auto_update_subs(&mut self) {
@@ -627,11 +714,10 @@ impl App {
             facts.push(t("%1 из %2", "%1 of %2").replace("%1", &fmt::bytes(s.upload + s.download)).replace("%2", &fmt::bytes(s.total)));
         }
         if s.expire > 0 {
-            let days = (s.expire - now_s()).div_euclid(86400);
-            facts.push(if days < 0 {
+            facts.push(if s.expire < now_s() {
                 t("Закончилась", "Expired")
             } else {
-                t("Осталось %1 дн.", "%1 d left").replace("%1", &days.to_string())
+                t("Закончится ", "Expires ") + &fmt::until(s.expire)
             });
         }
         if s.updated > 0 {

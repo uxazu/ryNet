@@ -21,8 +21,10 @@ import dev.yzewe.rynet.data.Diag
 import dev.yzewe.rynet.data.Selection
 import dev.yzewe.rynet.data.Settings
 import dev.yzewe.rynet.data.Status
+import dev.yzewe.rynet.data.Subs
 import dev.yzewe.rynet.data.VpnState
 import dev.yzewe.rynet.vpn.RynetService.Companion.ACTION_LOCK_OFF
+import dev.yzewe.rynet.vpn.RynetService.Companion.ACTION_RESUME
 import dev.yzewe.rynet.vpn.RynetService.Companion.AUTO_NET_MS
 import dev.yzewe.rynet.vpn.RynetService.Companion.LOCK_OFF_MS
 import dev.yzewe.rynet.vpn.RynetService.Companion.WIFI_SETTLE_MS
@@ -43,6 +45,7 @@ private fun RynetService.tellCore(network: Network, cut: Boolean) {
     synchronized(lock) { if (handle != 0L) Native.networkChanged(handle, dns, cut) }
     Diag.event(this, "net", "state" to if (cut) "changed" else "dns")
     if (!cut) return
+    flaps.clear()
     main.removeCallbacks(autoNet)
     if (Settings.load(this).autoSelect) main.postDelayed(autoNet, AUTO_NET_MS)
 }
@@ -167,6 +170,42 @@ internal fun RynetService.unwatchWifi() {
     wifiPaused = null
 }
 
+private fun RynetService.resumeAlarm(): PendingIntent = command(8, ACTION_RESUME)
+
+internal fun RynetService.pauseUntil(sel: Selection, until: Long) {
+    dropPause()
+    timedPause = sel
+    KeepService.off(this)
+    generation++
+    stopCore()
+    closeTun()
+    VpnState.publish(this, VpnState(Status.Off, resumeAt = until))
+    runCatching { foreground(pausedNotification(sel, wifi = false, until = until)) }
+    val left = (until - System.currentTimeMillis()).coerceAtLeast(0)
+    main.postDelayed(resume, left)
+    val am = getSystemService(AlarmManager::class.java) ?: return
+    val at = SystemClock.elapsedRealtime() + left
+    runCatching { am.setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, "ryNet:pause", resumeExact, main) }
+    runCatching { am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, resumeAlarm()) }
+}
+
+internal fun RynetService.dropPause() {
+    if (timedPause == null) return
+    timedPause = null
+    main.removeCallbacks(resume)
+    getSystemService(AlarmManager::class.java)?.apply {
+        cancel(resumeExact)
+        cancel(resumeAlarm())
+    }
+}
+
+internal fun RynetService.endPause() {
+    val sel = timedPause ?: return
+    dropPause()
+    alone = true
+    connect(Subs.selection(this) ?: sel)
+}
+
 internal fun RynetService.checkWifi() {
     val now = wifiNets.isNotEmpty()
     val was = onWifi
@@ -177,6 +216,7 @@ internal fun RynetService.checkWifi() {
         if (Build.VERSION.SDK_INT >= 29 && isLockdownEnabled) return
         val sel = Selection(l.sub, l.profile)
         wifiPaused = sel
+        KeepService.off(this)
         generation++
         stopCore()
         closeTun()

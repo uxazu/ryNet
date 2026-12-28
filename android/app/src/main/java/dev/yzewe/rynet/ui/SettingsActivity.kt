@@ -4,8 +4,10 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -21,6 +23,7 @@ import dev.yzewe.rynet.data.Settings
 import dev.yzewe.rynet.data.Status
 import dev.yzewe.rynet.data.VpnState
 import dev.yzewe.rynet.data.appVersion
+import dev.yzewe.rynet.vpn.RynetService
 
 class SettingsActivity : ComponentActivity() {
     private var settings by mutableStateOf(Settings())
@@ -58,9 +61,23 @@ class SettingsActivity : ComponentActivity() {
         WideFrame(tab, inner = inner) {
             when {
                 route == ROOT || route.startsWith(PAGE) -> {
-                    var picked by rememberSaveable { mutableStateOf(route.removePrefix(PAGE)) }
-                    val page = SettingsPage.entries.firstOrNull { it.name == picked } ?: SettingsPage.Network
-                    Pane(Modifier.weight(1f)) { SettingsPanes(page, remember { appVersion().orEmpty() }, { picked = it.name }) { Route(PAGE + page.name) } }
+                    val start = SettingsPage.entries.firstOrNull { it.name == route.removePrefix(PAGE) } ?: SettingsPage.Network
+                    var picked by rememberSaveable { mutableStateOf((start.parent ?: start).name) }
+                    var inside by rememberSaveable { mutableStateOf(start.parent?.let { page(start) }) }
+                    val page = SettingsPage.valueOf(picked)
+                    val about = inside == ABOUT
+                    val out = { inside = null }
+                    BackHandler(inside != null, out)
+                    Pane(Modifier.weight(1f)) {
+                        SettingsPanes(page.takeIf { !about }, {
+                            picked = it.name
+                            inside = null
+                        }, { inside = ABOUT }) {
+                            CompositionLocalProvider(LocalAside provides { inside = it }, LocalPaneRoot provides (inside == null || about)) {
+                                key(inside) { Route(inside ?: (PAGE + page.name), out) }
+                            }
+                        }
+                    }
                 }
 
                 route == ROUTES -> {
@@ -80,28 +97,32 @@ class SettingsActivity : ComponentActivity() {
     }
 
     @androidx.compose.runtime.Composable
-    private fun Route(route: String) {
+    private fun Route(route: String, onBack: () -> Unit = ::finish) {
         when {
             route == ROOT -> {
                 val version = remember { appVersion().orEmpty() }
                 SettingsScreen(
                     version = version,
+                    onRoutes = { open(ROUTES) },
                     onPage = { open(PAGE + it.name) },
-                    onDiag = { open(DIAG) },
+                    onAbout = { open(ABOUT) },
                     onBack = ::finish
                 )
             }
 
             route.startsWith(PAGE) -> {
                 val page = SettingsPage.entries.firstOrNull { it.name == route.removePrefix(PAGE) } ?: SettingsPage.Network
-                SettingsPageScreen(
-                    page,
-                    settings,
-                    defaultHwid = remember { Hwid.default(this) },
-                    onChange = ::change,
-                    onOpen = { if (it == Screen.Rules) open(ROUTES) },
-                    onBack = ::finish
-                )
+                if (page == SettingsPage.Look) {
+                    AppearanceScreen(settings, onChange = ::change, onBack = onBack)
+                } else {
+                    SettingsPageScreen(
+                        page,
+                        settings,
+                        defaultHwid = remember { Hwid.default(this) },
+                        onChange = ::change,
+                        onBack = onBack
+                    )
+                }
             }
 
             route == ROUTES -> RoutesPage { open(ROUTE + it) }
@@ -136,17 +157,22 @@ class SettingsActivity : ComponentActivity() {
 
             route.startsWith(ROUTE) -> RoutePage(route.removePrefix(ROUTE), ::finish)
 
-            route == TRAFFIC -> TrafficScreen(settings, onChange = ::change, onBack = ::finish)
+            route == TRAFFIC -> TrafficScreen(
+                settings,
+                onChange = {
+                    change(it)
+                    RynetService.applyTunnel(this)
+                },
+                onBack = ::finish
+            )
 
             route == GEO -> GeoScreen(settings, onChange = ::change, onBack = ::finish)
 
-            route == APPEARANCE -> AppearanceScreen(settings, onChange = ::change, onBack = ::finish)
-
             route == DIAG -> DiagScreen(settings, VpnState.load(this).status == Status.On, onChange = ::change, onBack = ::finish)
-            route == ABOUT -> AboutScreen(onBack = ::finish)
-            route == SERVICES -> ServicesScreen(settings, onChange = ::change, onBack = ::finish)
+            route == ABOUT -> AboutScreen(onBack = onBack)
+            route == SERVICES -> ServicesScreen(settings, onChange = ::change, onBack = onBack)
             route == PLUGINS -> PluginsScreen(onOpen = { open(PLUGIN + it) }, onBack = ::finish, incoming = remember { intent.data })
-            route.startsWith(PLUGIN) -> PluginScreen(route.removePrefix(PLUGIN), onBack = ::finish)
+            route.startsWith(PLUGIN) -> PluginScreen(route.removePrefix(PLUGIN), settings, onChange = ::change, onBack = ::finish)
         }
     }
 
@@ -180,27 +206,24 @@ class SettingsActivity : ComponentActivity() {
         private const val GEO = "routes-geo"
         private const val EXTRA_ROUTE_LINK = "route-link"
         private const val DIAG = "diag"
-        private const val ABOUT = "about"
-        private const val APPEARANCE = "appearance"
+        const val ABOUT = "about"
         private const val PLUGINS = "plugins"
-        private const val SERVICES = "services"
+        const val SERVICES = "services"
         private const val PLUGIN = "plugin:"
 
         fun page(p: SettingsPage): String = PAGE + p.name
 
         fun intent(ctx: Context, route: String = ROOT): Intent = Intent(ctx, SettingsActivity::class.java).putExtra(EXTRA_ROUTE, route)
 
-        fun appearance(ctx: Context): Intent = intent(ctx, APPEARANCE)
-
         fun diag(ctx: Context): Intent = intent(ctx, DIAG)
 
         fun about(ctx: Context): Intent = intent(ctx, ABOUT)
 
+        fun traffic(ctx: Context): Intent = intent(ctx, TRAFFIC)
+
         fun routes(ctx: Context): Intent = intent(ctx, ROUTES)
 
         fun plugins(ctx: Context): Intent = intent(ctx, PLUGINS)
-
-        fun services(ctx: Context): Intent = intent(ctx, SERVICES)
 
         fun installPlugin(ctx: Context, file: android.net.Uri): Intent =
             intent(ctx, PLUGINS).setData(file).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

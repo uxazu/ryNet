@@ -14,6 +14,7 @@ data class HomeData(
     val sub: SubInfo?,
     val vpn: VpnState,
     val profile: Profile?,
+    val pending: Boolean = false,
     val ping: Int?,
     val info: ServerInfo = ServerInfo.Description,
     val alert: ExpiryAlert? = null,
@@ -27,7 +28,8 @@ data class HomeData(
     val quickServers: () -> List<SlideItem> = { emptyList() },
     val autoOn: Boolean = false,
     val autoSub: String? = null,
-    val bg: dev.yzewe.rynet.data.HomeBg = dev.yzewe.rynet.data.HomeBg.Dots
+    val bg: dev.yzewe.rynet.data.HomeBg = dev.yzewe.rynet.data.HomeBg.Dots,
+    val button: dev.yzewe.rynet.data.HomeButton = dev.yzewe.rynet.data.HomeButton.Speed
 )
 
 class HomeActions(
@@ -35,6 +37,8 @@ class HomeActions(
     val onServers: () -> Unit = {},
     val onSettings: () -> Unit = {},
     val onSpeed: () -> Unit = {},
+    val onRoutes: () -> Unit = {},
+    val onPause: (Int) -> Unit = {},
     val onChain: () -> Unit = {},
     val onChainSwitch: (Boolean) -> Unit = {},
     val onDismissAlert: (String) -> Unit = {},

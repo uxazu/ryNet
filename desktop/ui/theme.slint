@@ -27,16 +27,20 @@ export global Theme {
     in-out property <string> glyphs: "ryNet Icons";
     in-out property <string> words;
     in-out property <string> loud;
-    in-out property <length> section: 12px;
+    in-out property <length> section: 20px;
     in-out property <bool> divider: true;
     in-out property <string> mono: "monospace";
     out property <length> radius: Theme.fluent ? 4px : 16px;
     out property <length> sheet: Theme.fluent ? 8px : 28px;
-    out property <length> gap: Theme.divider ? 4px : 0px;
+    out property <length> gap: Theme.divider ? 2px : 0px;
     out property <length> inner: Theme.divider ? min(4px, Theme.section) : 0px;
+    in property <length> hair: 1px;
     out property <length> size: 14px;
-    out property <length> big: Theme.fluent ? 24px : 28px;
-    out property <duration> quick: 90ms;
+    out property <length> big: 28px;
+    out property <length> field: Theme.fluent ? 32px : 34px;
+    out property <length> tabs: Theme.fluent ? 36px : 32px;
+    in-out property <bool> cut;
+    out property <duration> quick: Theme.cut ? 0ms : 90ms;
     out property <MouseCursor> hand: Theme.fluent ? MouseCursor.default : MouseCursor.pointer;
 
     out property <color> ctl: Theme.dark ? #ffffff0f : #ffffffb3;
@@ -49,9 +53,12 @@ export global Theme {
     out property <color> faint: Theme.dark ? #ffffff0f : #00000009;
     out property <color> faint-down: Theme.dark ? #ffffff0a : #00000006;
     out property <color> edge: Theme.dark ? #00000033 : #0000000f;
+    out property <color> dead: Theme.dark ? #ffffff28 : #00000037;
+    out property <color> on-dead: Theme.dark ? #ffffff87 : #ffffff;
     out property <color> split: Theme.dark ? #ffffff15 : #0000000f;
     out property <color> tile: Theme.fluent ? (Theme.dark ? #ffffff0d : #ffffffb3) : Theme.card;
     out property <color> tile-hot: Theme.fluent ? (Theme.dark ? #ffffff15 : #f9f9f980) : Theme.hover;
+    out property <color> tile-down: Theme.fluent ? (Theme.dark ? #ffffff08 : #f9f9f94d) : Theme.tile.mix(Theme.text, 0.88);
     out property <color> fill: Theme.fluent ? Theme.ctl : Theme.text.with-alpha(0.06);
     out property <color> plain: Theme.fluent ? Theme.faint : Theme.text.with-alpha(0.07);
     out property <color> chosen: Theme.fluent ? Theme.faint : Theme.text.with-alpha(0.1);
@@ -74,8 +81,9 @@ export global Motion {
     out property <easing> leave: cubic-bezier(0.3, 0, 0.8, 0.15);
     out property <duration> long: Theme.fluent ? 250ms : 450ms;
     out property <duration> mid: Theme.fluent ? 200ms : 350ms;
-    out property <duration> short: 160ms;
+    out property <duration> short: Theme.cut ? 0ms : 160ms;
     out property <duration> out: 120ms;
+    out property <duration> ride: 167ms;
 }
 
 export global L {

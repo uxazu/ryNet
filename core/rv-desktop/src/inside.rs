@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 use socket2::{Domain, Protocol, Socket, Type};
 use ureq::config::Config;
 use ureq::unversioned::resolver::DefaultResolver;
-use ureq::unversioned::transport::{Buffers, ConnectionDetails, Connector, LazyBuffers, NextTimeout, RustlsConnector, Transport};
+use ureq::unversioned::transport::{
+    Buffers, ConnectProxyConnector, ConnectionDetails, Connector, Either, LazyBuffers, NextTimeout, RustlsConnector, Transport,
+};
 use ureq::{Agent, Error};
 
 /// The addresses of the tunnel while the kill switch is on.
@@ -16,7 +18,8 @@ type Inside = fn() -> Option<Vec<IpAddr>>;
 
 /// `near` tells the addresses that are reached directly, the local network.
 pub fn agent(config: Config, inside: Inside, near: fn(IpAddr) -> bool) -> Agent {
-    Agent::with_parts(config, Bound(inside, near).chain(RustlsConnector::default()), DefaultResolver::default())
+    let connector = ().chain(ConnectProxyConnector::default()).chain(Bound(inside, near)).chain(RustlsConnector::default());
+    Agent::with_parts(config, connector, DefaultResolver::default())
 }
 
 #[derive(Debug)]
@@ -88,10 +91,14 @@ fn open(way: Way, to: SocketAddr, wait: Duration) -> std::io::Result<TcpStream> 
     Ok(s.into())
 }
 
-impl Connector<()> for Bound {
-    type Out = Wire;
+impl<In: Transport> Connector<In> for Bound {
+    type Out = Either<In, Wire>;
 
-    fn connect(&self, d: &ConnectionDetails, _: Option<()>) -> Result<Option<Wire>, Error> {
+    fn connect(&self, d: &ConnectionDetails, chained: Option<In>) -> Result<Option<Self::Out>, Error> {
+        // Already connected through a proxy, by this very connector.
+        if chained.is_some() {
+            return Ok(chained.map(Either::A));
+        }
         let mut last = std::io::Error::from(std::io::ErrorKind::NetworkUnreachable);
         let inside = (self.0)();
         let from = |to: IpAddr| {
@@ -108,7 +115,7 @@ impl Connector<()> for Bound {
             match open(way, to, wait) {
                 Ok(stream) => {
                     let buffers = LazyBuffers::new(d.config.input_buffer_size(), d.config.output_buffer_size());
-                    return Ok(Some(Wire { stream, way, buffers }));
+                    return Ok(Some(Either::B(Wire { stream, way, buffers })));
                 }
                 Err(e) => last = e,
             }

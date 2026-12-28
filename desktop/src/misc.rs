@@ -8,9 +8,9 @@ use crate::connect::NET_MS;
 use crate::endpoints::API;
 use crate::model::{Settings, by_remarks};
 use crate::rt;
-use crate::update::{self, Found};
+use crate::update::{self, Found, Step};
 use crate::util::*;
-use crate::{backup, net, platform, reports, store};
+use crate::{backup, fmt, local, net, platform, reports, store};
 
 const SLEPT_MS: i64 = 60_000;
 
@@ -45,19 +45,21 @@ fn clipboard_image() -> Option<image::DynamicImage> {
 }
 
 impl App {
-    pub fn open_speed(&mut self, remarks: &str) {
-        let Some(s) = by_remarks(&self.servers, remarks) else { return };
-        self.speed = Some(Speed { profile: s.remarks.clone(), name: s.name.clone(), kind: s.kind.clone(), ..Default::default() });
+    pub fn open_speed(&mut self, sub: &str, remarks: &str) {
+        let Some(s) = by_remarks(self.servers_in(sub), remarks) else { return };
+        self.speed =
+            Some(Speed { sub: sub.into(), profile: s.remarks.clone(), name: s.name.clone(), kind: s.kind.clone(), ..Default::default() });
         self.mark(SPEED);
         self.dialogs_speed();
     }
 
     pub fn start_speed(&mut self) {
         let Some(was) = self.speed.clone() else { return };
-        let Some(body) = self.current_body() else { return };
+        let Some(body) = store::body(&was.sub) else { return };
         let Some(opts) = self.tune() else { return };
         self.core.send(json!({"cmd": "speed", "text": body, "profile": was.profile, "options": opts}));
-        self.speed = Some(Speed { profile: was.profile, name: was.name, kind: was.kind, running: true, ..Default::default() });
+        self.speed =
+            Some(Speed { sub: was.sub, profile: was.profile, name: was.name, kind: was.kind, running: true, ..Default::default() });
         self.mark(SPEED);
     }
 
@@ -114,6 +116,10 @@ impl App {
                     }
                     _ => {
                         let err = str_of(e, "error").trim().to_string();
+                        if err == "cancelled" {
+                            (s.phase, s.value, s.fraction) = (0, 0.0, 0.0);
+                            return self.mark(SPEED);
+                        }
                         s.error = if err.is_empty() { t("Не удалось замерить", "Couldn't measure") } else { err };
                     }
                 }
@@ -125,12 +131,16 @@ impl App {
     pub fn plugins(&mut self, op: &str, arg: Value, file: Option<String>, done: impl FnOnce(&mut App, Obj) + 'static) {
         let mut cmd = json!({"cmd": "plugins", "op": op, "arg": arg});
         if let Some(file) = file {
-            let small = std::fs::metadata(&file).is_ok_and(|m| m.len() <= 16 << 20);
-            match std::fs::read(&file).ok().filter(|_| small) {
+            let big = std::fs::metadata(&file).is_ok_and(|m| m.len() > 16 << 20);
+            match std::fs::read(&file).ok().filter(|_| !big) {
                 Some(bytes) => cmd["data"] = json!(b64(&bytes)),
                 None => {
-                    let err = t("Файл не читается или слишком большой", "The file can't be read or is too large");
-                    done(self, object(json!({"error": err})));
+                    let err = if big {
+                        t("Файл слишком большой — максимум 16 МБ", "File is too large — 16 MB max")
+                    } else {
+                        t("файл не читается", "the file can't be read")
+                    };
+                    done(self, object(json!({"error": err, "big": big})));
                     return;
                 }
             }
@@ -151,14 +161,17 @@ impl App {
     }
 
     pub fn can_import(&mut self) -> bool {
-        let busy = matches!(self.phase, Phase::On | Phase::Wait) || self.stopping || self.blocked || self.busy();
-        if busy {
-            self.say(t(
-                "Сначала отключите VPN и дождитесь обновления подписок",
-                "Turn off the VPN first and wait for subscriptions to update",
-            ));
-        }
-        !busy
+        let why = if self.stuck() {
+            t("Сначала снимите блокировку трафика", "Unblock traffic first")
+        } else if matches!(self.phase, Phase::On | Phase::Wait) || self.stopping {
+            t("Сначала отключите VPN", "Turn off the VPN first")
+        } else if self.busy() {
+            t("Дождитесь обновления подписок", "Wait for subscriptions to update")
+        } else {
+            return true;
+        };
+        self.say(why);
+        false
     }
 
     pub fn import_backup(&mut self, file: &str, parts: &[String]) {
@@ -188,11 +201,11 @@ impl App {
         self.update_geo();
         self.mark(SUBS);
         self.load_servers(None);
-        self.say(t("Резервная копия загружена", "Backup restored"));
+        self.say(t("Резервная копия восстановлена", "Backup restored"));
     }
 
-    pub fn check_services(&mut self, remarks: &str, done: impl FnOnce(&mut App, Obj) + 'static) {
-        let (Some(body), Some(mut opts)) = (self.current_body(), self.tune()) else { return done(self, Obj::new()) };
+    pub fn check_services(&mut self, sub: &str, remarks: &str, done: impl FnOnce(&mut App, Obj) + 'static) {
+        let (Some(body), Some(mut opts)) = (store::body(sub), self.tune()) else { return done(self, Obj::new()) };
         opts.remove("chain");
         self.core.request(json!({"cmd": "services", "text": body, "profile": remarks, "options": opts}), |app, r| {
             done(app, r.get("services").and_then(Value::as_object).cloned().unwrap_or_default());
@@ -222,6 +235,11 @@ impl App {
         self.core.send(json!({"cmd": "pairStop"}));
     }
 
+    pub fn pair_send(&mut self, to: &local::Offer, payload: Value, done: impl FnOnce(&mut App, String) + 'static) {
+        let cmd = json!({"cmd": "pairSend", "host": to.host, "port": to.port, "key": to.key, "payload": payload});
+        self.core.request_in(75_000, cmd, |app, r| done(app, str_of(&r, "error")));
+    }
+
     pub fn on_paired(&mut self, e: &Obj) {
         let hwid = str_of(e, "hwid");
         if !hwid.is_empty() && hwid != self.settings.hwid {
@@ -246,11 +264,12 @@ impl App {
             "app": platform::VERSION, "device": platform::system(), "connMode": self.settings.conn_mode, "routing": self.mode(),
             "pingMode": self.settings.ping_mode, "userRules": self.settings.effective_rules(), "profile": self.profile(),
             "kind": s.map(|s| s.kind.as_str()), "transport": s.map(|s| s.description.as_str()), "subscriptions": self.subs.len(),
+            "settings": self.settings.reported(),
         });
         let info = serde_json::to_vec_pretty(&info).unwrap_or_default();
         let ok = store::write(Path::new(file), &reports::zip(&[("core.log", &log), ("info.json", &info)]));
         let name = Path::new(file).file_name().unwrap_or_default().to_string_lossy().into_owned();
-        self.say(if ok { t("Журнал сохранён: %1", "Log saved: %1").replace("%1", &name) } else { write_failed() });
+        self.say(if ok { t("Логи сохранены: %1", "Logs saved: %1").replace("%1", &name) } else { write_failed() });
     }
 
     pub fn write_text(&mut self, file: &str, text: &str, done: String) {
@@ -279,14 +298,8 @@ impl App {
             if days > 3 {
                 continue;
             }
-            let when = match (ru(), days) {
-                (true, 0) => "день".into(),
-                (true, _) => format!("{days} дн."),
-                (false, ..=1) => "a day".into(),
-                _ => format!("{days} days"),
-            };
-            let text =
-                t("Подписка «%1» закончится через %2", "Subscription \"%1\" expires in %2").replace("%2", &when).replace("%1", &s.name());
+            let text = t("Подписка «%1» закончится %2", "Subscription “%1” expires %2");
+            let text = text.replace("%2", &fmt::until(s.expire)).replace("%1", &s.name());
             platform::notify_once(&format!("expire-{}-{days}", s.id), "anet", &text);
         }
     }
@@ -306,6 +319,7 @@ impl App {
         let live = matches!(self.phase, Phase::On | Phase::Wait);
         if live && self.online && now_ms() - self.online_at > NET_MS as i64 {
             self.core.send_quiet(json!({"cmd": "network"}));
+            self.flaps.clear();
         }
         self.auto_update_subs();
     }
@@ -336,9 +350,11 @@ impl App {
         let kind = self.connected.as_ref().and_then(|c| by_remarks(&self.servers, &c.1)).map(|s| s.kind.clone()).unwrap_or_default();
         let info = json!({
             "app": platform::VERSION, "device": platform::system(), "routing": self.mode(), "kind": kind, "subscriptions": self.subs.len(),
+            "settings": self.settings.reported(),
         });
+        let proxy = self.proxy();
         rt::spawn(
-            move || reports::send(info),
+            move || reports::send(info, proxy),
             |app, ok| {
                 app.reporting = false;
                 if !ok {
@@ -359,20 +375,62 @@ impl App {
         }
     }
 
+    pub fn install_update(&mut self) {
+        let Some(found) = self.update.clone() else { return };
+        match self.update_step {
+            Step::Idle if found.installs() => {}
+            Step::Idle => return platform::open(&found.link),
+            Step::Done => return self.restart(),
+            _ => return,
+        }
+        self.update_step = Step::Load(0);
+        self.mark(UPDATE);
+        let proxy = self.proxy();
+        let work = move || {
+            let file = update::download(&found, proxy, |at| {
+                rt::post(move |app| {
+                    app.update_step = Step::Load(at);
+                    app.mark(UPDATE);
+                })
+            })?;
+            rt::post(|app| {
+                app.update_step = Step::Install;
+                app.mark(UPDATE);
+            });
+            update::install(&found, &file)
+        };
+        rt::spawn(work, |app, r| {
+            app.update_step = if r == Ok(true) { Step::Done } else { Step::Idle };
+            app.mark(UPDATE);
+            match r {
+                Ok(true) => app.say(t("Обновление установлено", "Update installed")),
+                Ok(false) => {}
+                Err(e) => app.say(t("Не удалось обновить: %1", "Couldn't update: %1").replace("%1", &e)),
+            }
+        });
+    }
+
+    fn restart(&mut self) {
+        if platform::start_after_exit() {
+            crate::quit();
+        }
+    }
+
     pub fn check_update(&mut self, manual: bool) {
         if !update::OURS || std::mem::replace(&mut self.update_checking, true) {
             return;
         }
         self.update_none = false;
         self.mark(UPDATE);
-        let known = self.install;
+        let (known, proxy) = (self.install, self.proxy());
         let work = move || {
-            let body = net::get(&format!("{API}/v1/releases"), update::MAX_RELEASES, 20, None)?;
+            let ask = |path: &str, limit| net::through_vpn(proxy, |p| net::get(&format!("{API}/v1/{path}"), limit, 20, p));
+            let body = ask("releases", update::MAX_RELEASES)?;
             let found = update::parse_release(&body).filter(|f| update::newer(platform::VERSION, &f.version));
             let Some(mut found) = found else { return Some((None, known)) };
             let install = known.unwrap_or_else(update::detect);
             if !update::alias(install).is_empty() {
-                let list = net::get(&format!("{API}/v1/downloads"), update::MAX_DOWNLOADS, 20, None);
+                let list = ask("downloads", update::MAX_DOWNLOADS);
                 if let Some((file, sha256, link)) = list.and_then(|l| update::parse_download(&l, install, &found.version)) {
                     found = Found { file, sha256, link, ..found };
                 }

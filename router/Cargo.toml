@@ -1,0 +1,64 @@
+[package]
+name = "rynet-router"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "ryNet for routers"
+
+[features]
+default = ["mimalloc-v2"]
+mimalloc = ["dep:mimalloc", "dep:libmimalloc-sys"]
+mimalloc-v2 = ["mimalloc", "mimalloc/v2", "libmimalloc-sys/v2"]
+
+[[bin]]
+name = "rynet-router"
+path = "src/main.rs"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+anyhow = "1.0.104"
+flate2 = "1"
+libc = "0.2.189"
+rv-config = { path = "../core/rv-config" }
+rv-core = { path = "../core/rv-core", features = ["router"] }
+rv-host = { path = "../core/rv-host" }
+rv-rules = { path = "../core/rv-rules", features = ["router"] }
+rv-stats = { path = "../core/rv-stats" }
+rv-tun = { path = "../core/rv-tun" }
+serde_json = "1.0.151"
+base64 = "0.23.1"
+regex-lite = "0.1.9"
+ruzstd = "0.9.0"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+ureq = "3"
+mimalloc = { version = "0.1", default-features = false, optional = true }
+libmimalloc-sys = { version = "0.1", default-features = false, features = ["extended"], optional = true }
+tokio = { version = "1.53.1", features = ["rt", "net", "time", "sync", "signal", "macros", "io-util"] }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+opt-level = 3
+
+[profile.release.package]
+rv-config.opt-level = "z"
+serde_json.opt-level = "z"
+serde.opt-level = "z"
+regex-lite.opt-level = "z"
+aho-corasick.opt-level = "z"
+brotli-decompressor.opt-level = "z"
+ruzstd.opt-level = "z"
+miniz_oxide.opt-level = "z"
+rustls-webpki.opt-level = "z"
+base64.opt-level = "z"
+http.opt-level = "z"
+
+[workspace]
+
+[patch.crates-io]
+quinn-proto = { path = "../core/vendor/quinn-proto-0.11.18" }
+h2 = { path = "../core/vendor/h2-0.4.20" }
+rustls = { path = "../core/vendor/rustls-0.23.45" }
+tokio = { path = "../core/vendor/tokio-1.53.1" }

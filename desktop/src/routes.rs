@@ -10,6 +10,7 @@ use crate::dialogs::{self, FieldAsk};
 use crate::list::{SEP, ping_text};
 use crate::looks::{self, ICONS, Look};
 use crate::model::by_remarks;
+use crate::platform::Program;
 use crate::rows::*;
 use crate::rules::{self, GEOIP, Part, Piece, Route, Target, piece};
 use crate::rulesops::{Source, mode_name};
@@ -18,6 +19,8 @@ use crate::{fmt, platform, services};
 
 const SHOWN: usize = 40;
 const HITS_MAX: usize = 400;
+const FRESH_S: i64 = 60;
+const LEAD: f64 = 1.2;
 const CHECK_MAX: usize = 500;
 const CHECK_MS: u64 = 200;
 const ADD: &str = "\u{1}add";
@@ -60,9 +63,12 @@ struct Hit {
     bytes: i64,
     count: i64,
     at: i64,
+    live: bool,
+    old: bool,
+    told: bool,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Flow {
     look: Look,
     what: Vec<Piece>,
@@ -71,6 +77,8 @@ struct Flow {
     servers: Vec<Target>,
     bytes: i64,
     count: i64,
+    fresh: bool,
+    also: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -92,12 +100,14 @@ pub struct Pane {
     draft: Route,
     icons: bool,
     all: Vec<View>,
-    procs: Vec<String>,
+    procs: Vec<Program>,
     sites: Vec<(String, i64)>,
     nets: Vec<(String, i64)>,
     warns: Vec<String>,
     run: u64,
     hits: Vec<Hit>,
+    flows: Vec<Flow>,
+    ruled: (Vec<Route>, String, String),
     spot: Option<Spot>,
 }
 
@@ -175,37 +185,34 @@ impl Pane {
         let title = if self.tab.is_empty() {
             t("Всё остальное", "Everything else")
         } else {
-            t("«%1»: всё остальное", "%1: everything else").replace("%1", &app.sub_name(&self.tab))
+            t("«%1»: всё остальное", "“%1”: everything else").replace("%1", &app.sub_name(&self.tab))
         };
         let own = self.tab.is_empty() || app.settings.routing_for.contains_key(&self.tab);
         let now = if own { mode_name(app.settings.mode(&self.tab)) } else { same_for_all() };
         let pic = looks::mode_pic(app.settings.mode(&self.tab));
-        let mut out = vec![row("rest", format!("rest:{}", self.tab), title).value(now).pic(pic), row("gap", "g", "")];
-        let routes = all
-            .iter()
-            .enumerate()
-            .map(|(i, r)| {
-                let (flag, mut sub) = looks::way(r);
-                if !r.enabled {
-                    sub = t("Выключен", "Off");
-                } else if let Some(first) = r.scope.first().filter(|_| self.tab.is_empty()) {
-                    sub = format!("{sub} · {}", whose(app, first));
-                    if r.scope.len() > 1 {
-                        sub += &format!(" +{}", r.scope.len() - 1);
-                    }
+        let mut out = vec![row("rest", "rest:", title).value(now).pic(pic), row("gap", "g", "")];
+        let routes = all.iter().enumerate().map(|(i, r)| {
+            let (flag, mut sub) = looks::way(r);
+            if !r.enabled {
+                sub = t("Выключен", "Off");
+            } else if let Some(first) = r.scope.first().filter(|_| self.tab.is_empty()) {
+                sub = format!("{sub} · {}", whose(app, first));
+                if r.scope.len() > 1 {
+                    sub += &format!(" +{}", r.scope.len() - 1);
                 }
-                let (pics, more) = looks::stack(&looks::parts(r));
-                row("route", format!("route:{}", r.id), looks::name(r))
-                    .sub(sub)
-                    .pic(looks::pic(r))
-                    .flag(if r.enabled { flag } else { String::new() })
-                    .tone(if r.action == "block" && r.enabled { BAD } else { 0 })
-                    .on(open && r.id == self.id)
-                    .off(!r.enabled)
-                    .value(more)
-                    .sorted(i, all.len())
-                    .opts(pics)
-            });
+            }
+            let (pics, more) = looks::stack(&looks::parts(r));
+            row("route", format!("route:{}", r.id), looks::name(r))
+                .sub(sub)
+                .pic(looks::pic(r))
+                .flag(if r.enabled { flag } else { String::new() })
+                .tone(if r.action == "block" && r.enabled { BAD } else { 0 })
+                .on(open && r.id == self.id)
+                .off(!r.enabled)
+                .value(more)
+                .sorted(i, all.len())
+                .opts(pics)
+        });
         out.extend(routes);
         if all.is_empty() {
             let title = t("Своих маршрутов пока нет", "No routes yet");
@@ -236,8 +243,7 @@ impl Pane {
 
     pub fn tools(&self, app: &App) -> Vec<O> {
         let Some(r) = self.route(app).filter(|_| self.view == View::Route) else { return Vec::new() };
-        let mut out =
-            vec![opt("toggle", if r.enabled { t("Выключить", "Turn off") } else { t("Включить", "Turn on") }).kind("switch").on(r.enabled)];
+        let mut out = vec![opt("toggle", t("Использовать маршрут", "Use route")).kind("switch").on(r.enabled)];
         if !r.empty() {
             out.push(item("share", "share", t("Поделиться", "Share")));
         }
@@ -300,10 +306,10 @@ impl Pane {
         out.extend(self.warns.iter().map(|w| row("text", w.as_str(), w.as_str()).tone(WARN)));
         out.push(row("head", "except", t("Кроме", "Except")));
         out.push(self.section(View::Except, "pane:except", r));
-        out.push(row("head", "scope", t("Где работает", "Where it works")));
+        out.push(row("head", "scope", t("Где работает", "Applies to")));
         out.push(chips("pane:scope", scope_chips(app, r)).at(1));
         if !r.own_way() {
-            out.push(row("head", "where", t("Куда", "Where")));
+            out.push(row("head", "where", t("Куда", "Send to")));
             self.where_rows(app, r, &mut out);
         }
         out
@@ -319,14 +325,22 @@ impl Pane {
             let here = app.is_current(&s.0) && !app.servers.is_empty();
             let gone = app.sub(&s.0).is_none() || here && !s.1.is_empty() && by_remarks(&app.servers, &s.1).is_none();
             let (ping, tone) = if s.1.is_empty() { (String::new(), 0) } else { ping_text(app.pings_of(&s.0).get(&s.1)) };
-            let sub = if gone {
+            let sub = if gone && s.1.is_empty() {
+                t("Этой подписки больше нет", "This subscription no longer exists")
+            } else if gone {
                 t("Этого сервера больше нет в подписке", "This server is no longer in the subscription")
             } else if s.1.is_empty() || app.subs.len() > 1 {
                 app.sub_name(&s.0)
             } else {
                 String::new()
             };
-            let icon = if s.1.is_empty() { "auto_awesome" } else { "" };
+            let icon = if s.1.is_empty() {
+                "auto_awesome"
+            } else if flag.is_empty() {
+                "language"
+            } else {
+                ""
+            };
             let one =
                 row("server", format!("pane:srv:{}", target_id(s)), name).sub(sub).flag(flag).icon(icon).value(ping).tone(tone).bad(gone);
             out.push(one.sorted(i, r.servers.len()).opts(vec![item("x", "close", t("Убрать", "Remove"))]));
@@ -363,24 +377,25 @@ impl Pane {
             section(t("Список", "List"), vec![find(crate::icons::icon("list"), t("Всё из списка", "Whole list"), names, &list, chosen)]);
         }
         let of = |r: &services::Ready| r.key;
-        let mut known = nearest(services::READY.iter(), &q, 6, |r| r.title);
-        known.extend(services::READY.iter().filter(|r| of(r).contains(&q) && rank(r.title, &q).is_none()));
-        section(t("Сервисы", "Services"), known.into_iter().map(|r| find(r.key, r.title, "", &r.pieces(), chosen)).collect());
+        let mut known = nearest(services::READY.iter(), &q, 6, |r| r.title());
+        known.extend(services::READY.iter().filter(|r| of(r).contains(&q) && rank(r.title(), &q).is_none()));
+        section(t("Сервисы", "Services"), known.into_iter().map(|r| find(r.key, r.title(), "", &r.pieces(), chosen)).collect());
         let guess = rules::guess(&q);
         let site = guess.as_ref().filter(|p| p.part == Part::Site).cloned();
         let site = site.or_else(|| rules::domain(&q).filter(|_| q.starts_with('.')).map(|d| piece(Part::Site, d)));
-        let mut apps: Vec<String> = nearest(self.procs.iter(), &q, 8, |p| p.as_str()).into_iter().cloned().collect();
+        let mut apps: Vec<Program> = nearest(self.procs.iter(), &q, 8, |p| p.title.as_str()).into_iter().cloned().collect();
         let typed = self.query.trim();
         if guess.is_none()
             && site.is_none()
             && rules::valid_process(typed)
-            && !apps.iter().any(|a| looks::app(a).text.eq_ignore_ascii_case(typed))
+            && !apps.iter().any(|a| looks::app(&a.title).text.eq_ignore_ascii_case(typed))
         {
-            apps.push(if platform::WINDOWS && !typed.contains('.') { format!("{typed}.exe") } else { typed.into() });
+            let name = if platform::WINDOWS && !typed.contains('.') { format!("{typed}.exe") } else { typed.to_string() };
+            apps.push(Program { title: name.clone(), name, app: true });
         }
-        let app_row = |a: &String| {
-            let l = looks::app(a);
-            find(l.pic, l.text, "", &[piece(Part::App, a.as_str())], chosen)
+        let app_row = |a: &Program| {
+            let l = looks::app(&a.title);
+            find(l.pic, l.text, "", &[piece(Part::App, a.name.as_str())], chosen)
         };
         let mut sites = Vec::new();
         if let Some(p) = &site {
@@ -410,7 +425,13 @@ impl Pane {
         section(t("Сети", "Networks"), nets.into_iter().map(plain).collect());
         let bare = q.strip_prefix("geosite:").unwrap_or(&q);
         if bare.len() > 1 {
+            let named = |x: &(String, i64)| looks::of(&piece(Part::Category, x.0.as_str())).text;
             let mut all = nearest(self.sites.iter().map(|x| (x.0.clone(), x.1)), bare, 20, |x| x.0.as_str());
+            let by_name = nearest(self.sites.iter().map(|x| (named(x), x)), bare, 20, |x| x.0.as_str());
+            let more: Vec<(String, i64)> =
+                by_name.into_iter().map(|x| (x.1.0.clone(), x.1.1)).filter(|x| all.iter().all(|y| y.0 != x.0)).collect();
+            all.extend(more);
+            all.truncate(20);
             if let Some(p) = guess.as_ref().filter(|p| p.part == Part::Category && all.iter().all(|x| x.0 != p.value)) {
                 all.insert(0, (p.value.clone(), 0));
             }
@@ -434,7 +455,7 @@ impl Pane {
                 "Введите адрес сайта, название приложения, сеть вроде 10.0.0.0/8 или порт",
                 "Enter a site address, an app name, a network like 10.0.0.0/8 or a port",
             );
-            out.push(row("empty", "nothing", t("Ничего не нашлось", "Nothing found")).sub(sub).icon("search"));
+            out.push(row("empty", "nothing", t("Ничего не найдено", "Nothing found")).sub(sub).icon("search"));
         }
         out
     }
@@ -444,14 +465,14 @@ impl Pane {
         let text = nav("pane:own:text", t("Свой текст", "Text rules"), t("Правила в формате mihomo", "Rules in the mihomo format"))
             .icon("data_object");
         if self.view == View::Add {
-            out.push(head(t("Своё", "Custom")).on(true));
+            out.push(head(t("Импорт и файлы", "Import and files")).on(true));
             let link = t("Маршрут, которым с вами поделились", "A route someone shared with you");
             out.push(nav("pane:own:link", t("Ссылка или QR-код", "Link or QR code"), link).icon("link"));
             let files = t("Свои категории сайтов и сетей", "Your own site and network categories");
             out.push(nav("pane:own:geo", t("Geo-файлы", "Geo files"), files).icon("folder"));
             out.push(text);
         } else {
-            let chip = |r: &services::Ready| opt(encode(&r.pieces()), r.title).pic(r.key).on(rules::holds(chosen, &r.pieces()));
+            let chip = |r: &services::Ready| opt(encode(&r.pieces()), r.title()).pic(r.key).on(rules::holds(chosen, &r.pieces()));
             out.push(head(t("Сервисы", "Services")).on(true));
             out.push(chips("pane:put", services::READY.iter().map(chip).collect()));
             if self.view == View::What {
@@ -461,12 +482,20 @@ impl Pane {
         }
         if !self.procs.is_empty() {
             out.push(row("head", "apps", t("Приложения", "Apps")));
-            out.extend(self.procs.iter().map(|a| {
-                let l = looks::app(a);
-                find(l.pic, l.text, "", &[piece(Part::App, a.as_str())], chosen)
+            let some = self.procs.iter().any(|p| p.app);
+            out.extend(self.procs.iter().filter(|p| p.app || !some).map(|a| {
+                let l = looks::app(&a.title);
+                find(l.pic, l.text, "", &[piece(Part::App, a.name.as_str())], chosen)
             }));
         }
         out
+    }
+
+    fn regroup(&mut self, now: i64, still: bool) -> bool {
+        let next = order(&self.flows, group(&self.hits, now), still);
+        let changed = next != self.flows;
+        self.flows = next;
+        changed
     }
 
     fn flow_rows(&self, app: &App) -> Vec<R> {
@@ -482,28 +511,28 @@ impl Pane {
                     .opts(vec![looks::dest_tag(&s.action, &s.servers)]),
             );
         }
-        if app.phase != Phase::On {
+        if app.phase != Phase::On && (app.phase != Phase::Wait || self.flows.is_empty()) {
             if out.is_empty() {
-                let sub = t("Сайты и приложения появятся здесь, когда VPN заработает", "Sites and apps show up here once the VPN is on");
+                let sub =
+                    t("Сайты и приложения появятся здесь после подключения VPN", "Sites and apps show up here once the VPN is connected");
                 out.push(row("empty", "off", t("VPN не подключён", "VPN is not connected")).sub(sub).icon("power_settings_new"));
             }
             return out;
         }
         let from = out.len();
-        for f in group(&self.hits)
-            .into_iter()
-            .filter(|f| q.is_empty() || f.look.text.to_lowercase().contains(&q) || f.via.to_lowercase().contains(&q))
+        for f in self.flows.iter().filter(|f| q.is_empty() || f.look.text.to_lowercase().contains(&q) || f.via.to_lowercase().contains(&q))
         {
             let size = if f.bytes > 0 {
                 fmt::bytes(f.bytes)
             } else {
                 plural_en(f.count, "запрос", "запроса", "запросов", "request", "requests")
             };
-            let sub = if f.via.is_empty() { size } else { format!("{}, {size}", f.via) };
+            let part = f.also.first().map(|a| part(a)).unwrap_or_default();
+            let sub: Vec<&str> = [f.via.as_str(), &size, &part].into_iter().filter(|x| !x.is_empty()).collect();
             let id = format!("pane:flow:{}\u{3}{}", encode(&f.what), f.action);
             out.push(
                 row("flow", id, f.look.text.as_str())
-                    .sub(sub)
+                    .sub(sub.join(", "))
                     .pic(f.look.pic)
                     .flag(looks::dest(&f.action, &f.servers).0)
                     .opts(vec![looks::dest_tag(&f.action, &f.servers)]),
@@ -512,11 +541,11 @@ impl Pane {
         if out.len() > from {
             out.insert(from, row("head", "now", t("Сейчас", "Now")).on(from == 0));
         } else if out.is_empty() && q.is_empty() {
-            let sub = t("Откройте сайт или приложение, и оно появится здесь", "Open a site or an app and it will show up here");
+            let sub = t("Откройте сайт или приложение — они появятся здесь", "Open a site or app — it will appear here");
             out.push(row("empty", "quiet", t("Пока ничего не открывалось", "Nothing opened yet")).sub(sub).icon("show_chart"));
         } else if out.is_empty() {
             let sub = t("Введите адрес сайта или название приложения", "Enter a site address or an app name");
-            out.push(row("empty", "nothing", t("Ничего не нашлось", "Nothing found")).sub(sub).icon("search"));
+            out.push(row("empty", "nothing", t("Ничего не найдено", "Nothing found")).sub(sub).icon("search"));
         }
         out
     }
@@ -563,11 +592,15 @@ fn look_at(app: &mut App, view: View) {
     p.key += 1;
     if view == View::Flows {
         p.hits.clear();
+        p.flows.clear();
     }
     if matches!(view, View::Add | View::What | View::Except) {
         p.procs = platform::processes();
         app.geo_names("geosite", |app, list| app.ui.pane.sites = list);
         app.geo_names("geoip", |app, list| app.ui.pane.nets = list);
+    }
+    if !app.ui.split {
+        app.ui.rest();
     }
     app.mark(NAV);
 }
@@ -583,7 +616,8 @@ fn open(app: &mut App, id: &str) {
 }
 
 pub fn start(app: &mut App) {
-    app.ui.pane.draft = Route::default();
+    let action = if app.settings.mode(&app.ui.pane.tab) == "global" { "direct" } else { "proxy" };
+    app.ui.pane.draft = Route { action: action.into(), ..Default::default() };
     look_at(app, View::Add);
 }
 
@@ -718,14 +752,14 @@ pub fn act(app: &mut App, id: &str, v: &str) {
         "delete" => {
             let ask = dialogs::Confirm::new(
                 t("Удалить маршрут?", "Delete route?"),
-                looks::name(&r),
-                t("Удалить", "Delete"),
+                t("Маршрут «%1» будет удалён.", "Route “%1” will be deleted.").replace("%1", &looks::name(&r)),
+                t("Удалить маршрут", "Delete route"),
                 move |app| {
                     app.save_routes(|s| s.routes.retain(|x| x.id != r.id));
                     settle(app);
                 },
             );
-            dialogs::confirm(app, ask.bad());
+            dialogs::confirm(app, ask.delete());
         }
         _ => {}
     }
@@ -939,8 +973,8 @@ fn verify(app: &mut App) {
     let q = app.ui.pane.query.trim().to_lowercase();
     app.ui.pane.run += 1;
     let run = app.ui.pane.run;
-    let service = services::READY.iter().find(|r| q.len() > 1 && (rank(r.title, &q).is_some_and(|n| n < 2) || r.key == q));
-    let named = || nearest(platform::processes().into_iter(), &q, 1, |p| p.as_str()).pop().map(|p| piece(Part::App, p));
+    let service = services::READY.iter().find(|r| q.len() > 1 && (rank(r.title(), &q).is_some_and(|n| n < 2) || r.key == q));
+    let named = || nearest(platform::processes().into_iter(), &q, 1, |p| p.title.as_str()).pop().map(|p| piece(Part::App, p.name));
     let (what, asked) = match service {
         Some(r) => (r.pieces(), Some(piece(Part::Site, services::site_of(r.host)))),
         None => {
@@ -953,6 +987,24 @@ fn verify(app: &mut App) {
         return app.mark(NAV);
     };
     let look = looks::of(&what[0]);
+    whereto(app, &[asked], move |app, got| {
+        if app.ui.pane.run != run || app.ui.pane.view != View::Flows {
+            return;
+        }
+        let Some((_, way)) = got.into_iter().next() else { return };
+        app.ui.pane.spot = Some(Spot { look: look.clone(), what: what.clone(), action: way.action, servers: way.servers, by: way.by });
+        app.mark(NAV);
+    });
+}
+
+struct Way {
+    at: usize,
+    action: String,
+    servers: Vec<Target>,
+    by: String,
+}
+
+fn whereto(app: &mut App, asked: &[Piece], done: impl Fn(&mut App, Vec<(Piece, Way)>) + Clone + 'static) {
     let sub = app.current_id();
     let mut sources = app.sources(&app.settings.active());
     let inside = app.mode_rules(&sub);
@@ -964,23 +1016,20 @@ fn verify(app: &mut App) {
     sources.extend(inside.into_iter().flat_map(|m| m.entries).map(|entry| Source { entry, route: None, not: Vec::new() }));
     let sources = Rc::new(sources);
     let from = sources.clone();
-    app.cover(&[asked], &sources, move |app, got| {
-        if app.ui.pane.run != run || app.ui.pane.view != View::Flows {
-            return;
-        }
-        let hit = got.first().and_then(|x| usize::try_from(x.1).ok()).and_then(|i| from.get(i));
-        let (action, servers, by) = match hit.map(|s| (s, s.route.as_ref())) {
-            Some((s, Some(r))) => {
-                let by = t("По маршруту «%1»", "By the route “%1”").replace("%1", &looks::name(r));
-                if r.servers.is_empty() { (s.entry.action.clone(), Vec::new(), by) } else { (r.action.clone(), r.servers.clone(), by) }
-            }
-            Some((s, None)) => {
-                (s.entry.action.clone(), Vec::new(), t("По правилам из «Всё остальное»", "By the rules in “Everything else”"))
-            }
-            None => (rest.clone(), Vec::new(), t("Подходит под «Всё остальное»", "Matches “Everything else”")),
+    app.cover(asked, &sources, move |app, got| {
+        let way = |at: i64| {
+            let at = usize::try_from(at).unwrap_or(usize::MAX);
+            let (action, servers, by) = match from.get(at).map(|s| (s, s.route.as_ref())) {
+                Some((s, Some(r))) => {
+                    let by = t("По маршруту «%1»", "By the route “%1”").replace("%1", &looks::name(r));
+                    if r.servers.is_empty() { (s.entry.action.clone(), Vec::new(), by) } else { (r.action.clone(), r.servers.clone(), by) }
+                }
+                Some((s, None)) => (s.entry.action.clone(), Vec::new(), t("По правилам «Всё остальное»", "By the “Everything else” rules")),
+                None => (rest.clone(), Vec::new(), t("Подходит под «Всё остальное»", "Matches “Everything else”")),
+            };
+            Way { at, action, servers, by }
         };
-        app.ui.pane.spot = Some(Spot { look: look.clone(), what: what.clone(), action, servers, by });
-        app.mark(NAV);
+        done(app, got.into_iter().map(|(p, at)| (p, way(at))).collect());
     });
 }
 
@@ -992,7 +1041,19 @@ fn hit(r: &Value, tags: &[(Vec<Target>, String)], now: i64) -> Hit {
         _ => ("proxy", Vec::new()),
     };
     let (bytes, count, at) = (long(&r["bytes"]), long(&r["count"]), now - long(&r["ago"]));
-    Hit { app: text("app").into(), host: text("host").to_lowercase(), action: action.into(), servers, bytes, count, at }
+    let flag = |k: &str| r[k].as_bool().unwrap_or(false);
+    Hit {
+        app: text("app").into(),
+        host: text("host").to_lowercase(),
+        action: action.into(),
+        servers,
+        bytes,
+        count,
+        at,
+        live: flag("live"),
+        old: flag("old"),
+        told: false,
+    }
 }
 
 fn place(host: &str, whole: bool) -> Vec<Piece> {
@@ -1037,26 +1098,64 @@ fn long(v: &Value) -> i64 {
     num(v).unwrap_or(0)
 }
 
-fn group(hits: &[Hit]) -> Vec<Flow> {
-    let mut out: Vec<Flow> = Vec::new();
+fn part(action: &str) -> String {
+    match action {
+        "direct" => t("часть напрямую", "partly direct"),
+        "block" => t("часть заблокирована", "partly blocked"),
+        "server" => t("часть через сервер", "partly via a server"),
+        _ => t("часть через VPN", "partly via VPN"),
+    }
+}
+
+fn group(hits: &[Hit], now: i64) -> Vec<Flow> {
+    let mut out: Vec<(Flow, i64)> = Vec::new();
     for (h, what) in hits.iter().zip(whats(hits)).filter(|x| !x.1.is_empty()) {
         let own = what[0].part == Part::App;
         let via = if own || h.app.is_empty() { String::new() } else { looks::app(&h.app).text };
-        match out.iter_mut().find(|x| x.what == what) {
-            Some(x) => {
+        let fresh = h.live || now - h.at < FRESH_S;
+        match out.iter_mut().find(|x| x.0.what == what) {
+            Some((x, top)) => {
                 x.bytes += h.bytes;
                 x.count += h.count;
+                x.fresh |= fresh;
                 if x.via != via {
                     x.via.clear();
+                }
+                if h.action != x.action && !x.also.contains(&h.action) {
+                    x.also.push(h.action.clone());
+                }
+                if h.bytes > *top {
+                    let was = std::mem::replace(&mut x.action, h.action.clone());
+                    if was != h.action {
+                        x.also.retain(|a| *a != h.action);
+                        x.also.push(was);
+                    }
+                    (x.servers, *top) = (h.servers.clone(), h.bytes);
                 }
             }
             None => {
                 let look = if own { looks::app(&h.app) } else { looks::of(&what[0]) };
-                out.push(Flow { look, what, via, action: h.action.clone(), servers: h.servers.clone(), bytes: h.bytes, count: h.count });
+                let (action, servers, also) = (h.action.clone(), h.servers.clone(), Vec::new());
+                out.push((Flow { look, what, via, action, servers, bytes: h.bytes, count: h.count, fresh, also }, h.bytes));
             }
         }
     }
+    let mut out: Vec<Flow> = out.into_iter().map(|x| x.0).collect();
+    out.sort_by_key(|f| (!f.fresh, -f.bytes));
     out
+}
+
+fn order(was: &[Flow], mut now: Vec<Flow>, still: bool) -> Vec<Flow> {
+    now.sort_by_key(|f| was.iter().position(|x| x.what == f.what).unwrap_or(usize::MAX));
+    let ahead = |a: &Flow, b: &Flow| if a.fresh != b.fresh { a.fresh } else { a.bytes as f64 > b.bytes as f64 * LEAD };
+    for i in (1..now.len()).filter(|_| !still) {
+        let mut at = i;
+        while at > 0 && ahead(&now[at], &now[at - 1]) {
+            now.swap(at, at - 1);
+            at -= 1;
+        }
+    }
+    now
 }
 
 fn merge(old: &[Hit], mut new: Vec<Hit>) -> Vec<Hit> {
@@ -1067,6 +1166,7 @@ fn merge(old: &[Hit], mut new: Vec<Hit>) -> Vec<Hit> {
             Some(x) => {
                 x.bytes += h.bytes;
                 x.count += h.count;
+                x.live |= h.live;
             }
             None => out.push(h),
         }
@@ -1074,24 +1174,61 @@ fn merge(old: &[Hit], mut new: Vec<Hit>) -> Vec<Hit> {
     let mut kept = Vec::new();
     for o in old {
         let Some(i) = out.iter().position(|n| n.app == o.app && n.host == o.host) else {
-            kept.push(o.clone());
+            kept.push(Hit { live: false, old: true, ..o.clone() });
             continue;
         };
         let n = out.remove(i);
-        kept.push(if n.at > o.at + 1 { n } else { Hit { action: o.action.clone(), servers: o.servers.clone(), at: o.at, ..n } });
+        let same = Hit { action: o.action.clone(), servers: o.servers.clone(), at: o.at, told: o.told, ..n.clone() };
+        kept.push(if n.at > o.at + 1 { n } else { same });
     }
     out.extend(kept);
     out.truncate(HITS_MAX);
     out
 }
 
+fn asked(h: &Hit) -> impl Iterator<Item = Piece> {
+    let app = Part::App.read(&h.app).map(|v| piece(Part::App, v));
+    let host = rules::guess(&h.host).filter(|p| matches!(p.part, Part::Site | Part::Net));
+    app.into_iter().chain(host)
+}
+
+fn foretell(app: &mut App) {
+    let rules = (app.settings.routes.clone(), app.mode().to_string(), app.current_id());
+    if app.ui.pane.ruled != rules {
+        app.ui.pane.hits.iter_mut().for_each(|h| h.told = false);
+        app.ui.pane.ruled = rules;
+    }
+    let mut all: Vec<Piece> = Vec::new();
+    for h in app.ui.pane.hits.iter_mut().filter(|h| h.old && !h.told) {
+        h.told = true;
+        all.extend(asked(h).filter(|p| !all.contains(p)).collect::<Vec<_>>());
+    }
+    if all.is_empty() {
+        return;
+    }
+    let ways: Rc<RefCell<HashMap<Piece, Way>>> = Rc::default();
+    whereto(app, &all, move |app, got| {
+        ways.borrow_mut().extend(got);
+        let ways = ways.borrow();
+        for h in app.ui.pane.hits.iter_mut().filter(|h| h.old && h.told) {
+            if let Some(w) = asked(h).filter_map(|p| ways.get(&p)).min_by_key(|w| w.at) {
+                (h.action, h.servers) = (w.action.clone(), w.servers.clone());
+            }
+        }
+        if app.ui.pane.regroup(now_s(), true) {
+            app.mark(NAV);
+        }
+    });
+}
+
 pub fn poll(app: &mut App) {
     app.core.request(json!({"cmd": "traffic"}), |app, r| {
         let now = now_s();
         let new = array(r.get("rows")).iter().map(|r| hit(r, &app.routes_now.tags, now)).collect();
-        let next = merge(&app.ui.pane.hits, new);
-        if next != app.ui.pane.hits {
-            app.ui.pane.hits = next;
+        app.ui.pane.hits = merge(&app.ui.pane.hits, new);
+        foretell(app);
+        let still = app.ui.held();
+        if app.ui.pane.regroup(now, still) {
             app.mark(NAV);
         }
     });
@@ -1121,6 +1258,7 @@ fn send(app: &mut App, what: Vec<Piece>, action: &str, servers: Vec<Target>) {
     for (h, _) in hits.iter_mut().zip(all).filter(|x| x.1 == what) {
         (h.action, h.servers, h.at) = (action.into(), servers.clone(), now_s());
     }
+    app.ui.pane.regroup(now_s(), true);
     let what = rules::tidy(what);
     app.save_routes(|s| {
         let own = |r: &Route| r.what == what && r.except.is_empty() && r.text.trim().is_empty() && r.scope.is_empty();
@@ -1143,7 +1281,7 @@ pub fn flow_menu(app: &App, id: &str) -> Vec<O> {
         app.settings.routes.iter().filter(fits).take(12).map(|r| opt(format!("in:{}", r.id), looks::name(r)).pic(looks::pic(r))).collect();
     if !routes.is_empty() {
         out.push(line());
-        out.push(info(t("Добавить в маршрут", "Add to a route"), ""));
+        out.push(info(t("Добавить в маршрут", "Add to route"), ""));
         out.extend(routes);
     }
     out
@@ -1179,22 +1317,51 @@ mod tests {
                 one("chrome.exe", "1.1.1.1", "block", 5),
             ],
         );
-        let seen = |hits: &[Hit]| group(hits).into_iter().map(|f| (f.look.text, f.action, f.bytes, f.via)).collect::<Vec<_>>();
+        let seen = |hits: &[Hit]| group(hits, 1000).into_iter().map(|f| (f.look.text, f.action, f.bytes, f.via)).collect::<Vec<_>>();
         let row = |text: &str, action: &str, bytes: i64, via: &str| (text.to_string(), action.to_string(), bytes, via.to_string());
         let rest = [
-            row("YouTube", "direct", 10, ""),
             row("steam", "server", 20, ""),
             row("example.com", "proxy", 20, ""),
+            row("YouTube", "direct", 10, ""),
             row("1.1.1.1", "block", 10, "chrome"),
         ];
         assert_eq!(seen(&first), rest);
         let next = merge(&first, vec![one("curl", "z.org", "proxy", 0), one("steam.exe", "x.steam.net", "rynet-app0", 1)]);
-        assert_eq!(seen(&next), [vec![row("curl", "proxy", 10, "")], rest.to_vec()].concat());
-        let split = merge(&next, vec![one("curl", "mail.ru", "direct", -5), one("", "cloud.mail.ru", "proxy", -5)]);
-        assert_eq!(
-            seen(&split)[..3],
-            [row("mail.ru", "direct", 10, "curl"), row("cloud.mail.ru", "proxy", 10, ""), row("z.org", "proxy", 10, "curl")]
-        );
+        assert!(seen(&next).contains(&row("curl", "proxy", 10, "")));
+        let split = seen(&merge(&next, vec![one("curl", "mail.ru", "direct", -5), one("", "cloud.mail.ru", "proxy", -5)]));
+        for x in [row("mail.ru", "direct", 10, "curl"), row("cloud.mail.ru", "proxy", 10, ""), row("z.org", "proxy", 10, "curl")] {
+            assert!(split.contains(&x));
+        }
+    }
+
+    fn flow(name: &str, bytes: i64, fresh: bool) -> Flow {
+        let what = vec![piece(Part::Site, name)];
+        let (action, look) = ("proxy".to_string(), looks::of(&what[0]));
+        Flow { look, what, via: String::new(), action, servers: Vec::new(), bytes, count: 1, fresh, also: Vec::new() }
+    }
+
+    #[test]
+    fn rows_change_places_only_with_a_clear_lead() {
+        let names = |all: &[Flow]| all.iter().map(|f| f.what[0].value.clone()).collect::<Vec<_>>();
+        let was = [flow("a.org", 100, true), flow("b.org", 90, true), flow("c.org", 10, true)];
+        let near = order(&was, vec![flow("b.org", 110, true), flow("a.org", 100, true), flow("c.org", 10, true)], false);
+        assert_eq!(names(&near), ["a.org", "b.org", "c.org"]);
+        let next = || vec![flow("c.org", 500, true), flow("b.org", 110, true), flow("a.org", 100, true), flow("d.org", 105, true)];
+        assert_eq!(names(&order(&was, next(), false)), ["c.org", "a.org", "b.org", "d.org"]);
+        assert_eq!(names(&order(&was, next(), true)), ["a.org", "b.org", "c.org", "d.org"]);
+        let quiet = order(&was, vec![flow("a.org", 100, false), flow("b.org", 90, true), flow("c.org", 10, true)], false);
+        assert_eq!(names(&quiet), ["b.org", "c.org", "a.org"]);
+    }
+
+    #[test]
+    fn a_flow_going_two_ways_shows_the_bigger_one() {
+        let one = |app: &str, to: &str, bytes: i64| {
+            hit(&json!({"app": app, "host": "1.1.1.1", "to": to, "bytes": bytes, "count": 1, "ago": 0, "live": true}), &[], 100)
+        };
+        let both = group(&[one("firefox", "direct", 5), one("chrome.exe", "proxy", 50)], 1000);
+        assert_eq!(both.len(), 1);
+        assert_eq!((both[0].action.as_str(), both[0].bytes, both[0].fresh), ("proxy", 55, true));
+        assert_eq!(both[0].also, ["direct"]);
     }
 
     #[test]

@@ -2,6 +2,13 @@
 
 package dev.yzewe.rynet.ui
 
+import dev.yzewe.rynet.data.Local
+import dev.yzewe.rynet.data.Subs
+import dev.yzewe.rynet.data.Sub
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import androidx.annotation.StringRes
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onPlaced
@@ -16,10 +23,8 @@ import android.content.Intent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -61,12 +66,9 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -76,7 +78,6 @@ import dev.yzewe.rynet.data.ServerSort
 import dev.yzewe.rynet.data.ServerView
 import dev.yzewe.rynet.data.LiveChip
 import dev.yzewe.rynet.data.Settings
-import dev.yzewe.rynet.data.What
 import dev.yzewe.rynet.data.Group
 import dev.yzewe.rynet.data.Profile
 import dev.yzewe.rynet.data.SubClient
@@ -84,13 +85,15 @@ import dev.yzewe.rynet.R
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-enum class SettingsPage(val icon: ImageVector) {
-    Network(Glyph.Route),
-    Servers(Glyph.Grid),
-    Ping(Glyph.Bolt),
-    Auto(Glyph.Auto),
-    Subscription(Glyph.Link),
-    App(Glyph.Palette);
+enum class SettingsPage(val icon: ImageVector, val parent: SettingsPage? = null) {
+    Network(Glyph.Shield),
+    Servers(Glyph.Servers),
+    Subscription(Glyph.Stack),
+    Look(Glyph.Palette),
+    App(Glyph.Settings),
+    Auto(Glyph.Auto, Network),
+    Dns(Glyph.Globe, Network),
+    Ping(Glyph.Bolt, Servers);
 
     @get:StringRes
     val title: Int
@@ -100,7 +103,9 @@ enum class SettingsPage(val icon: ImageVector) {
             Ping -> R.string.settings_page_ping
             Auto -> R.string.settings_page_auto
             Subscription -> R.string.settings_page_subscription
+            Look -> R.string.settings_app_appearance
             App -> R.string.settings_page_app
+            Dns -> R.string.settings_page_dns
         }
 
     @get:StringRes
@@ -108,37 +113,45 @@ enum class SettingsPage(val icon: ImageVector) {
         get() = when (this) {
             Network -> R.string.settings_page_network_summary
             Servers -> R.string.settings_page_servers_summary
-            Ping -> R.string.settings_page_ping_summary
-            Auto -> R.string.settings_page_auto_summary
             Subscription -> R.string.settings_page_subscription_summary
+            Look -> R.string.settings_app_appearance_summary
             App -> R.string.settings_page_app_summary
+            Auto, Dns, Ping -> title
         }
+
+    companion object {
+        val roots = entries.filter { it.parent == null }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SettingsScreen(
     version: String,
+    onRoutes: () -> Unit,
     onPage: (SettingsPage) -> Unit,
-    onDiag: () -> Unit,
+    onAbout: () -> Unit,
     onBack: () -> Unit
 ) {
     PageScaffold(stringResource(R.string.settings_title), onBack, bottom = 16.dp, dots = true) {
         item {
             Column {
-                Group(SettingsPage.entries.map { page -> Item(page.icon, stringResource(page.title), stringResource(page.summary)) { onPage(page) } }, circles = true)
+                val pages = SettingsPage.roots.map { page -> Item(page.icon, stringResource(page.title), stringResource(page.summary)) { onPage(page) } }
+                Group(listOf(Item(Glyph.Route, stringResource(R.string.routes_title), stringResource(R.string.settings_routes_summary), onClick = onRoutes)) + pages, circles = true)
             }
         }
         item {
-            Column { Footer(version, onDiag) }
+            Column {
+                Spacer(Modifier.height(12.dp))
+                Group(listOf(Item(Glyph.Info, stringResource(R.string.about_title), "ryNet $version", onClick = onAbout)), circles = true)
+            }
         }
     }
 }
 
 @Composable
-fun SettingsPanes(page: SettingsPage, version: String, onPage: (SettingsPage) -> Unit, content: @Composable () -> Unit) {
+fun SettingsPanes(page: SettingsPage?, onPage: (SettingsPage) -> Unit, onAbout: () -> Unit, content: @Composable () -> Unit) {
     val c = MaterialTheme.colorScheme
-    val ctx = LocalContext.current
     val current = remember { FocusRequester() }
     Row(Modifier.fillMaxSize()) {
         Column(Modifier.width(248.dp).fillMaxHeight().focusProperties { onEnter = { current.requestFocus() } }.focusGroup().verticalScroll(rememberScrollState()).padding(start = 12.dp, top = 8.dp, bottom = 12.dp)) {
@@ -146,8 +159,8 @@ fun SettingsPanes(page: SettingsPage, version: String, onPage: (SettingsPage) ->
                 Text(stringResource(R.string.settings_title), style = PageType.bar, color = c.onSurface, modifier = Modifier.padding(start = 12.dp))
             }
             Spacer(Modifier.height(8.dp))
-            SettingsPage.entries.forEach { PaneNavItem(it.icon, stringResource(it.title), it == page, if (it == page) Modifier.focusRequester(current) else Modifier) { onPage(it) } }
-            PaneNavItem(Glyph.Info, "ryNet $version", false) { ctx.startActivity(SettingsActivity.about(ctx)) }
+            SettingsPage.roots.forEach { PaneNavItem(it.icon, stringResource(it.title), it == page, if (it == page) Modifier.focusRequester(current) else Modifier) { onPage(it) } }
+            PaneNavItem(Glyph.Info, stringResource(R.string.about_title), page == null, if (page == null) Modifier.focusRequester(current) else Modifier, onAbout)
         }
         Box(Modifier.weight(1f).focusGroup()) { androidx.compose.runtime.key(page) { content() } }
     }
@@ -160,11 +173,9 @@ fun SettingsPageScreen(
     settings: Settings,
     defaultHwid: String,
     onChange: (Settings) -> Unit,
-    onOpen: (Screen) -> Unit,
     onBack: () -> Unit
 ) {
     var hwidDialog by remember { mutableStateOf(false) }
-    var sendDialog by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
     var promotionAllowed by remember { mutableStateOf(true) }
     if (android.os.Build.VERSION.SDK_INT >= Settings.LIVE_UPDATE_SDK) {
@@ -180,20 +191,23 @@ fun SettingsPageScreen(
                     SettingsPage.Servers -> ServersGroup(settings, onChange)
 
                     SettingsPage.Network -> {
-                        RoutesGroup(settings, onOpen)
+                        AutoEntry(settings)
                         NetworkGroup(settings, onChange)
-                        Header(stringResource(R.string.settings_network_other))
-                        Group(listOf(Item(Glyph.Extension, stringResource(R.string.plugins_title), stringResource(R.string.plugins_entry_summary)) { ctx.startActivity(SettingsActivity.plugins(ctx)) }))
+                        HealthGroup(settings, onChange)
+                        PowerGroup(settings, onChange)
+                        DnsEntry(settings)
                     }
 
-                    SettingsPage.Ping -> {
-                        PingGroup(settings, onChange)
-                        HealthGroup(settings, onChange)
-                    }
+                    SettingsPage.Dns -> DnsGroup(settings, onChange)
+
+                    SettingsPage.Ping -> PingGroup(settings, onChange)
 
                     SettingsPage.Auto -> AutoGroup(settings, onChange)
 
+                    SettingsPage.Look -> {}
+
                     SettingsPage.Subscription -> {
+                        RefreshRow()
                         Header(stringResource(R.string.settings_sub_updates))
                         Group(
                             listOf(
@@ -203,6 +217,12 @@ fun SettingsPageScreen(
                                     stringResource(R.string.settings_sub_auto_update_summary),
                                     settings.autoUpdate
                                 ) { onChange(settings.copy(autoUpdate = !settings.autoUpdate)) },
+                                Item(
+                                    Glyph.Pulse,
+                                    stringResource(R.string.settings_sub_renew),
+                                    stringResource(R.string.settings_sub_renew_summary),
+                                    settings.subRenew
+                                ) { onChange(settings.copy(subRenew = !settings.subRenew)) },
                                 Item(
                                     Glyph.Bell,
                                     stringResource(R.string.settings_sub_notices),
@@ -219,66 +239,17 @@ fun SettingsPageScreen(
                                     stringResource(R.string.settings_sub_send_hwid),
                                     stringResource(R.string.settings_sub_send_hwid_summary),
                                     settings.sendHwid
-                                ) { onChange(settings.copy(sendHwid = !settings.sendHwid)) },
-                                Item(
-                                    Glyph.Smartphone,
-                                    "HWID",
-                                    settings.hwid.ifBlank { stringResource(R.string.settings_sub_hwid_default, defaultHwid) }
-                                ) { hwidDialog = true }
-                            )
+                                ) { onChange(settings.copy(sendHwid = !settings.sendHwid)) }
+                            ),
+                            after = {
+                                Fold(settings.sendHwid) {
+                                    SettingRow(Item(Glyph.Smartphone, "HWID", settings.hwid.ifBlank { stringResource(R.string.settings_sub_hwid_default, defaultHwid) }) { hwidDialog = true })
+                                }
+                            }
                         )
                     }
 
                     SettingsPage.App -> {
-                        Group(
-                            listOf(
-                                Item(Glyph.Palette, stringResource(R.string.settings_app_appearance), stringResource(R.string.settings_app_appearance_summary)) {
-                                    ctx.startActivity(SettingsActivity.appearance(ctx))
-                                }
-                            )
-                        )
-                        Header(stringResource(R.string.settings_app_behavior))
-                        val pauseWifi = stringResource(R.string.settings_app_pause_wifi)
-                        val offScreen = stringResource(R.string.settings_app_off_screen)
-                        Group(
-                            top = {
-                                DropdownChecks(
-                                    Glyph.TimerOff,
-                                    stringResource(R.string.settings_app_vpn_off),
-                                    listOf(VPN_OFF_WIFI, VPN_OFF_LOCK),
-                                    setOfNotNull(VPN_OFF_WIFI.takeIf { settings.wifiPause }, VPN_OFF_LOCK.takeIf { settings.lockOff }),
-                                    { if (it == VPN_OFF_WIFI) pauseWifi else offScreen },
-                                    none = stringResource(R.string.settings_app_never)
-                                ) { o, on -> onChange(if (o == VPN_OFF_WIFI) settings.copy(wifiPause = on) else settings.copy(lockOff = on)) }
-                            },
-                            items = listOfNotNull(
-                                Item(
-                                    Glyph.Power,
-                                    stringResource(R.string.settings_app_autostart),
-                                    stringResource(R.string.settings_app_autostart_summary),
-                                    settings.autostart
-                                ) { onChange(settings.copy(autostart = !settings.autostart)) },
-                                Item(
-                                    Glyph.Awake,
-                                    stringResource(R.string.settings_app_background),
-                                    stringResource(R.string.settings_app_background_summary),
-                                    settings.background
-                                ) { onChange(settings.copy(background = !settings.background)) },
-                                Item(
-                                    Glyph.Remote,
-                                    stringResource(R.string.settings_app_remote),
-                                    stringResource(R.string.settings_app_remote_summary),
-                                    settings.remoteControl
-                                ) { onChange(settings.copy(remoteControl = !settings.remoteControl)) },
-                                Item(
-                                    Glyph.Upload,
-                                    stringResource(R.string.settings_app_send_logs),
-                                    stringResource(R.string.settings_app_send_logs_summary),
-                                    settings.sendLogs
-                                ) { if (settings.sendLogs) onChange(settings.sendingLogs(false)) else sendDialog = true }
-                            )
-                        )
-                        SystemSection()
                         Header(stringResource(R.string.settings_app_notification))
                         Group(
                             items = listOfNotNull(
@@ -316,14 +287,15 @@ fun SettingsPageScreen(
                                 }
                             }
                         )
-                        BackupSection(onImported = onChange)
+                        SystemGroup()
+                        ToolsGroup(settings, onChange)
+                        BackupSection(settings, onImported = onChange)
                         UpdateSection()
                     }
                 }
             }
         }
     }
-    if (sendDialog) SendLogsDialog(onConfirm = { onChange(settings.sendingLogs(true)) }, onDismiss = { sendDialog = false })
     if (hwidDialog) {
         HwidDialog(settings.hwid, defaultHwid, onDismiss = { hwidDialog = false }) {
             onChange(settings.copy(hwid = it))
@@ -332,16 +304,30 @@ fun SettingsPageScreen(
     }
 }
 
-private const val VPN_OFF_WIFI = 1
-
-private const val VPN_OFF_LOCK = 2
-
 @Composable
-internal fun RoutesGroup(settings: Settings, onOpen: (Screen) -> Unit) {
-    val res = LocalResources.current
-    val names = settings.routes.filter { it.enabled }.map { r -> r.name.ifBlank { res.looks(What.of(r.what.pieces.take(1)), emptyMap()).firstOrNull()?.name } ?: res.getString(R.string.routes_own_text) }
-    val rest = stringResource(R.string.routes_rest_is, stringResource(settings.routing.title).replaceFirstChar { it.lowercase() })
-    Group(listOf(Item(Glyph.Route, stringResource(R.string.routes_title), listOfNotNull(names.take(3).joinToString(", ").ifEmpty { null }, rest).joinToString(". ")) { onOpen(Screen.Rules) }))
+private fun RefreshRow() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbars = LocalSnackbars.current
+    var busy by remember { mutableStateOf(false) }
+    val subs by produceState(emptyList<Sub>()) { value = withContext(Dispatchers.IO) { Subs.list(ctx).filterNot(Local::isLocal) } }
+    if (subs.isEmpty()) return
+    Group(
+        listOf(
+            Item(Glyph.Refresh, stringResource(R.string.settings_sub_refresh_now), pluralStringResource(R.plurals.settings_backup_subs_count, subs.size, subs.size), action = true, busy = busy) {
+                busy = true
+                scope.launch {
+                    val failed = withContext(Dispatchers.IO) { subs.filter { runCatching { Subs.fetch(ctx, it.info.url, it.id) }.isFailure } }
+                    busy = false
+                    if (failed.isEmpty()) {
+                        snackbars.notice(ctx.getString(R.string.settings_sub_refresh_done))
+                    } else {
+                        snackbars.error(ctx.getString(R.string.settings_sub_refresh_failed, failed.joinToString(", ") { it.title }))
+                    }
+                }
+            }
+        )
+    )
 }
 
 @Composable
@@ -355,14 +341,24 @@ private fun ServersGroup(settings: Settings, onChange: (Settings) -> Unit) {
     ChoiceBlock(stringResource(R.string.settings_servers_columns), dev.yzewe.rynet.data.ServerGrid.entries.filter { it.columns != null && (it.columns < 3 || width >= 560 && !beside) }, shown, { res.getString(it.title) }) { onChange(settings.copy(grid = it)) }
     ChoiceBlock(stringResource(R.string.settings_servers_sort), ServerSort.entries, settings.sort, { res.getString(it.title) }) { onChange(settings.copy(sort = it)) }
     ChoiceBlock(stringResource(R.string.settings_servers_caption), ServerInfo.entries, settings.serverInfo, { res.getString(it.title) }) { onChange(settings.copy(serverInfo = it)) }
+    val aside = aside()
+    Header(stringResource(R.string.settings_checks))
     Group(
-        items = listOf(
+        listOf(
             Item(
-                Glyph.Flag,
-                stringResource(R.string.settings_servers_exit_flag),
-                stringResource(R.string.settings_servers_exit_flag_summary),
-                settings.exitFlags
-            ) { onChange(settings.copy(exitFlags = !settings.exitFlags)) }
+                Glyph.Bolt,
+                stringResource(R.string.settings_page_ping),
+                listOfNotNull(
+                    stringResource(settings.pingMode.title),
+                    if (settings.pingOnStart) stringResource(R.string.settings_page_ping_on_start) else null,
+                    if (settings.exitFlags) stringResource(R.string.settings_page_ping_flag) else null
+                ).joinToString(" · ")
+            ) { aside(SettingsActivity.page(SettingsPage.Ping)) },
+            Item(
+                Glyph.Apps,
+                stringResource(R.string.settings_services),
+                settings.services.let { s -> s.take(3).joinToString { it.title } + if (s.size > 3) " +${s.size - 3}" else "" }.ifEmpty { stringResource(R.string.services_none) }
+            ) { aside(SettingsActivity.SERVICES) }
         )
     )
 }
@@ -399,41 +395,6 @@ private fun SubClientBlock(client: SubClient, headers: String, onChange: (SubCli
     ) { latest(it, text.trim()) }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun Footer(version: String, onDiag: () -> Unit) {
-    val c = MaterialTheme.colorScheme
-    val haptics = LocalHapticFeedback.current
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = 16.dp, bottom = 8.dp)
-            .focusProperties { canFocus = false }
-            .combinedClickable(
-                interactionSource = null,
-                indication = null,
-                onClick = { ctx.startActivity(SettingsActivity.about(ctx)) },
-                onLongClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onDiag()
-                }
-            ),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                androidx.compose.ui.res.painterResource(R.drawable.ic_wordmark),
-                stringResource(R.string.app_name),
-                tint = c.onSurface,
-                modifier = Modifier.size(width = 48.dp, height = 19.9.dp)
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(version, style = MaterialTheme.typography.labelLarge, color = c.onSurfaceVariant)
-        }
-    }
-}
-
 private fun previewServers(res: android.content.res.Resources) =
     listOf(
         Profile("fi", res.getString(R.string.settings_preview_country_fi), "\uD83C\uDDEB\uD83C\uDDEE", Group.Main, "REALITY", true, emptyList(), description = res.getString(R.string.settings_preview_helsinki)),
@@ -463,12 +424,10 @@ private fun ServersPreview(settings: Settings) {
         Modifier
             .fillMaxWidth()
             .padding(top = 4.dp, bottom = 16.dp)
-            .clip(MaterialTheme.shapes.extraLarge)
-            .background(c.surfaceContainerLow)
             .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())
-            .padding(12.dp)
     ) {
-        val cols = adaptiveColumns((maxWidth + 24.dp).value.toInt(), settings.grid.fixed(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp))
+        val width = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+        val cols = adaptiveColumns(width, if (isWide()) settings.grid.beside() else settings.grid.fixed(width))
         androidx.compose.ui.layout.Layout(
             content = {
                 titles.forEachIndexed { i, t ->
@@ -484,7 +443,7 @@ private fun ServersPreview(settings: Settings) {
                     androidx.compose.runtime.key(p.remarks) {
                         Box(Modifier.layoutId(p.remarks).glide()) {
                             androidx.compose.animation.Crossfade(settings.serverInfo, animationSpec = fade, label = "previewInfo") { info ->
-                                ServerTile(p, PreviewPings[p.remarks], null, p.remarks == "nl", cols == 1, info, Modifier.focusProperties { canFocus = false }) {}
+                                ServerTile(p, PreviewPings[p.remarks], null, p.remarks == "nl", cols == 1, info, Modifier, onClick = null)
                             }
                         }
                     }
@@ -536,6 +495,7 @@ private fun LiveChipPreview(chip: LiveChip, onSelect: (LiveChip) -> Unit) {
     val c = MaterialTheme.colorScheme
     val view = LocalView.current
     val res = LocalResources.current
+    val ctx = LocalContext.current
     var open by remember { mutableStateOf(false) }
     val turn by androidx.compose.animation.core.animateFloatAsState(if (open) 180f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "liveTurn")
     GroupCard {
@@ -559,7 +519,7 @@ private fun LiveChipPreview(chip: LiveChip, onSelect: (LiveChip) -> Unit) {
                             .padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(androidx.compose.ui.res.painterResource(dev.yzewe.rynet.R.drawable.ic_shield), null, tint = c.onPrimary, modifier = Modifier.size(14.dp))
+                        Icon(androidx.compose.ui.res.painterResource(remember { dev.yzewe.rynet.data.AppIcon.notif(ctx) }), null, tint = c.onPrimary, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(6.dp))
                         androidx.compose.animation.AnimatedContent(chip, label = "liveChip") { k ->
                             Text(k.example(res), style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"), color = c.onPrimary)

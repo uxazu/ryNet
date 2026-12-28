@@ -208,6 +208,24 @@ class RoutesTest {
         )
     }
 
+    @Test
+    fun trafficRowsMoveOnlyWhenClearlyAhead() {
+        fun flow(app: String, bytes: Long, ago: Int = 0) = Flow(app, "", "proxy", bytes, 1, ago, false)
+        fun keys(list: List<Flow>) = list.joinToString("") { it.app }
+        val was = listOf(flow("a", 100), flow("b", 90), flow("c", 50))
+        assertEquals("abc", keys(Traffic.order(was, listOf(flow("b", 110), flow("a", 100), flow("c", 50)))))
+        val next = Traffic.order(was, listOf(flow("c", 200), flow("a", 100), flow("b", 90)))
+        assertEquals("cab", keys(next))
+        assertEquals("c|", Traffic.climber(was, next))
+        assertEquals("abc", keys(Traffic.order(was, next, still = true)))
+        assertEquals("dabc", keys(Traffic.order(was, listOf(flow("d", 500)) + was)))
+        assertEquals(null, Traffic.climber(was, listOf(flow("d", 500)) + was))
+        val stale = Traffic.order(was, listOf(flow("a", 100, 90), flow("b", 90), flow("c", 50)))
+        assertEquals("bca", keys(stale))
+        assertEquals(null, Traffic.climber(was, stale))
+        assertEquals("ab", keys(Traffic.order(emptyList(), listOf(flow("a", 100), flow("b", 90)))))
+    }
+
     @Test fun trafficIsGroupedByAppOrSite() {
         val rows = Traffic.parse(
             """[{"app":"org.telegram.messenger","host":"a.t.me","to":"proxy","bytes":100,"count":1,"ago":70,"live":false},
@@ -219,5 +237,15 @@ class RoutesTest {
         assertEquals(listOf("org.telegram.messenger|", "|x.com", "com.browser|ya.ru"), all.map { "${it.app}|${it.host}" })
         assertEquals(Triple(150L, 3, true), all[0].let { Triple(it.bytes, it.count, it.live) })
         assertEquals(listOf(Piece(Part.App, "org.telegram.messenger"), Piece(Part.Site, "x.com"), Piece(Part.Site, "ya.ru")), all.map { it.piece })
+        val mixed = Traffic.group(
+            Traffic.parse(
+                """[{"app":"a.b","host":"1.x","to":"direct","bytes":900,"count":1,"ago":70,"live":false,"old":true},
+                {"app":"a.b","host":"2.x","to":"proxy","bytes":50,"count":1,"ago":3,"live":true,"old":false},
+                {"app":"a.b","host":"3.x","to":"block","bytes":5,"count":1,"ago":3,"live":true,"old":false},
+                {"app":"c.d","host":"4.x","to":"proxy","bytes":5,"count":1,"ago":90,"live":false,"old":true}]"""
+            ),
+            emptySet()
+        )
+        assertEquals(listOf("a.b proxy [block] false", "c.d proxy [] true"), mixed.map { "${it.app} ${it.to} ${it.also} ${it.old}" })
     }
 }

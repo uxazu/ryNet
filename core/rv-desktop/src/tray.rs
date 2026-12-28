@@ -17,9 +17,9 @@ fn icons(v: &Value) -> Vec<Icon> {
 
 fn state(v: &Value) -> State {
     let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
-    let servers = v["servers"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect();
+    let servers = v["servers"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(|s| (s.into(), s.into()))).collect();
     let on = |k: &str| v[k].as_bool().unwrap_or(false);
-    State { on: on("on"), busy: on("busy"), title: s("title"), server: s("server"), servers, current: s("current") }
+    State { on: on("on"), busy: on("busy"), blocked: on("blocked"), title: s("title"), server: s("server"), servers, current: s("current") }
 }
 
 fn tell(e: Event) {
@@ -37,6 +37,7 @@ pub fn run() {
     let words = Words {
         connect: t("Подключить", "Connect"),
         disconnect: t("Отключить", "Disconnect"),
+        unblock: t("Снять блокировку", "Unblock traffic"),
         servers: t("Серверы", "Servers"),
         open: t("Открыть anet", "Open anet"),
         quit: t("Выход", "Quit"),

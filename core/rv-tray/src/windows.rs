@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering::SeqCst};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NOTIFYICON_VERSION_4,
-    NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
+    Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -76,7 +76,7 @@ impl Own<'_> {
         nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
         nid.uCallbackMessage = WM_TRAY;
         nid.hIcon = unsafe { hicon(if s.on { &self.icons.on } else { &self.icons.off }) };
-        let tip = if s.server.is_empty() { format!("ryNet — {}", s.title) } else { format!("ryNet — {}\n{}", s.title, s.server) };
+        let tip = if s.server.is_empty() { format!("anet — {}", s.title) } else { format!("anet — {}\n{}", s.title, s.server) };
         let tip = wide(&tip);
         let n = tip.len().min(nid.szTip.len() - 1);
         nid.szTip[..n].copy_from_slice(&tip[..n]);
@@ -105,8 +105,8 @@ impl Own<'_> {
             add(m, MF_STRING, TOGGLE, &wide(self.shared.toggle(&s)));
             if !s.servers.is_empty() {
                 let sub = CreatePopupMenu();
-                for (i, name) in s.servers.iter().enumerate().take(200) {
-                    add(sub, MF_STRING | if *name == s.current { MF_CHECKED } else { 0 }, SERVER + i, &amp(name));
+                for (i, (key, name)) in s.servers.iter().enumerate().take(200) {
+                    add(sub, MF_STRING | if *key == s.current { MF_CHECKED } else { 0 }, SERVER + i, &amp(name));
                 }
                 add(m, MF_POPUP, sub as usize, &wide(&words.servers));
             }
@@ -123,7 +123,7 @@ impl Own<'_> {
                 OPEN => Event::Open,
                 QUIT => Event::Quit,
                 SERVER.. => match s.servers.get(cmd - SERVER) {
-                    Some(name) => Event::Server(name.clone()),
+                    Some((key, _)) => Event::Server(key.clone()),
                     None => return,
                 },
                 _ => return,

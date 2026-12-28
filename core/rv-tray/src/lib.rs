@@ -27,6 +27,7 @@ pub struct Icons {
 pub struct Words {
     pub connect: String,
     pub disconnect: String,
+    pub unblock: String,
     pub servers: String,
     pub open: String,
     pub quit: String,
@@ -36,9 +37,10 @@ pub struct Words {
 pub struct State {
     pub on: bool,
     pub busy: bool,
+    pub blocked: bool,
     pub title: String,
     pub server: String,
-    pub servers: Vec<String>,
+    pub servers: Vec<(String, String)>,
     pub current: String,
 }
 
@@ -69,7 +71,13 @@ impl Shared {
     }
 
     fn toggle(&self, s: &State) -> &str {
-        if s.on || s.busy { &self.words.disconnect } else { &self.words.connect }
+        if s.blocked {
+            &self.words.unblock
+        } else if s.on || s.busy {
+            &self.words.disconnect
+        } else {
+            &self.words.connect
+        }
     }
 }
 

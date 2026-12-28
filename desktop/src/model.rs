@@ -15,6 +15,7 @@ pub const HEALTH_STEPS: [i64; 10] = [3, 5, 10, 15, 30, 60, 120, 300, 600, 3600];
 pub const FRAGMENTS: [(&str, &str, &str, &str); 3] =
     [("Лёгкая", "Light", "100-200", "10-20"), ("Средняя", "Medium", "30-60", "10-30"), ("Сильная", "Strong", "5-20", "20-50")];
 
+pub const HOME_BGS: [&str; 3] = ["dots", "smooth", "plain"];
 const BEST: usize = 5;
 
 pub fn valid_range(v: &str, max: i64) -> bool {
@@ -38,6 +39,49 @@ fn lists_of(v: Option<&Value>) -> Lists {
     let Some(o) = v.and_then(Value::as_object) else { return Lists::new() };
     o.iter().map(|(k, v)| (k.clone(), strings(Some(v)))).filter(|(_, l)| !l.is_empty()).collect()
 }
+
+fn texts_of(v: Option<&Value>) -> BTreeMap<String, String> {
+    let Some(o) = v.and_then(Value::as_object) else { return BTreeMap::new() };
+    o.iter().filter_map(|(k, v)| v.as_str().filter(|v| !v.is_empty()).map(|v| (k.clone(), v.to_string()))).collect()
+}
+
+const REPORTED: [&str; 35] = [
+    "connMode",
+    "systemProxy",
+    "autoSelect",
+    "autoFeature",
+    "autoInterval",
+    "autoMargin",
+    "autoSpeed",
+    "autoSaveData",
+    "autoWhitelist",
+    "autoTransports",
+    "autoPins",
+    "reserveOnlyOnWhitelists",
+    "healthCheck",
+    "healthSec",
+    "autoSwitch",
+    "fakeDns",
+    "ipv4Only",
+    "serverDns",
+    "pingMode",
+    "pingOnStart",
+    "pingParallel",
+    "pingTimeout",
+    "mtu",
+    "fragment",
+    "chain",
+    "killSwitch",
+    "autostart",
+    "autoUpdate",
+    "subRenew",
+    "subClient",
+    "style",
+    "uiScale",
+    "homeBg",
+    "wifiPause",
+    "lockOff",
+];
 
 macro_rules! settings {
     (@ty key) => { String };
@@ -63,6 +107,7 @@ macro_rules! settings {
             pub per_server_dns: BTreeMap<String, BTreeMap<String, String>>,
             pub last_servers: BTreeMap<String, String>,
             pub routing_for: BTreeMap<String, String>,
+            pub sub_plugins: BTreeMap<String, String>,
             pub routes: Vec<Route>,
             pub geo_sources: Vec<Source>,
             pub services: Vec<Service>,
@@ -77,6 +122,7 @@ macro_rules! settings {
                     per_server_dns: BTreeMap::new(),
                     last_servers: BTreeMap::new(),
                     routing_for: BTreeMap::new(),
+                    sub_plugins: BTreeMap::new(),
                     routes: Vec::new(),
                     geo_sources: Vec::new(),
                     services: services::defaults(),
@@ -121,11 +167,15 @@ settings! {
     pins: lists "pins" = Lists::new();
     hwid: str "hwid" = String::new();
     auto_update: flag "autoUpdate" = true;
+    sub_renew: flag "subRenew" = false;
     send_hwid: flag "sendHwid" = true;
     refresh_notices: flag "refreshNotices" = false;
     sub_client: key "subClient" = "rynet".to_string(), ["rynet", "happ", "custom"];
     sub_headers: str "subHeaders" = String::new();
     autostart: flag "autostart" = false;
+    wifi_pause: flag "wifiPause" = false;
+    lock_off: flag "lockOff" = false;
+    style: key "style" = "windows".to_string(), ["windows", "rynet"];
     theme: key "theme" = "system".to_string(), ["system", "light", "dark", "amoled"];
     font: key "font" = "roboto".to_string(), ["roboto", "system"];
     wallpaper_colors: flag "systemColors" = false;
@@ -142,6 +192,8 @@ settings! {
     dismissed_notices: list "dismissedNotices" = Vec::new();
     auto_skip_subs: list "autoSkipSubs" = Vec::new();
     auto_skip: lists "autoSkip" = Lists::new();
+    auto_skip_countries: list "autoSkipCountries" = Vec::new();
+    auto_skip_names: str "autoSkipNames" = String::new();
     auto_wl_subs: list "autoWlSubs" = Vec::new();
     auto_wl: lists "autoWl" = Lists::new();
     auto_pins: flag "autoPins" = true;
@@ -158,9 +210,6 @@ settings! {
     send_logs: flag "sendLogs" = false;
     update_check: flag "updateCheck" = true;
     kill_switch: flag "killSwitch" = false;
-    processes: str "processes" = String::new();
-    processes_mode: key "processesMode" = "exclude".to_string(), ["exclude", "include"];
-    direct_ports: str "directPorts" = String::new();
     notifications: flag "notifications" = true;
     mtu: int "mtu" = 0;
     fragment: flag "fragment" = false;
@@ -169,11 +218,12 @@ settings! {
     chain: flag "chain" = false;
     chain_sub: str "chainSub" = String::new();
     chain_profile: str "chainProfile" = String::new();
-    conn_mode: key "connMode" = "tun".to_string(), ["tun", "proxy"];
+    conn_mode: key "connMode" = if cfg!(target_os = "macos") { "proxy" } else { "tun" }.to_string(), ["tun", "proxy"];
     port: int "port" = 10808;
     system_proxy: flag "systemProxy" = true;
+    home_bg: key "homeBg" = "dots".to_string(), HOME_BGS;
     ui_scale: int "uiScale" = 0;
-    section_radius: int "sectionRadius" = 16;
+    section_radius: int "cardRadius" = 20;
     section_divider: key "sectionDivider" = "gap".to_string(), ["gap", "none"];
 }
 
@@ -183,6 +233,7 @@ impl Settings {
         o.insert("perServerDns".into(), json!(self.per_server_dns));
         o.insert("lastServers".into(), json!(self.last_servers));
         o.insert("routingFor".into(), json!(self.routing_for));
+        o.insert("subPlugins".into(), json!(self.sub_plugins));
         o.insert("sets".into(), rules::routes_json(&self.routes));
         o.insert("geoSources".into(), geo::json_of(&self.geo_sources));
         o.insert("services".into(), services::to_json(&self.services));
@@ -191,6 +242,13 @@ impl Settings {
                 o.insert(k.into(), json!(v));
             }
         }
+        o
+    }
+
+    pub fn reported(&self) -> Obj {
+        let mut o = self.plain_json();
+        o.retain(|k, _| REPORTED.contains(&k.as_str()));
+        o.insert("ownDns".into(), json!(!self.dns_servers.trim().is_empty()));
         o
     }
 
@@ -207,6 +265,13 @@ impl Settings {
         s.routes = rules::routes_from(o, text);
         let own = o.get("routingFor").and_then(Value::as_object).into_iter().flatten();
         s.routing_for = own.filter_map(|(k, v)| Some((k.clone(), v.as_str().filter(|v| rules::MODES.contains(v))?.to_string()))).collect();
+        let lists = rules::old_lists(o);
+        if lists.iter().any(|r| r.what[0].part == rules::Part::App && r.action == "proxy") {
+            s.routing = "direct".into();
+            s.routing_for.clear();
+        }
+        s.routes.retain(|r| lists.iter().all(|x| x.id != r.id));
+        s.routes.splice(0..0, lists);
         if let Some(dns) = o.get("perServerDns").and_then(Value::as_object) {
             for (k, v) in dns {
                 let m: BTreeMap<_, _> = v
@@ -220,10 +285,8 @@ impl Settings {
                 }
             }
         }
-        if let Some(last) = o.get("lastServers").and_then(Value::as_object) {
-            s.last_servers =
-                last.iter().filter_map(|(k, v)| v.as_str().filter(|v| !v.is_empty()).map(|v| (k.clone(), v.to_string()))).collect();
-        }
+        s.last_servers = texts_of(o.get("lastServers"));
+        s.sub_plugins = texts_of(o.get("subPlugins"));
         s.geo_sources = geo::sources(o.get("geoSources"));
         s.services = services::from_json(o.get("services"));
         s.seed_color = if re!("^#[0-9a-fA-F]{6}$").is_match(&s.seed_color) { s.seed_color.to_lowercase() } else { String::new() };
@@ -238,7 +301,10 @@ impl Settings {
         if !o.contains_key("fragmentInterval") {
             s.fragment_interval = d.fragment_interval;
         }
-        s.ui_scale = if s.ui_scale == 100 || s.ui_scale < 50 { 0 } else { s.ui_scale.min(200) };
+        s.ui_scale = if s.ui_scale < 50 { 0 } else { s.ui_scale.min(200) };
+        if !o.contains_key("cardRadius") {
+            s.section_radius = Some(int_of(o, "sectionRadius", 16)).filter(|n| *n != 16).unwrap_or(d.section_radius);
+        }
         s.section_radius = s.section_radius.clamp(0, 32);
         s.sub = text_of(o, "sub");
         s.profile = text_of(o, "profile");
@@ -249,6 +315,27 @@ impl Settings {
         let mut o = self.to_json();
         o.insert(key.to_string(), value);
         Settings::from(&o)
+    }
+
+    pub fn reset(&self) -> Settings {
+        let s = self.clone();
+        Settings {
+            routing: s.routing,
+            routing_for: s.routing_for,
+            sub_plugins: s.sub_plugins,
+            routes: s.routes,
+            geo_sources: s.geo_sources,
+            pins: s.pins,
+            per_server_dns: s.per_server_dns,
+            last_servers: s.last_servers,
+            split_subs: s.split_subs,
+            dedupe_subs: s.dedupe_subs,
+            dismissed_notices: s.dismissed_notices,
+            hwid: s.hwid,
+            sub: s.sub,
+            profile: s.profile,
+            ..Settings::default()
+        }
     }
 
     pub fn mode(&self, sub: &str) -> &str {
@@ -269,6 +356,7 @@ impl Settings {
 
     pub fn forget_sub(&mut self, id: &str) {
         self.routing_for.remove(id);
+        self.sub_plugins.remove(id);
         for r in self.routes.iter_mut().filter(|r| r.scope.iter().any(|s| s.0 == id)) {
             r.scope.retain(|s| s.0 != id);
             r.enabled &= !r.scope.is_empty();
@@ -353,6 +441,17 @@ impl Settings {
         self.auto_wl_subs.iter().any(|s| s == sub) || self.auto_wl.get(sub).is_some_and(|l| l.iter().any(|r| r == remarks))
     }
 
+    pub fn auto_skips(&self, s: &Server) -> bool {
+        let country = crate::fmt::country_of(&s.flag);
+        let name = s.remarks.to_lowercase();
+        self.auto_skip_countries.iter().any(|c| c.eq_ignore_ascii_case(&country))
+            || self.auto_skip_names.split([',', ';', '\n']).map(|w| w.trim().to_lowercase()).any(|w| !w.is_empty() && name.contains(&w))
+    }
+
+    pub fn last_in_list(&self, sub: &str, s: &Server) -> bool {
+        s.group == WHITELIST_GROUP || self.is_auto_wl(sub, &s.remarks)
+    }
+
     pub fn fragment_preset(&self) -> Option<usize> {
         FRAGMENTS.iter().position(|p| p.2 == self.fragment_length && p.3 == self.fragment_interval)
     }
@@ -376,6 +475,12 @@ pub struct Sub {
     pub web_page: Option<String>,
 }
 
+pub const PLUGIN: &str = "plugin://";
+
+pub fn plugin_of(url: &str) -> Option<&str> {
+    url.strip_prefix(PLUGIN).filter(|id| !id.is_empty())
+}
+
 impl Sub {
     pub fn host(&self) -> String {
         before(after(&self.url, "://"), "/").to_string()
@@ -387,6 +492,10 @@ impl Sub {
 
     pub fn is_local(&self) -> bool {
         self.url == local::URL
+    }
+
+    pub fn plugin(&self) -> Option<&str> {
+        plugin_of(&self.url)
     }
 
     pub fn to_json(&self) -> Obj {
@@ -458,6 +567,8 @@ pub struct Server {
     pub members: Vec<Server>,
 }
 
+const WHITELIST_GROUP: usize = 4;
+
 pub fn split_flag(s: &str) -> (String, String) {
     let t = s.trim();
     let ri = |c: Option<char>| c.is_some_and(|c| ('\u{1F1E6}'..='\u{1F1FF}').contains(&c));
@@ -472,7 +583,7 @@ impl Server {
     pub fn from(o: &Obj) -> Server {
         let remarks = str_of(o, "remarks");
         let (flag, full) = split_flag(&remarks);
-        let groups = [("Автовыбор", 0), ("Для игр", 3), ("Белые списки", 4), ("Каскад", 5), ("Резерв", 2)];
+        let groups = [("Автовыбор", 0), ("Для игр", 3), ("Белые списки", WHITELIST_GROUP), ("Каскад", 5), ("Резерв", 2)];
         let group = groups.iter().find(|(w, _)| remarks.contains(w)).map_or(1, |(_, g)| *g);
         let mut name = re!(r"\s*\[(Резерв|Для игр|Каскад)\]").replace_all(&full, "").trim().to_string();
         if name.is_empty() {
@@ -594,15 +705,17 @@ pub fn compare_names(a: &str, b: &str) -> Ordering {
     key(a).cmp(&key(b))
 }
 
-pub fn sort_servers(items: &mut [Server], sort: &str, pings: &HashMap<String, Ping>) {
+pub fn sort_servers(items: &mut [Server], sort: &str, pings: &HashMap<String, Ping>, last: impl Fn(&Server) -> bool) {
     let ping = |p: &Server| match pings.get(&p.remarks) {
         Some(p) => p.ms.unwrap_or(i64::MAX),
         None => i64::MAX - 1,
     };
-    let lead = |p: &Server| p.members.is_empty();
     match sort {
-        "ping" => items.sort_by_key(|p| (lead(p), ping(p))),
-        "name" => items.sort_by(|a, b| lead(a).cmp(&lead(b)).then_with(|| compare_names(&a.name, &b.name))),
+        "ping" => items.sort_by_key(|p| (last(p), ping(p))),
+        "name" => {
+            let lead = |p: &Server| (p.members.is_empty(), last(p));
+            items.sort_by(|a, b| lead(a).cmp(&lead(b)).then_with(|| compare_names(&a.name, &b.name)));
+        }
         _ => {}
     }
 }
@@ -680,6 +793,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn old_card_corners_move_to_the_new_default() {
+        let at = |v: Value| Settings::from(v.as_object().unwrap()).section_radius;
+        assert_eq!(at(json!({})), 20);
+        assert_eq!(at(json!({"sectionRadius": 16})), 20);
+        assert_eq!(at(json!({"sectionRadius": 8})), 8);
+        assert_eq!(at(json!({"sectionRadius": 8, "cardRadius": 16})), 16);
+    }
+
+    #[test]
+    fn report_has_settings_without_personal_ones() {
+        let s = Settings {
+            auto_select: true,
+            dns_servers: "https://dns.example/secret".into(),
+            server_dns_custom: "10.9.8.7".into(),
+            hwid: "my-hwid".into(),
+            sub: Some("sub-id".into()),
+            ..Default::default()
+        };
+        let got = s.reported();
+        assert_eq!((got["autoSelect"].clone(), got["ownDns"].clone(), got["connMode"].clone()), (json!(true), json!(true), json!("tun")));
+        assert_eq!(got.len(), REPORTED.len() + 1);
+        let text = json!(got).to_string();
+        assert!(["secret", "10.9.8.7", "my-hwid", "sub-id"].iter().all(|hidden| !text.contains(hidden)), "{text}");
+    }
+
+    #[test]
     fn best_takes_the_fastest_usable() {
         let one = |n: &str, supported: bool| Server { remarks: n.into(), supported, ..Default::default() };
         let list = [one("a", true), one("b", true), one("off", false), one("c", true), one("d", true), one("e", true), one("f", true)];
@@ -687,5 +826,20 @@ mod tests {
         let pings: HashMap<String, Ping> = [("off", 1), ("d", 20), ("b", 90), ("c", -1)].map(|(n, ms)| (n.to_string(), ping(ms))).into();
         assert_eq!(best(&list, &pings), ["d", "b", "a", "c", "e"]);
         assert!(best(&[], &pings).is_empty());
+    }
+
+    #[test]
+    fn balancers_sort_by_ping_with_the_rest() {
+        let one = |n: &str| Server { remarks: n.into(), name: n.into(), supported: true, ..Default::default() };
+        let auto = Server { members: vec![one("m")], ..one("auto") };
+        let pings: HashMap<String, Ping> =
+            [("slow", 90), ("fast", 40), ("auto", 60)].map(|(n, ms)| (n.to_string(), Ping { ms: Some(ms), ..Default::default() })).into();
+        let order = |sort: &str| {
+            let mut list = vec![one("slow"), auto.clone(), one("fast"), one("none")];
+            sort_servers(&mut list, sort, &pings, |p| p.name == "slow");
+            list.into_iter().map(|p| p.name).collect::<Vec<_>>()
+        };
+        assert_eq!(order("ping"), ["fast", "auto", "none", "slow"]);
+        assert_eq!(order("name"), ["auto", "fast", "none", "slow"]);
     }
 }

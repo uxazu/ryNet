@@ -92,17 +92,14 @@ impl Item<'_> {
     fn menu(&self) -> Entry {
         let (s, words) = (&self.seen, &self.shared.words);
         let line = |id| entry(id, vec![("type", V::str("separator"))]);
-        let mut sub = vec![
-            entry(1, vec![label(&s.head()), ("enabled", V::Bool(false))]),
-            line(2),
-            entry(TOGGLE, vec![label(self.shared.toggle(s))]),
-        ];
+        let mut sub =
+            vec![entry(1, vec![label(&s.head()), ("enabled", V::Bool(false))]), line(2), entry(TOGGLE, vec![label(self.shared.toggle(s))])];
         if !s.servers.is_empty() {
             let mut servers = entry(SERVERS, vec![label(&words.servers), ("children-display", V::str("submenu"))]);
             servers.sub = (SERVER..)
                 .zip(&s.servers)
-                .map(|(id, name)| {
-                    let on = ("toggle-state", V::I32((*name == s.current) as i32));
+                .map(|(id, (key, name))| {
+                    let on = ("toggle-state", V::I32((*key == s.current) as i32));
                     entry(id, vec![label(name), ("toggle-type", V::str("checkmark")), on])
                 })
                 .collect();
@@ -118,7 +115,7 @@ impl Item<'_> {
             OPEN => Event::Open,
             QUIT => Event::Quit,
             _ => match self.seen.servers.get((id - SERVER) as usize) {
-                Some(name) => Event::Server(name.clone()),
+                Some((key, _)) => Event::Server(key.clone()),
                 None => return,
             },
         };

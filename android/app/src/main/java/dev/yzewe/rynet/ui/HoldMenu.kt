@@ -5,6 +5,7 @@ package dev.yzewe.rynet.ui
 import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
@@ -36,7 +37,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
@@ -45,6 +51,9 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.toSize
 import kotlinx.coroutines.launch
 
@@ -139,6 +148,21 @@ internal fun Modifier.holdMenu(
                 pick.run[at]?.invoke()
             }
         }
+    }.then(if (onTap == null) Modifier else Modifier.pressable(interaction, { tap?.invoke() }) { long(Offset.Zero) })
+}
+
+private fun Modifier.pressable(interaction: MutableInteractionSource?, onTap: () -> Unit, onLong: () -> Unit): Modifier = onKeyEvent { e ->
+    if (e.key != Key.Enter && e.key != Key.NumPadEnter && e.key != Key.DirectionCenter && e.key != Key.Spacebar) return@onKeyEvent false
+    if (e.type == KeyEventType.KeyUp) onTap()
+    true
+}.focusable(interactionSource = interaction).semantics(mergeDescendants = true) {
+    onClick {
+        onTap()
+        true
+    }
+    onLongClick {
+        onLong()
+        true
     }
 }
 

@@ -1,8 +1,11 @@
 package dev.yzewe.rynet.ui
 
+import android.content.Context
 import android.content.res.Resources
 import dev.yzewe.rynet.Lang
 import dev.yzewe.rynet.R
+import java.io.FileNotFoundException
+import java.io.IOException
 import java.text.DateFormat
 import java.util.Date
 
@@ -26,6 +29,7 @@ fun bytes(res: Resources, b: Long): String {
         b >= 1L shl 40 -> res.getString(R.string.format_tb, num(b / (1L shl 40).toDouble()))
         b >= 1L shl 30 -> res.getString(R.string.format_gb, num(b / (1L shl 30).toDouble()))
         b >= 1L shl 20 -> res.getString(R.string.format_mb, num(b / (1L shl 20).toDouble()))
+        b in 1..1023 -> res.getString(R.string.format_kb_small)
         else -> res.getString(R.string.format_kb, "${b / 1024}")
     }
 }
@@ -41,4 +45,11 @@ fun uptime(res: Resources, ms: Long): String {
         h > 0 -> "%d:%02d:%02d".format(RU, h, m, sec)
         else -> "%d:%02d".format(RU, m, sec)
     }
+}
+
+internal fun Throwable.reason(ctx: Context, io: Int = R.string.error_network): String = when {
+    this is SecurityException || this is FileNotFoundException -> ctx.getString(R.string.error_file)
+    this !is IOException -> message ?: javaClass.simpleName
+    message.orEmpty().contains("ENOSPC") -> ctx.getString(R.string.error_space)
+    else -> ctx.getString(io)
 }

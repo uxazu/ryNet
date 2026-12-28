@@ -11,11 +11,17 @@ impl Engine {
         (out, t)
     }
 
-    fn resolve(&self, ctx: &RouteCtx<'_>, mut trace: Option<&mut Trace>) -> Out {
-        self.resolve_with_ips(ctx, &[], trace.take())
+    pub(super) fn route_kept(&self, ctx: &RouteCtx<'_>, held: Option<&(Out, Trace)>) -> (Out, Trace) {
+        let mut t = Trace::default();
+        let out = self.resolve_with_ips(ctx, &[], held, Some(&mut t));
+        (out, t)
     }
 
-    fn resolve_with_ips(&self, ctx: &RouteCtx<'_>, ips: &[IpAddr], mut trace: Option<&mut Trace>) -> Out {
+    fn resolve(&self, ctx: &RouteCtx<'_>, mut trace: Option<&mut Trace>) -> Out {
+        self.resolve_with_ips(ctx, &[], None, trace.take())
+    }
+
+    fn resolve_with_ips(&self, ctx: &RouteCtx<'_>, ips: &[IpAddr], held: Option<&(Out, Trace)>, mut trace: Option<&mut Trace>) -> Out {
         if self.ipv4_only && ctx.ip.is_some_and(|ip| ip.is_ipv6()) {
             return Out::Block;
         }
@@ -31,23 +37,27 @@ impl Engine {
                 t.last = last.map(str::to_string);
             }
         };
+        let choice = |t: &str, ctx: &RouteCtx<'_>| match held {
+            Some((out, Trace { balancer: Some(b), last: Some(tag), .. })) if b == t && !self.dead(tag) => Some((tag.clone(), out.clone())),
+            _ => self.balance_choice(t, ctx),
+        };
         let mut ctx = ctx.clone();
         let mut fell = false;
         for _ in 0..4 {
             let tag = match self.router.route_resolved(&ctx, ips) {
                 Decision::Outbound(t) if !self.outs.contains_key(&t) && self.strategies.contains_key(&t) => {
-                    if let Some((tag, out)) = self.balance_choice(&t) {
+                    if let Some((tag, out)) = choice(&t, &ctx) {
                         note(&mut trace, format_args!("balancer:{t}"));
                         finish(&mut trace, Some(&t), Some(&tag));
                         return self.chosen(out);
                     }
                     note(&mut trace, format_args!("balancer:{t}"));
                     finish(&mut trace, Some(&t), Some(&self.default_tag));
-                    return self.chosen(self.default.clone());
+                    return if crate::tune::pinned(&t) { Out::Block } else { self.chosen(self.default.clone()) };
                 }
                 Decision::Outbound(t) => t,
                 Decision::Balancer(t) => {
-                    if let Some((tag, out)) = self.balance_choice(&t) {
+                    if let Some((tag, out)) = choice(&t, &ctx) {
                         note(&mut trace, format_args!("balancer:{t}"));
                         finish(&mut trace, Some(&t), Some(&tag));
                         return self.chosen(out);
@@ -81,7 +91,7 @@ impl Engine {
             return match self.outs.get(&tag) {
                 Some(out) if fell => self.chosen(out.clone()),
                 Some(out) => out.clone(),
-                None if self.known.contains(&tag) => self.chosen(self.default.clone()),
+                None if self.known.contains(&tag) && !crate::tune::pinned(&tag) => self.chosen(self.default.clone()),
                 None => Out::Block,
             };
         }
@@ -91,8 +101,12 @@ impl Engine {
     }
 
     /// An outbound no rule has asked for by name.
-    fn chosen(&self, out: Out) -> Out {
+    pub(super) fn chosen(&self, out: Out) -> Out {
         if self.no_direct_fallback && matches!(out, Out::Direct) { Out::Block } else { out }
+    }
+
+    pub(super) fn counted(&self, app: &str, host: &str, to: &str) -> crate::traffic::Bytes {
+        if self.own_hosts.iter().any(|h| h.eq_ignore_ascii_case(host)) { Default::default() } else { crate::traffic::open(app, host, to) }
     }
 
     pub fn direct_nets(&self) -> &[(IpAddr, u8)] {
@@ -111,14 +125,7 @@ impl Engine {
     }
 
     pub(super) fn process(&self, tcp: bool, src: Option<SocketAddr>, dst: SocketAddr) -> Option<String> {
-        self.process_when(quiet(), tcp, src, dst)
-    }
-
-    pub(super) fn process_when(&self, quiet: bool, tcp: bool, src: Option<SocketAddr>, dst: SocketAddr) -> Option<String> {
         let (owner, src) = (self.owner.as_ref()?, src?);
-        if !self.owner_routes && (quiet || !self.log_apps && !crate::traffic::watched()) {
-            return None;
-        }
         let found = owner(tcp, src, dst);
         let forwarded = self.forwarded.borrow_mut().remove(&(tcp, src));
         found.filter(|app| !forwarded || app != OUTSIDE_APP)
@@ -136,13 +143,17 @@ impl Engine {
     }
 
     pub(super) async fn route_async(&self, ctx: &RouteCtx<'_>) -> (Out, Trace) {
+        self.route_held(ctx, None).await
+    }
+
+    pub(super) async fn route_held(&self, ctx: &RouteCtx<'_>, held: Option<&(Out, Trace)>) -> (Out, Trace) {
         let ips = if self.router.needs_ip_lookup(ctx) {
             self.resolve_addresses(ctx.domain.unwrap()).await.unwrap_or_default()
         } else {
             Vec::new()
         };
         let mut trace = Trace::default();
-        let out = self.resolve_with_ips(ctx, &ips, Some(&mut trace));
+        let out = self.resolve_with_ips(ctx, &ips, held, Some(&mut trace));
         (out, trace)
     }
 }

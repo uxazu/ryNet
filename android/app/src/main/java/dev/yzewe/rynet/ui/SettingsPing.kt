@@ -7,10 +7,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import dev.yzewe.rynet.R
@@ -60,9 +57,11 @@ internal fun HealthGroup(settings: Settings, onChange: (Settings) -> Unit) {
                     2 -> res.getString(R.string.settings_health_notify_only)
                     else -> res.getString(R.string.settings_health_reconnect)
                 }
-            }
+            },
+            { if (settings.autoSelect) res.getString(R.string.settings_health_auto) else "" },
+            enabled = !settings.autoSelect
         ) { onChange(settings.copy(autoSwitch = it == 1, healthIdle = it == 2)) }
-        if (!settings.healthIdle) {
+        if (!settings.healthIdle || settings.autoSelect) {
             Group(
                 listOf(
                     Item(
@@ -83,20 +82,19 @@ private val TIMEOUTS = listOf(2, 3, 4, 5, 6, 8, 10, 12)
 
 @Composable
 internal fun PingGroup(settings: Settings, onChange: (Settings) -> Unit) {
-    val ctx = LocalContext.current
     val res = LocalResources.current
-    var urlDialog by remember { mutableStateOf(false) }
-    var ipDialog by remember { mutableStateOf(false) }
-    if (ipDialog) {
-        IpUrlDialog(settings.ipUrl, onDismiss = { ipDialog = false }) {
+    var url by rememberKept("pingUrl")
+    var ip by rememberKept("ipUrl")
+    ip?.let { text ->
+        IpUrlDialog(text, { ip = it }, onDismiss = { ip = null }) {
             onChange(settings.copy(ipUrl = it))
-            ipDialog = false
+            ip = null
         }
     }
-    if (urlDialog) {
-        PingUrlDialog(settings.pingUrl, onDismiss = { urlDialog = false }) {
+    url?.let { text ->
+        PingUrlDialog(text, { url = it }, onDismiss = { url = null }) {
             onChange(settings.copy(pingUrl = it))
-            urlDialog = false
+            url = null
         }
     }
     Group(
@@ -111,17 +109,7 @@ internal fun PingGroup(settings: Settings, onChange: (Settings) -> Unit) {
                 Glyph.Ping,
                 stringResource(R.string.settings_ping_url),
                 settings.pingUrl.ifBlank { stringResource(R.string.settings_ping_url_default) }
-            ) { urlDialog = true },
-            Item(
-                Glyph.IpCheck,
-                stringResource(R.string.settings_ping_ip_url),
-                settings.ipUrl.ifBlank { stringResource(R.string.settings_ping_ip_url_default) }
-            ) { ipDialog = true },
-            Item(
-                Glyph.Apps,
-                stringResource(R.string.servers_services),
-                settings.services.let { s -> s.take(3).joinToString { it.title } + if (s.size > 3) " +${s.size - 3}" else "" }.ifEmpty { stringResource(R.string.services_none) }
-            ) { ctx.startActivity(SettingsActivity.services(ctx)) }
+            ) { url = settings.pingUrl }
         ),
         top = {
             DropdownRow(
@@ -129,10 +117,25 @@ internal fun PingGroup(settings: Settings, onChange: (Settings) -> Unit) {
                 stringResource(R.string.settings_ping_method),
                 PingMode.entries,
                 settings.pingMode,
-                { res.getString(it.title) },
-                { res.getString(it.summary) }
+                { res.getString(it.title) }
             ) { onChange(settings.copy(pingMode = it)) }
         }
+    )
+    Header(stringResource(R.string.settings_ping_country))
+    Group(
+        listOf(
+            Item(
+                Glyph.Flag,
+                stringResource(R.string.settings_servers_exit_flag),
+                stringResource(R.string.settings_servers_exit_flag_summary),
+                settings.exitFlags
+            ) { onChange(settings.copy(exitFlags = !settings.exitFlags)) },
+            Item(
+                Glyph.IpCheck,
+                stringResource(R.string.settings_ping_ip_url),
+                settings.ipUrl.ifBlank { stringResource(R.string.settings_ping_ip_url_default) }
+            ) { ip = settings.ipUrl }
+        )
     )
     StepBlock(
         stringResource(R.string.settings_ping_parallel),

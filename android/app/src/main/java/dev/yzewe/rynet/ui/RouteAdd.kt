@@ -2,14 +2,18 @@
 
 package dev.yzewe.rynet.ui
 
+import dev.yzewe.rynet.data.RuleAction
+import dev.yzewe.rynet.data.RoutingMode
 import android.content.res.Resources
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +44,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
@@ -48,6 +55,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import dev.yzewe.rynet.R
 import dev.yzewe.rynet.data.Part
 import dev.yzewe.rynet.data.Piece
@@ -64,7 +72,7 @@ private class Found(val key: String, val title: Int, val looks: List<Pair<Named,
 private const val APPS_MAX = 40
 private const val CATEGORIES_MAX = 20
 
-private fun ReadyService.with(apps: List<App>): List<Piece> = pieces + apps.filter { it.label.equals(title, true) }.map { Piece(Part.App, it.pkg) }
+private fun ReadyService.with(apps: List<App>): List<Piece> = pieces + apps.filter { a -> names.any { a.label.equals(it, true) } }.map { Piece(Part.App, it.pkg) }
 
 private fun Resources.find(query: String, apps: List<App>, categories: List<Pair<String, Int>>, labels: Map<String, String>): List<Found> {
     val q = query.trim()
@@ -73,7 +81,7 @@ private fun Resources.find(query: String, apps: List<App>, categories: List<Pair
     fun row(p: Piece, note: String? = null) = look(p, labels) to note
     val many = Routes.split(q).takeIf { it.size > 1 }?.map(Routes::guess)?.takeIf { null !in it }
     fun <T> List<T>.best(name: (T) -> String): List<T> = sortedBy { n -> name(n).lowercase().let { if (it == low) 0 else if (it.startsWith(low)) 1 else 2 } }
-    val services = ReadyService.entries.filter { it.title.contains(q, true) || low in it.key || low in it.category || it.host.contains(low) }
+    val services = ReadyService.entries.filter { it.names.any { n -> n.contains(q, true) } || low in it.key || low in it.category || it.host.contains(low) }
     val site = Routes.domain(q)?.takeIf { '.' in it.trim('.') && Routes.net(q) == null }
     val word = Routes.word(q)?.takeIf { site == null && Routes.net(q) == null && Routes.port(q) == null }
     val countries = if (low.length < 2) emptyList() else Locale.getISOCountries().filter { it.equals(low, true) || low.length > 2 && country(it).contains(low, true) }.map { Piece(Part.Net, Routes.GEOIP + it.lowercase()) }
@@ -91,7 +99,7 @@ private fun Resources.find(query: String, apps: List<App>, categories: List<Pair
         Found(
             "categories",
             R.string.rules_categories,
-            (listOfNotNull(exact?.let { it to 0 }) + if (name.length < 2) emptyList() else categories.filter { name in it.first }.best { it.first.removePrefix("category-") })
+            (listOfNotNull(exact?.let { it to 0 }) + if (name.length < 2) emptyList() else categories.filter { name in it.first || CATEGORIES[it.first]?.let(::getString)?.contains(low, true) == true }.best { it.first.removePrefix("category-") })
                 .distinctBy { it.first }.take(CATEGORIES_MAX).map { (n, count) -> row(Piece(Part.Category, n), if (count > 0) getQuantityString(R.plurals.rules_sites_n, count, count) else null) }
                 .filter { (l, _) -> l.service == null }
         )
@@ -139,8 +147,19 @@ private fun PickLine(look: Named, note: String?, index: Int, count: Int, picked:
 internal fun Tick(on: Boolean) {
     val c = MaterialTheme.colorScheme
     val bg by animateColorAsState(if (on) c.primary else c.secondaryContainer, Springs.effects(), label = "tickBg")
-    val fg by animateColorAsState(if (on) c.onPrimary else c.onSecondaryContainer, Springs.effects(), label = "tickFg")
-    Box(Modifier.size(28.dp).clip(CircleShape).background(bg), contentAlignment = Alignment.Center) { Icon(if (on) Glyph.Check else Glyph.Add, null, tint = fg, modifier = Modifier.size(18.dp)) }
+    val fg = inkOn(bg, c.onSecondaryContainer, c.onPrimary)
+    val turn by animateFloatAsState(if (on) 1f else 0f, Springs.bouncy(), label = "tickTurn")
+    Canvas(Modifier.size(28.dp).clip(CircleShape).background(bg)) {
+        val k = 18.dp.toPx() / 24f
+        val at = { x0: Float, y0: Float, x1: Float, y1: Float -> center + Offset(lerp(x0, x1, turn) - 12f, lerp(y0, y1, turn) - 12f) * k }
+        val mark = Path().apply {
+            at(12f, 5f, 4.35f, 10.93f).let { moveTo(it.x, it.y) }
+            at(12f, 19f, 10.7f, 17.28f).let { lineTo(it.x, it.y) }
+            at(5f, 12f, 9.3f, 17.28f).let { moveTo(it.x, it.y) }
+            at(19f, 12f, 19.9f, 6.68f).let { lineTo(it.x, it.y) }
+        }
+        drawPath(mark, fg, style = Stroke(2f * k))
+    }
 }
 
 private fun What.toggle(pieces: List<Piece>): What = if (pieces in this) this - pieces else this + pieces
@@ -153,7 +172,7 @@ fun RouteAddScreen(settings: Settings, onChange: (Settings) -> Unit, onText: () 
     val labels = remember(apps) { apps.associate { it.pkg to it.label } }
     var query by rememberSaveable { mutableStateOf("") }
     var draft by rememberSaveable(stateSaver = RouteSaver) {
-        mutableStateOf(Route(Routes.newId(), scope = listOfNotNull(scope?.let { dev.yzewe.rynet.data.Selection(it, "") })))
+        mutableStateOf(Route(Routes.newId(), action = if (settings.mode(scope) == RoutingMode.Global) RuleAction.Direct else RuleAction.Proxy, scope = listOfNotNull(scope?.let { dev.yzewe.rynet.data.Selection(it, "") })))
     }
     var where by rememberSaveable { mutableStateOf(false) }
     var link by rememberSaveable { mutableStateOf(false) }
@@ -170,7 +189,7 @@ fun RouteAddScreen(settings: Settings, onChange: (Settings) -> Unit, onText: () 
             onBack()
         }
     }) {
-        item(key = "find") { FindField(query, stringResource(R.string.routes_find_hint)) { query = it } }
+        item(key = "find") { SearchField(query, { query = it }, Modifier.fillMaxWidth(), stringResource(R.string.routes_find_hint), MaterialTheme.colorScheme.card) }
         if (query.isNotBlank()) {
             finder(query, results, draft.what, toggle)
             return@PageScaffold
@@ -180,7 +199,7 @@ fun RouteAddScreen(settings: Settings, onChange: (Settings) -> Unit, onText: () 
             val c = MaterialTheme.colorScheme
             val rows = listOf<Triple<androidx.compose.ui.graphics.vector.ImageVector, Pair<Int, Int>, () -> Unit>>(
                 Triple(Glyph.Link, R.string.routes_own_link to R.string.routes_own_link_text) { link = true },
-                Triple(Glyph.Data, R.string.rules_geo_files to R.string.rules_geo_files_summary, onGeo),
+                Triple(Glyph.Folder, R.string.rules_geo_files to R.string.rules_geo_files_summary, onGeo),
                 Triple(Glyph.Code, R.string.routes_own_text to R.string.routes_own_text_text, onText)
             )
             rows.forEachIndexed { i, (icon, text, go) ->
@@ -238,7 +257,7 @@ fun RoutePickScreen(id: String, except: Boolean, settings: Settings, onChange: (
     }
     BackHandler(query.isNotEmpty()) { query = "" }
     PageScaffold(stringResource(if (except) R.string.routes_except_title else R.string.routes_what_title), onBack = onBack) {
-        item(key = "find") { FindField(query, stringResource(R.string.routes_find_hint)) { query = it } }
+        item(key = "find") { SearchField(query, { query = it }, Modifier.fillMaxWidth(), stringResource(R.string.routes_find_hint), MaterialTheme.colorScheme.card) }
         if (query.isNotBlank()) {
             finder(query, results, picked, toggle)
             return@PageScaffold
@@ -251,7 +270,7 @@ fun RoutePickScreen(id: String, except: Boolean, settings: Settings, onChange: (
             ServiceGrid(list) { s, cell ->
                 val pieces = remember(s, apps) { s.ready!!.with(apps) }
                 val on = pieces in picked
-                ServiceChip(s, cell, container = if (on) c.primary else c.card, content = if (on) c.onPrimary else c.onSurface, dim = false, height = 48.dp, onClick = {
+                ServiceChip(s, cell, container = if (on) c.primary else c.card, chosen = c.onPrimary, dim = false, height = 48.dp, onClick = {
                     view.haptic(if (on) Haptic.ToggleOff else Haptic.ToggleOn)
                     toggle(pieces)
                 }) {}

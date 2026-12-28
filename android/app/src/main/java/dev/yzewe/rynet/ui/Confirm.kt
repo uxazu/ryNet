@@ -21,7 +21,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextDecoration
@@ -32,10 +34,10 @@ import dev.yzewe.rynet.data.Settings
 import dev.yzewe.rynet.data.hostOf
 
 @Composable
-fun DeleteDialog(title: String, text: String, confirmText: String, onConfirm: () -> Unit, onDismiss: () -> Unit, dismissText: String? = null) {
+fun DeleteDialog(title: String, text: String, confirmText: String, onConfirm: () -> Unit, onDismiss: () -> Unit, dismissText: String? = null, icon: ImageVector = Glyph.Delete) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Glyph.Delete, contentDescription = null) },
+        icon = { Icon(icon, contentDescription = null) },
         title = { Text(title) },
         text = { Text(text) },
         confirmButton = {
@@ -46,7 +48,7 @@ fun DeleteDialog(title: String, text: String, confirmText: String, onConfirm: ()
                 Text(confirmText, color = MaterialTheme.colorScheme.error)
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(dismissText ?: stringResource(R.string.servers_cancel)) } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text(dismissText ?: stringResource(R.string.servers_keep)) } }
     )
 }
 
@@ -55,21 +57,22 @@ fun RenameDialog(current: String, onConfirm: (String) -> Unit, onDismiss: () -> 
     var name by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(current) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.servers_name)) },
+        title = { Text(stringResource(R.string.servers_rename_server)) },
         text = {
-            androidx.compose.material3.OutlinedTextField(
+            androidx.compose.material3.TextField(
                 value = name,
                 onValueChange = { name = it },
                 singleLine = true,
-                shape = MaterialTheme.shapes.large,
-                modifier = Modifier.remoteField(MaterialTheme.shapes.large)
+                shape = Segments.Card,
+                colors = fieldColors(),
+                modifier = Modifier.remoteField(Segments.Card)
             )
         },
         confirmButton = {
             TextButton(onClick = {
                 onDismiss()
                 onConfirm(name.trim())
-            }, enabled = name.isNotBlank()) { Text(stringResource(R.string.servers_done)) }
+            }, enabled = name.isNotBlank()) { Text(stringResource(R.string.servers_save)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.servers_cancel)) } }
     )
@@ -82,6 +85,7 @@ fun ServerDnsDialog(name: String, current: String, onConfirm: (String) -> Unit, 
     var choice by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(current) }
     var text by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(if (custom) current else "") }
     val valid = Settings.dnsList(text).let { it.isNotEmpty() && it.all(DNS_ADDRESS::matches) }
+    val wrong = wrongAfterPause(text, valid)
     val options = listOf("" to stringResource(R.string.servers_dns_as_in_settings)) + presets.map { it.second to it.first }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -103,19 +107,21 @@ fun ServerDnsDialog(name: String, current: String, onConfirm: (String) -> Unit, 
                     focus.requestFocus()
                 }
                 val dim by androidx.compose.animation.core.animateFloatAsState(if (custom) 1f else 0.38f, MaterialTheme.motionScheme.defaultEffectsSpec(), label = "dns field")
-                androidx.compose.material3.OutlinedTextField(
+                androidx.compose.material3.TextField(
                     value = text,
                     onValueChange = {
                         text = it
                         custom = true
                     },
                     placeholder = { Text("https://dns.example/dns-query") },
-                    isError = custom && text.isNotBlank() && !valid,
+                    isError = custom && wrong,
+                    supportingText = if (custom && wrong) ({ Text(stringResource(R.string.settings_rule_dns)) }) else null,
                     maxLines = 3,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
-                    shape = MaterialTheme.shapes.large,
+                    shape = Segments.Card,
+                    colors = fieldColors(),
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp).alpha(dim).focusRequester(focus)
-                        .onFocusChanged { if (it.isFocused) custom = true }.remoteField(MaterialTheme.shapes.large)
+                        .onFocusChanged { if (it.isFocused) custom = true }.remoteField(Segments.Card)
                 )
             }
         },
@@ -123,7 +129,7 @@ fun ServerDnsDialog(name: String, current: String, onConfirm: (String) -> Unit, 
             TextButton(onClick = {
                 onDismiss()
                 onConfirm(if (custom) text.trim() else choice)
-            }, enabled = !custom || valid) { Text(stringResource(R.string.servers_done)) }
+            }, enabled = !custom || valid) { Text(stringResource(R.string.servers_save)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.servers_cancel)) } }
     )
@@ -132,9 +138,9 @@ fun ServerDnsDialog(name: String, current: String, onConfirm: (String) -> Unit, 
 @Composable
 private fun DnsChoice(label: String, selected: Boolean, onClick: () -> Unit) {
     androidx.compose.foundation.layout.Row(
-        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)
+        Modifier.bleed(12.dp).fillMaxWidth().clip(Segments.Card)
             .selectable(selected, onClick = onClick, role = androidx.compose.ui.semantics.Role.RadioButton)
-            .padding(vertical = 4.dp),
+            .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
     ) {
         androidx.compose.material3.RadioButton(selected, onClick = null)
@@ -160,9 +166,10 @@ fun SendLogsDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
                     color = MaterialTheme.colorScheme.primary,
                     textDecoration = TextDecoration.Underline,
                     modifier = Modifier
+                        .bleed(8.dp)
                         .clip(MaterialTheme.shapes.small)
                         .clickable(role = Role.Button) { runCatching { uri.openUri(Endpoints.PRIVACY) } }
-                        .padding(vertical = 2.dp)
+                        .padding(horizontal = 8.dp, vertical = 12.dp)
                 )
             }
         },
@@ -187,7 +194,17 @@ fun AddServersDialog(text: String, switches: Boolean, onDismiss: () -> Unit, onC
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Glyph.Link, contentDescription = null) },
-        title = { Text(if ((list?.size ?: 1) == 1) stringResource(R.string.servers_add_server_q) else stringResource(R.string.servers_add_servers_q)) },
+        title = {
+            Text(
+                stringResource(
+                    when (list?.size ?: 1) {
+                        0 -> R.string.servers_add_server_failed
+                        1 -> R.string.servers_add_server_q
+                        else -> R.string.servers_add_servers_q
+                    }
+                )
+            )
+        },
         text = {
             Text(
                 when {
@@ -198,15 +215,15 @@ fun AddServersDialog(text: String, switches: Boolean, onDismiss: () -> Unit, onC
                     else -> (
                         list.take(5) +
                             listOfNotNull(
-                                (list.size - 5).takeIf { it > 0 }?.let { stringResource(R.string.servers_and_more, it) },
-                                stringResource(R.string.servers_vpn_will_switch).takeIf { switches }
+                                (list.size - 5).takeIf { it > 0 }?.let { stringResource(R.string.servers_and_more, pluralStringResource(R.plurals.servers_count, it, it)) },
+                                stringResource(if (list.size > 1) R.string.servers_vpn_will_switch_first else R.string.servers_vpn_will_switch).takeIf { switches }
                             )
                         ).joinToString("\n")
                 }
             )
         },
         confirmButton = { if (!list.isNullOrEmpty()) TextButton(onClick = onConfirm) { Text(stringResource(R.string.servers_add)) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.servers_cancel)) } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(if (list?.isEmpty() == true) R.string.settings_qr_close else R.string.servers_cancel)) } }
     )
 }
 

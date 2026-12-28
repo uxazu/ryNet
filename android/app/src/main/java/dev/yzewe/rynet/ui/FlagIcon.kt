@@ -3,6 +3,8 @@ package dev.yzewe.rynet.ui
 import android.annotation.SuppressLint
 import android.content.Context
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -37,7 +39,7 @@ fun FlagIcon(
     val ctx = LocalContext.current
     val fade = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     val grow = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
-    AnimatedContent(emoji, modifier, transitionSpec = { (fadeIn(fade) + scaleIn(grow, 0.85f)) togetherWith fadeOut(fade) }, label = "flag") { e ->
+    AnimatedContent(emoji, modifier, transitionSpec = { if (initialState.isEmpty()) EnterTransition.None togetherWith ExitTransition.None else (fadeIn(fade) + scaleIn(grow, 0.85f)) togetherWith fadeOut(fade) }, label = "flag") { e ->
         val id = remember(e) { flagRes(ctx, e) }
         if (id != 0) {
             Image(

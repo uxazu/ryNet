@@ -2,6 +2,7 @@ package dev.yzewe.rynet.data
 
 import android.content.Context
 import android.content.res.Resources
+import android.text.format.DateUtils
 import dev.yzewe.rynet.R
 import java.time.LocalDate
 import org.json.JSONObject
@@ -30,6 +31,10 @@ data class ExpiryAlert(val sub: String, val title: String, val left: Long, val t
 
         private fun text(res: Resources, title: String, left: Long): String = if (left <= 0) {
             res.getString(R.string.servers_expiry_expired, title)
+        } else if (left / DateUtils.DAY_IN_MILLIS == 1L) {
+            res.getString(R.string.servers_expiry_tomorrow, title)
+        } else if (left < DateUtils.HOUR_IN_MILLIS) {
+            res.getString(R.string.servers_expiry_less_hour, title)
         } else {
             res.getString(R.string.servers_expiry_expires_in, title, span(res, left))
         }

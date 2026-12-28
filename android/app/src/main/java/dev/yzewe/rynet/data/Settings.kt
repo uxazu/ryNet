@@ -3,6 +3,7 @@ package dev.yzewe.rynet.data
 import android.content.Context
 import android.content.res.Resources
 import androidx.annotation.StringRes
+import dev.yzewe.rynet.Lang
 import dev.yzewe.rynet.R
 import org.json.JSONArray
 import org.json.JSONObject
@@ -24,13 +25,12 @@ enum class RoutingMode(
 enum class PingMode(
     val code: Int,
     override val key: String,
-    @StringRes val title: Int,
-    @StringRes val summary: Int
+    @StringRes val title: Int
 ) : Keyed {
-    Tcp(0, "tcp", R.string.settings_ping_mode_tcp, R.string.settings_ping_mode_tcp_summary),
-    Icmp(2, "icmp", R.string.settings_ping_mode_icmp, R.string.settings_ping_mode_icmp_summary),
-    Proxy(1, "proxy", R.string.settings_ping_mode_proxy, R.string.settings_ping_mode_proxy_summary),
-    ProxyWarm(3, "proxy2", R.string.settings_ping_mode_proxy_warm, R.string.settings_ping_mode_proxy_warm_summary)
+    Tcp(0, "tcp", R.string.settings_ping_mode_tcp),
+    Icmp(2, "icmp", R.string.settings_ping_mode_icmp),
+    Proxy(1, "proxy", R.string.settings_ping_mode_proxy),
+    ProxyWarm(3, "proxy2", R.string.settings_ping_mode_proxy_warm)
     ;
 
     companion object : ByKey<PingMode>({ entries })
@@ -101,17 +101,26 @@ enum class HomeBg(override val key: String, @StringRes val title: Int) : Keyed {
     companion object : ByKey<HomeBg>({ entries })
 }
 
+enum class HomeButton(override val key: String, @StringRes val title: Int) : Keyed {
+    Routes("routes", R.string.routes_title),
+    Speed("speed", R.string.home_speed),
+    Pause("pause", R.string.notif_pause)
+    ;
+
+    companion object : ByKey<HomeButton>({ entries })
+}
+
 enum class LiveChip(override val key: String, @StringRes val title: Int, val sample: String) : Keyed {
     Timer("timer", R.string.settings_live_chip_timer, "1:23:45"),
     Flag("flag", R.string.settings_live_chip_flag, "\uD83C\uDDEB\uD83C\uDDEE"),
     Ping("ping", R.string.settings_live_chip_ping, "48"),
-    Traffic("traffic", R.string.settings_live_chip_traffic, "1,2"),
+    Traffic("traffic", R.string.settings_live_chip_traffic, ""),
     Connections("conns", R.string.settings_live_chip_connections, "12")
     ;
 
     fun example(res: Resources): String = when (this) {
         Ping -> res.getString(R.string.settings_live_chip_ms, sample)
-        Traffic -> res.getString(R.string.settings_live_chip_gb, sample)
+        Traffic -> res.getString(R.string.settings_live_chip_gb, "%.1f".format(Lang.locale, 1.2))
         else -> sample
     }
 
@@ -157,11 +166,12 @@ data class Settings(
     val pingOnStart: Boolean = false,
     val sort: ServerSort = ServerSort.Default,
     val view: ServerView = ServerView.Groups,
-    val sectionRadius: Int = 16,
+    val sectionRadius: Int = 20,
     val sectionDivider: SectionDivider = SectionDivider.Gap,
     val serverInfo: ServerInfo = ServerInfo.Description,
     val grid: ServerGrid = ServerGrid.Auto,
     val homeBg: HomeBg = HomeBg.Dots,
+    val homeButton: HomeButton = HomeButton.Speed,
     val exitFlags: Boolean = false,
     val pingParallel: Int = 16,
     val pingTimeout: Int = 5,
@@ -175,10 +185,12 @@ data class Settings(
     val perServerDns: Map<String, Map<String, String>> = emptyMap(),
     val hwid: String = "",
     val autoUpdate: Boolean = true,
+    val subRenew: Boolean = false,
     val sendHwid: Boolean = true,
     val subClient: SubClient = SubClient.Happ,
     val subHeaders: String = "",
     val routes: List<Route> = emptyList(),
+    val subPlugins: Map<String, String> = emptyMap(),
     val services: List<Service> = Services.DEFAULT,
     val geoSources: List<GeoSource> = emptyList(),
     val autostart: Boolean = false,
@@ -217,6 +229,8 @@ data class Settings(
     val autoFeature: Boolean = false,
     val autoSkipSubs: List<String> = emptyList(),
     val autoSkip: Map<String, List<String>> = emptyMap(),
+    val autoSkipCountries: List<String> = emptyList(),
+    val autoSkipNames: String = "",
     val autoWlSubs: List<String> = emptyList(),
     val autoWl: Map<String, List<String>> = emptyMap(),
     val autoPins: Boolean = true,
@@ -258,6 +272,19 @@ data class Settings(
         return if (now.isEmpty()) this - sub else this + (sub to now)
     }
 
+    fun reset(): Settings = Settings(
+        routing = routing,
+        routingFor = routingFor,
+        routes = routes,
+        vpnAppsOnly = vpnAppsOnly,
+        geoSources = geoSources,
+        pins = pins,
+        perServerDns = perServerDns,
+        hwid = hwid,
+        subPlugins = subPlugins,
+        dismissedNotices = dismissedNotices
+    )
+
     fun pin(sub: String, remarks: String, on: Boolean): Settings = copy(pins = pins.toggled(sub, remarks, on))
 
     fun serverDns(sub: String, remarks: String, dns: String): Settings {
@@ -274,11 +301,12 @@ data class Settings(
         .put("pingOnStart", pingOnStart)
         .put("sort", sort.key)
         .put("view", view.key)
-        .put("sectionRadius", sectionRadius)
+        .put("cardRadius", sectionRadius)
         .put("sectionDivider", sectionDivider.key)
         .put("serverInfo", serverInfo.key)
         .put("grid", grid.key)
         .put("homeBg", homeBg.key)
+        .put("homeButton", homeButton.key)
         .put("exitFlags", exitFlags)
         .put("pingParallel", pingParallel)
         .put("pingTimeout", pingTimeout)
@@ -293,10 +321,12 @@ data class Settings(
         .put("hwid", hwid)
         .put("sendHwid", sendHwid)
         .put("autoUpdate", autoUpdate)
+        .put("subRenew", subRenew)
         .put("subHeaders", subHeaders)
         .put("subClient", subClient.key)
         .put("geoSources", JSONArray(geoSources.map { it.toJson() }))
         .put("sets", Routes.toJson(routes))
+        .put("subPlugins", JSONObject(subPlugins))
         .put("services", Services.toJson(services))
         .put("autostart", autostart)
         .put("wifiPause", wifiPause)
@@ -334,6 +364,8 @@ data class Settings(
         .put("autoFeature", autoFeature)
         .put("autoSkipSubs", JSONArray(autoSkipSubs))
         .put("autoSkip", JSONObject(autoSkip))
+        .put("autoSkipCountries", JSONArray(autoSkipCountries))
+        .put("autoSkipNames", autoSkipNames)
         .put("autoWlSubs", JSONArray(autoWlSubs))
         .put("autoWl", JSONObject(autoWl))
         .put("autoPins", autoPins)
@@ -362,6 +394,12 @@ data class Settings(
 
     fun autoSkip(sub: String, remarks: String, on: Boolean): Settings = copy(autoSkip = autoSkip.toggled(sub, remarks, on))
 
+    val autoSkipWords: List<String> get() = autoSkipNames.split(',', ';', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+
+    fun autoSkips(p: Profile): Boolean = p.country in autoSkipCountries || autoSkipWords.any { p.remarks.contains(it, ignoreCase = true) }
+
+    fun autoSkipMany(sub: String, remarks: List<String>, on: Boolean): Settings = (autoSkipped(sub) - remarks.toSet() + if (on) remarks else emptyList()).let { copy(autoSkip = if (it.isEmpty()) autoSkip - sub else autoSkip + (sub to it)) }
+
     fun autoSkipAll(sub: String, remarks: List<String>, on: Boolean): Settings = copy(autoSkip = if (on) autoSkip + (sub to remarks.distinct()) else autoSkip - sub)
 
     val autoWlMarked: Boolean get() = autoWlSubs.isNotEmpty() || autoWl.values.any { it.isNotEmpty() }
@@ -370,7 +408,9 @@ data class Settings(
 
     fun isAutoWl(sub: String, remarks: String): Boolean = sub in autoWlSubs || remarks in autoWlServers(sub)
 
-    fun autoWlServer(sub: String, remarks: String, on: Boolean): Settings = copy(autoWl = autoWl.toggled(sub, remarks, on))
+    fun lastInList(sub: String, p: Profile): Boolean = p.group == Group.Whitelist || isAutoWl(sub, p.remarks)
+
+    fun autoWlMany(sub: String, remarks: List<String>, on: Boolean): Settings = (autoWlServers(sub) - remarks.toSet() + if (on) remarks else emptyList()).let { copy(autoWl = if (it.isEmpty()) autoWl - sub else autoWl + (sub to it)) }
 
     fun autoWlSub(sub: String, on: Boolean): Settings = copy(autoWlSubs = autoWlSubs.filter { it != sub } + if (on) listOf(sub) else emptyList(), autoWl = if (on) autoWl - sub else autoWl)
 
@@ -384,6 +424,7 @@ data class Settings(
 
     fun onlySubs(ids: Set<String>): Settings = copy(
         routingFor = routingFor.filterKeys { it in ids },
+        subPlugins = subPlugins.filterKeys { it in ids },
         routes = if (ids.isEmpty()) {
             routes
         } else {
@@ -397,7 +438,7 @@ data class Settings(
 
     fun serviceDiffers(other: Settings): Boolean = autoSelect != other.autoSelect || autoInterval != other.autoInterval || reserveOnlyOnWhitelists != other.reserveOnlyOnWhitelists || autoWhitelist != other.autoWhitelist ||
         healthCheck != other.healthCheck || healthSec != other.healthSec || notifyDetails != other.notifyDetails || liveUpdate != other.liveUpdate || liveChip != other.liveChip ||
-        background != other.background || autoUpdate != other.autoUpdate || wifiPause != other.wifiPause || lockOff != other.lockOff
+        background != other.background || autoUpdate != other.autoUpdate || wifiPause != other.wifiPause || lockOff != other.lockOff || sendLogs != other.sendLogs
 
     private fun appsInVpn(): List<String> = routes.filter { it.enabled && it.action != RuleAction.Direct }.flatMap { it.what.of(Part.App) }.distinct().sorted()
 
@@ -462,11 +503,12 @@ data class Settings(
                 pingOnStart = o.optBoolean("pingOnStart", false),
                 sort = ServerSort.of(o.optString("sort")) ?: ServerSort.Default,
                 view = ServerView.of(o.optString("view")) ?: ServerView.Groups,
-                sectionRadius = o.optInt("sectionRadius", 16).coerceIn(0, 32),
+                sectionRadius = o.optInt("cardRadius", o.optInt("sectionRadius", 16).takeIf { it != 16 } ?: 20).coerceIn(0, 32),
                 sectionDivider = SectionDivider.of(o.optString("sectionDivider")) ?: SectionDivider.Gap,
                 serverInfo = ServerInfo.of(o.optString("serverInfo")) ?: ServerInfo.Description,
                 grid = ServerGrid.of(o.optString("grid")) ?: ServerGrid.Auto,
                 homeBg = HomeBg.of(o.optString("homeBg")) ?: HomeBg.Dots,
+                homeButton = HomeButton.of(o.optString("homeButton")) ?: HomeButton.Speed,
                 exitFlags = o.optBoolean("exitFlags", false),
                 pingParallel = o.optInt("pingParallel", 16).let { if (it == 0) 32 else it },
                 pingTimeout = o.optInt("pingTimeout", 5),
@@ -481,10 +523,12 @@ data class Settings(
                 hwid = o.optString("hwid"),
                 sendHwid = o.optBoolean("sendHwid", true),
                 autoUpdate = o.optBoolean("autoUpdate", true),
+                subRenew = o.optBoolean("subRenew", false),
                 subHeaders = o.optString("subHeaders"),
                 subClient = SubClient.of(o.optString("subClient")) ?: SubClient.Happ,
                 geoSources = GeoSource.fromJson(o.optJSONArray("geoSources")),
                 routes = Routes.old(o) + Routes.fromJson(o.optJSONArray("sets")) + listOf(Routes.text("oldtext", text)).filterNot { it.empty },
+                subPlugins = o.optJSONObject("subPlugins").texts(),
                 services = Services.fromJson(o.optJSONArray("services")),
                 autostart = o.optBoolean("autostart", false),
                 wifiPause = o.optBoolean("wifiPause", false),
@@ -524,6 +568,8 @@ data class Settings(
                 autoWlSubs = o.optJSONArray("autoWlSubs").names(),
                 autoWl = o.optJSONObject("autoWl").lists(),
                 autoSkip = o.optJSONObject("autoSkip").lists(),
+                autoSkipCountries = o.optJSONArray("autoSkipCountries").names(),
+                autoSkipNames = o.optString("autoSkipNames"),
                 autoPins = o.optBoolean("autoPins", true),
                 autoTransports = o.optJSONArray("autoTransports").names(),
                 autoWhitelist = WhitelistMode.of(o.optString("autoWhitelist")) ?: WhitelistMode.Auto,
@@ -566,7 +612,7 @@ data class Settings(
 
         fun change(ctx: Context, old: Settings, new: Settings) {
             save(ctx, new)
-            if (old.serviceDiffers(new) && VpnState.load(ctx).status == Status.On) {
+            if (old.serviceDiffers(new) && VpnState.load(ctx).run { status == Status.On || paused || status == Status.Off && old.wifiPause }) {
                 runCatching { dev.yzewe.rynet.vpn.RynetService.applySettings(ctx) }
             }
             if (old.exitFlags && !new.exitFlags) Countries.clear(ctx)

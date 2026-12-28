@@ -86,6 +86,10 @@ class UiState(ctx: Context) {
         return emptyList()
     }
 
+    fun unread(id: String): Boolean = parsed[id] == null
+
+    fun bare(id: String): Boolean = parsed[id]?.isEmpty() == true
+
     suspend fun profilesNow(id: String): List<Profile> = parsed[id]?.takeIf { id !in parsing } ?: withContext(Dispatchers.IO) { Subs.profiles(app, id) }.also { parsed[id] = it }
 
     private fun load(id: String, again: Boolean = false) {

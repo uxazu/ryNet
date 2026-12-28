@@ -3,6 +3,7 @@ package dev.yzewe.rynet.ui
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -86,14 +87,14 @@ fun TvReceivePanel(onPayload: suspend (TvLink.Payload) -> String?) {
         }
     }
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        AnimatedContent(offer, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "tvQr") { o ->
+        AnimatedContent(offer, transitionSpec = { fadeIn() togetherWith fadeOut() using SizeTransform(clip = false) }, label = "tvQr") { o ->
             if (o != null) {
                 QrCode(o.url, Modifier.size(220.dp))
             } else {
                 Spacer(Modifier.size(220.dp))
             }
         }
-        AnimatedContent(state, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "tvState") { st ->
+        AnimatedContent(state, transitionSpec = { fadeIn() togetherWith fadeOut() using SizeTransform(clip = false) }, label = "tvState") { st ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (st == Receive.Busy) {
                     LoadingIndicator(Modifier.size(24.dp))
@@ -111,7 +112,7 @@ fun TvReceivePanel(onPayload: suspend (TvLink.Payload) -> String?) {
                 )
             }
         }
-        Text(
+        if (state != Receive.NoNetwork) Text(
             stringResource(R.string.settings_tv_hint),
             style = PageType.rowSummary,
             color = c.onSurfaceVariant,
@@ -150,7 +151,7 @@ fun TvSendSheet(offer: TvLink.Offer, subs: List<Sub>, onDismiss: () -> Unit) {
                     snackbars.notice(ctx.getString(R.string.settings_tv_sent))
                     dismiss = System.nanoTime()
                 }
-                .onFailure { snackbars.error(ctx.getString(R.string.settings_tv_send_failed, it.message)) }
+                .onFailure { snackbars.error(ctx.getString(R.string.settings_tv_send_failed, it.reason(ctx, R.string.error_lan))) }
             sending = false
         }
         Unit
@@ -230,7 +231,7 @@ internal fun TvSendForm(
         Spacer(Modifier.height(20.dp))
         Group(
             listOf(
-                Item(Glyph.Smartphone, stringResource(R.string.settings_tv_sync_hwid), null, syncHwid, onClick = onSyncHwid)
+                Item(Glyph.Smartphone, stringResource(R.string.settings_tv_sync_hwid), stringResource(R.string.settings_tv_sync_hwid_summary), syncHwid, onClick = onSyncHwid)
             )
         )
         Spacer(Modifier.height(8.dp))

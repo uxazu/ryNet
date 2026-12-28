@@ -1,0 +1,3 @@
+[ "$ACTION" = ifup ] && [ "$INTERFACE" = lan ] || exit 0
+[ -d /sys/class/net/ry0 ] || exit 0
+/usr/libexec/rynet/net address && /usr/libexec/rynet/net up

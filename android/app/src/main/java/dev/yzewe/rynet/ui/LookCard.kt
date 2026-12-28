@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -47,17 +48,17 @@ internal fun LookCard(name: String, icon: Int, icons: Int, onName: (String) -> U
     val label = stringResource(R.string.rules_icon)
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Cell(Modifier.size(56.dp).semantics { contentDescription = label }, if (open) c.primary else c.secondaryContainer, { open = !open }) { glyph(picked, if (open) c.onPrimary else c.onSecondaryContainer, 24.dp) }
-            Spacer(Modifier.width(8.dp))
+            Cell(Modifier.size(56.dp).semantics { contentDescription = label }, open, c.secondaryContainer, c.onSecondaryContainer, { open = !open }, Segments.row(0, 2)) { glyph(picked, it, 24.dp) }
+            Spacer(Modifier.width(Segments.Gap))
             TextField(
                 name,
                 onName,
                 singleLine = true,
                 label = if (hint == null) ({ Text(stringResource(R.string.rules_name)) }) else null,
                 placeholder = hint?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
-                shape = MaterialTheme.shapes.large,
+                shape = Segments.row(1, 2),
                 colors = fieldColors(container),
-                modifier = Modifier.weight(1f).remoteField(MaterialTheme.shapes.large)
+                modifier = Modifier.weight(1f).remoteField(Segments.row(1, 2))
             )
         }
         Reveal(open) {
@@ -66,7 +67,7 @@ internal fun LookCard(name: String, icon: Int, icons: Int, onName: (String) -> U
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         row.forEach { i ->
                             val on = i == picked
-                            Cell(Modifier.weight(1f).aspectRatio(1f), if (on) c.primary else container, { onIcon(i) }) { glyph(i, if (on) c.onPrimary else c.onSurfaceVariant, 24.dp) }
+                            Cell(Modifier.weight(1f).aspectRatio(1f), on, container, c.onSurfaceVariant, { onIcon(i) }) { glyph(i, it, 24.dp) }
                         }
                         repeat(COLUMNS - row.size) { Spacer(Modifier.weight(1f)) }
                     }
@@ -77,16 +78,16 @@ internal fun LookCard(name: String, icon: Int, icons: Int, onName: (String) -> U
 }
 
 @Composable
-private fun Cell(modifier: Modifier, color: Color, onClick: () -> Unit, content: @Composable () -> Unit) {
+private fun Cell(modifier: Modifier, on: Boolean, rest: Color, ink: Color, onClick: () -> Unit, shape: Shape = Segments.Card, content: @Composable (Color) -> Unit) {
+    val c = MaterialTheme.colorScheme
     val view = LocalView.current
     val src = remember { MutableInteractionSource() }
-    val shape = MaterialTheme.shapes.large
-    val bg by animateColorAsState(color, Springs.effects(), label = "iconBg")
+    val bg by animateColorAsState(if (on) c.primary else rest, Springs.effects(), label = "iconBg")
     Box(
         modifier.clip(shape).background(bg).remoteFocus(src, shape, inward = true).clickable(src, ripple()) {
             view.haptic(Haptic.Segment)
             onClick()
         },
         contentAlignment = Alignment.Center
-    ) { content() }
+    ) { content(inkOn(bg, ink, c.onPrimary)) }
 }

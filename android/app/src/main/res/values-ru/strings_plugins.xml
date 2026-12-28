@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="plugins_title">Плагины</string>
-    <string name="plugins_entry_summary">Протоколы и сервисы из файлов .rnp</string>
+    <string name="plugins_entry_summary">Дополнительные протоколы и провайдеры (.rnp)</string>
     <string name="plugins_danger_net_any">Любые адреса в интернете</string>
     <string name="plugins_danger_net_lan">Локальная сеть</string>
     <string name="plugins_danger_memory">Больше памяти: %1$d МБ</string>
     <string name="plugins_danger_keepalive">Работа при выключенном экране</string>
     <string name="plugins_danger_net_any_text">Сможет отправлять данные на любой сервер</string>
-    <string name="plugins_danger_net_lan_text">Роутер и устройства в домашней сети</string>
+    <string name="plugins_danger_net_lan_text">Роутер и устройства в локальной сети</string>
     <string name="plugins_danger_memory_text">На слабом телефоне вытесняет другие приложения</string>
     <string name="plugins_danger_keepalive_text">Будит телефон по таймеру, расходует батарею</string>
     <string name="plugins_danger_routes">Свои маршруты</string>
     <string name="plugins_danger_routes_text">Направляет указанные им сети через свой сервер</string>
-    <string name="plugins_too_large">Файл слишком большой</string>
-    <string name="plugins_not_plugin">Это не плагин ryNet: %1$s</string>
+    <string name="plugins_too_large">Файл слишком большой — максимум 16 МБ</string>
+    <string name="plugins_not_plugin">Не удалось открыть плагин: %1$s</string>
     <string name="plugins_install">Установить</string>
     <string name="plugins_update">Обновить</string>
     <string name="plugins_cancel">Отмена</string>
@@ -22,9 +22,11 @@
     <string name="plugins_pick">Установить из файла</string>
     <string name="plugins_on">Включён</string>
     <string name="plugins_off">Выключен</string>
+    <string name="plugins_use">Использовать плагин</string>
     <string name="plugins_resting">Остановлен после сбоев</string>
     <string name="plugins_resting_text">Включится сам через минуту</string>
     <string name="plugins_install_failed">Не удалось установить: %1$s</string>
+    <string name="plugins_failed">Действие с плагином не выполнено</string>
     <string name="plugins_conflict">Эти протоколы уже у %1$s. Новый плагин будет выключен</string>
     <string name="plugins_more_hosts">Подключается к</string>
     <string name="plugins_storage">Хранит свои данные</string>
@@ -36,13 +38,18 @@
     <string name="plugins_servers">Серверы</string>
     <string name="plugins_get_servers">Получить серверы</string>
     <string name="plugins_refresh_servers">Обновить серверы</string>
+    <string name="plugins_enable_first">Включите плагин, чтобы загрузить серверы</string>
+    <string name="plugins_subs">Изменять подписки</string>
     <string name="plugins_until">до %1$s</string>
     <string name="plugins_activity">Работа</string>
     <string name="plugins_connections">Соединения</string>
-    <string name="plugins_failures">Не подключилось</string>
+    <string name="plugins_failures">Сбои</string>
     <string name="plugins_crashes">Падения</string>
-    <string name="plugins_log">Журнал</string>
+    <string name="plugins_log">Логи</string>
     <string name="plugins_log_clear">Очистить</string>
+    <string name="plugins_log_clear_title">Очистить логи плагина?</string>
+    <string name="plugins_log_clear_text">Записанные логи будут удалены.</string>
+    <string name="plugins_log_clear_confirm">Очистить логи</string>
     <string name="plugins_log_empty">Записей пока нет</string>
     <string name="plugins_about">О плагине</string>
     <string name="plugins_version">Версия</string>
@@ -51,9 +58,9 @@
     <string name="plugins_remove">Удалить плагин</string>
     <string name="plugins_remove_confirm">Удалить плагин</string>
     <string name="plugins_remove_text">Серверы с этим протоколом перестанут подключаться</string>
-    <string name="plugins_remove_title">Удалить %1$s?</string>
+    <string name="plugins_remove_title">Удалить «%1$s»?</string>
     <string name="plugins_one_per_line">По одному в строке</string>
-    <string name="plugins_saved">Сохранён</string>
+    <string name="plugins_saved">Сохранено</string>
     <string name="plugins_advanced">Дополнительно</string>
     <string name="plugins_save">Сохранить</string>
     <plurals name="plugins_log_count">
@@ -64,12 +71,19 @@
     </plurals>
     <string name="plugins_install_title">Новый плагин</string>
     <string name="plugins_update_title">Обновление плагина</string>
-    <string name="plugins_not_set">Не указан</string>
+    <string name="plugins_not_set">Не указано</string>
+    <string name="plugins_same_hwid">Как в ryNet</string>
+    <string name="plugins_required">обязательно</string>
+    <string name="plugins_rule_between">Число от %1$s до %2$s</string>
+    <string name="plugins_rule_from">Число не меньше %1$s</string>
+    <string name="plugins_rule_to">Число не больше %1$s</string>
+    <string name="plugins_rule_number">Только число</string>
     <string name="plugins_details">Подробности</string>
     <string name="plugins_version_line">Версия %1$s</string>
     <string name="plugins_install_plugin">Установить плагин</string>
     <string name="plugins_keep">Оставить</string>
     <string name="plugins_remove_text_servers">Его серверы пропадут из списка</string>
-    <string name="settings_network_other">Прочее</string>
-    <string name="plugins_open_failed">Не удалось открыть файл. Выберите его в ryNet через «Установить плагин»</string>
+    <string name="plugins_remove_text_subs">Подписки, которые он менял, станут прежними</string>
+    <string name="plugins_remove_text_both">Его серверы пропадут из списка, а другие серверы с этим протоколом перестанут подключаться</string>
+    <string name="plugins_open_failed">Не удалось открыть файл. Откройте «Настройки → Приложение → Плагины» и выберите файл там</string>
 </resources>

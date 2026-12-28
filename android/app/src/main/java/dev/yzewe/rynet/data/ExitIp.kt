@@ -18,7 +18,7 @@ data class ExitIp(val ip: String, val country: String) {
             c.setRequestProperty("Accept", "application/json, text/plain")
             try {
                 if (c.responseCode != 200) return null
-                val body = c.inputStream.use { it.readNBytes(MAX_BODY) }.toString(Charsets.UTF_8)
+                val body = c.inputStream.readLimited(MAX_BODY)?.decodeToString() ?: return null
                 parse(body)
             } finally {
                 c.disconnect()

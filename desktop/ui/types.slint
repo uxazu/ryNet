@@ -8,6 +8,7 @@ export struct Opt {
     off: bool,
     bad: bool,
     color: color,
+    fill: float,
 }
 
 export struct Row {
@@ -27,7 +28,13 @@ export struct Row {
     of: int,
     first: bool,
     last: bool,
+    nest: bool,
+    open: bool,
     gone: bool,
+    hop: int,
+    turn: int,
+    up: bool,
+    fresh: bool,
     opts: [Opt],
 }
 

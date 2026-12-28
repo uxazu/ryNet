@@ -519,11 +519,7 @@ impl<S: AsyncRead + AsyncWrite + DirectCapable + Unpin> AsyncRead for VisionStre
             let s = &mut this.state;
             let start = this.rout.len();
             s.unpad(&this.uuid, chunk, &mut this.rout);
-            if s.remaining_command > 0
-                || !s.head.is_empty()
-                || s.remaining_content > 0
-                || s.remaining_padding > 0
-                || s.current_command == 0
+            if s.remaining_command > 0 || !s.head.is_empty() || s.remaining_content > 0 || s.remaining_padding > 0 || s.current_command == 0
             {
                 s.within_padding_buffers = true;
             } else if s.current_command == 1 {

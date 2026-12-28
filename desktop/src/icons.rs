@@ -10,7 +10,8 @@ fn installed(fonts: &[(&str, &'static str)]) -> Option<&'static str> {
 
 pub fn system() -> Option<&'static str> {
     static FONT: OnceLock<Option<&'static str>> = OnceLock::new();
-    *FONT.get_or_init(|| installed(&[("SegoeIcons.ttf", "Segoe Fluent Icons"), ("segmdl2.ttf", "Segoe MDL2 Assets")]).filter(|_| crate::theme::fluent()))
+    let found = *FONT.get_or_init(|| installed(&[("SegoeIcons.ttf", "Segoe Fluent Icons"), ("segmdl2.ttf", "Segoe MDL2 Assets")]));
+    found.filter(|_| crate::theme::fluent())
 }
 
 pub fn solid(glyph: &str) -> Option<(&'static str, bool)> {
@@ -32,7 +33,7 @@ pub fn solid(glyph: &str) -> Option<(&'static str, bool)> {
 }
 
 pub fn text() -> Option<&'static str> {
-    installed(&[("SegUIVar.ttf", "Segoe UI Variable")])
+    installed(&[("SegUIVar.ttf", "Segoe UI Variable")]).filter(|_| crate::theme::fluent())
 }
 
 /// The heaviest letters there are, for the headline.
@@ -77,6 +78,8 @@ fn pair(name: &str) -> (&'static str, &'static str) {
         "download" => ("\u{ec5a}", "\u{e896}"),
         "edit" => ("\u{efe0}", "\u{e70f}"),
         "error" => ("\u{eca1}", "\u{e783}"),
+        "expand_less" => ("\u{ea78}", "\u{e70e}"),
+        "expand_more" => ("\u{ea4e}", "\u{e70d}"),
         "flag" => ("\u{ed3b}", "\u{e7c1}"),
         "flight" => ("\u{f005}", "\u{e709}"),
         "folder" => ("\u{ed6a}", "\u{e8b7}"),

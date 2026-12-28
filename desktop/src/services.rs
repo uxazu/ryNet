@@ -69,6 +69,10 @@ pub fn at(host: &str) -> Option<&'static Ready> {
 }
 
 impl Ready {
+    pub fn title(&self) -> &'static str {
+        if self.key == "kinopoisk" && !ru() { "Kinopoisk" } else { self.title }
+    }
+
     pub fn category(&self) -> &'static str {
         match self.key {
             "chatgpt" => "openai",
@@ -104,7 +108,7 @@ impl Service {
 
     pub fn title(&self) -> String {
         match self.ready() {
-            Some(r) => r.title.into(),
+            Some(r) => r.title().into(),
             None if self.name.trim().is_empty() => self.host(),
             None => self.name.clone(),
         }

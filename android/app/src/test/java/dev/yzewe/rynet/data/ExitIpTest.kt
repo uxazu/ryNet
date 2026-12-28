@@ -12,7 +12,7 @@ import org.robolectric.annotation.Config
 class ExitIpTest {
     @Test
     fun ipwho() {
-        assertEquals(ExitIp("95.216.12.40", "FI"), ExitIp.parse("""{"success":true,"ip":"95.216.12.40","country_code":"FI"}"""))
+        assertEquals(ExitIp("203.0.113.40", "FI"), ExitIp.parse("""{"success":true,"ip":"203.0.113.40","country_code":"FI"}"""))
         assertNull(ExitIp.parse("""{"success":false,"message":"limit"}"""))
     }
 

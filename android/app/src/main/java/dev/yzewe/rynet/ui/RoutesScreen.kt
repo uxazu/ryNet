@@ -1,5 +1,7 @@
 package dev.yzewe.rynet.ui
 
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -18,7 +20,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -108,8 +109,21 @@ fun RoutesScreen(
         onBack = onBack,
         list = rows,
         bottom = 104.dp,
-        actions = { CircleIconButton(Glyph.Pulse, stringResource(R.string.traffic_title), onTraffic, size = 48.dp, raised = true) },
-        floatingActionButton = { if (visible.isNotEmpty()) AddFab(stringResource(R.string.routes_new)) { onAdd(tab) } }
+        overlay = { Scrim(menu != null) },
+        actions = {
+            PillButton(
+                stringResource(R.string.routes_traffic),
+                onTraffic,
+                Modifier.raised(CircleShape),
+                accent = false,
+                height = 48.dp,
+                padding = 16.dp,
+                container = MaterialTheme.colorScheme.card,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                leading = { Icon(Glyph.Pulse, null, Modifier.size(20.dp)) }
+            )
+        },
+        floatingActionButton = { if (visible.isNotEmpty()) AddFab(stringResource(R.string.routes_create)) { onAdd(tab) } }
     ) {
         if (subs.size > 1) item(key = "subs") { Tabs(subs, sub) { tab = it?.id } }
         item(key = "base") { BaseCard(settings, sub) { base = true } }
@@ -118,9 +132,10 @@ fun RoutesScreen(
         }
         itemsIndexed(visible, key = { _, r -> r.id }) { i, r ->
             var at by remember { mutableStateOf(Offset.Zero) }
-            val held = order.held == r.id
+            val held = order.dragged == r.id
             val c = MaterialTheme.colorScheme
-            val shape = if (held) Segments.animated(0, 1) else Segments.animated(i, visible.size)
+            val shape = Segments.animated(if (held) 0 else i, if (held) 1 else visible.size)
+            val color by animateColorAsState(if (beside && r.id == shown) c.secondaryContainer else if (held) c.surfaceContainerHighest else c.card, Springs.effects(), label = "routeRow")
             fun open(where: Offset) {
                 at = where
                 view.haptic(Haptic.LongPress)
@@ -132,9 +147,9 @@ fun RoutesScreen(
                     labels,
                     subs.takeIf { it.size > 1 || r.scope.any { s -> s.profile.isNotEmpty() } }.orEmpty(),
                     shape,
-                    color = if (beside && r.id == shown) c.secondaryContainer else if (held) c.surfaceContainerHighest else c.card,
+                    color = color,
                     modifier = (if (tv) Modifier else order.hold(r.id, ::open) { menu = null })
-                        .then(if (held) Modifier.raised(shape) else Modifier)
+                        .lifted(held, shape)
                         .semantics {
                             customActions = listOfNotNull(
                                 (R.string.services_up to -1).takeIf { i > 0 },
@@ -169,7 +184,7 @@ fun RoutesScreen(
     if (base) BaseSheet(settings, onChange, sub) { base = false }
     sharing?.let { ShareRouteSheet(it, labels) { sharing = null } }
     deleting?.let { r ->
-        DeleteDialog(stringResource(R.string.routes_delete), LocalResources.current.let { it.title(r, it.looks(r.what, labels)) }, stringResource(R.string.rules_delete), { save(list.filter { it.id != r.id }) }, { deleting = null })
+        DeleteDialog(stringResource(R.string.routes_delete), LocalResources.current.let { it.getString(R.string.routes_delete_text, it.title(r, it.looks(r.what, labels))) }, stringResource(R.string.routes_delete_confirm), { save(list.filter { it.id != r.id }) }, { deleting = null })
     }
     link?.let { start ->
         ImportRoute(start, labels, onDismiss = { link = null }) { save(Routes.put(list, it)) }
@@ -178,22 +193,14 @@ fun RoutesScreen(
 
 @Composable
 private fun Tabs(subs: List<Sub>, current: Sub?, onPick: (Sub?) -> Unit) {
-    LazyRow(Modifier.padding(top = 4.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        item(key = "all") { SmallChip(stringResource(R.string.routes_all), current == null, { onPick(null) }) }
-        items(subs, key = { it.id }) { SmallChip(it.title, it == current, { onPick(it) }) }
+    LazyRow(Modifier.padding(top = 4.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        item(key = "all") { SubChip(stringResource(R.string.routes_all), current == null) { onPick(null) } }
+        items(subs, key = { it.id }) { SubChip(subTitle(it), it == current) { onPick(it) } }
     }
 }
 
 @Composable
-private fun NoRoutes(onAdd: () -> Unit) {
-    val c = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(c.card).padding(24.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(stringResource(R.string.routes_empty_title), style = PageType.rowTitle, color = c.onSurface)
-        Text(stringResource(R.string.routes_empty_text), style = PageType.rowSummary, color = c.onSurfaceVariant)
-        Spacer(Modifier.size(12.dp))
-        PillButton(stringResource(R.string.routes_create), onAdd, leading = { Icon(Glyph.Add, null, Modifier.size(20.dp)) })
-    }
-}
+private fun NoRoutes(onAdd: () -> Unit) = EmptyPage(Glyph.Route, stringResource(R.string.routes_empty_title), stringResource(R.string.routes_empty_text), stringResource(R.string.routes_create), top = 48.dp, onClick = onAdd)
 
 @Composable
 private fun RouteRow(r: Route, labels: Map<String, String>, subs: List<Sub>, shape: androidx.compose.ui.graphics.Shape, color: androidx.compose.ui.graphics.Color, modifier: Modifier, onLongClick: (() -> Unit)?, onClick: () -> Unit) {
@@ -236,7 +243,7 @@ private fun RouteRow(r: Route, labels: Map<String, String>, subs: List<Sub>, sha
 private fun scopeText(r: Route, subs: List<Sub>): String? {
     if (r.scope.isEmpty() || subs.isEmpty()) return null
     val first = r.scope.first()
-    val name = if (first.profile.isEmpty()) subs.firstOrNull { it.id == first.sub }?.title ?: return null else rememberServerDests(listOf(first)).first().name
+    val name = if (first.profile.isEmpty()) subs.firstOrNull { it.id == first.sub }?.let { subTitle(it) } ?: return null else rememberServerDests(listOf(first)).first().name
     return if (r.scope.size > 1) "$name +${r.scope.size - 1}" else name
 }
 
@@ -286,7 +293,7 @@ private val RoutingMode.icon
 private fun BaseCard(settings: Settings, sub: Sub?, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val view = LocalView.current
-    val shape = RoundedCornerShape(28.dp)
+    val shape = Segments.Card
     val src = remember { MutableInteractionSource() }
     val mode = settings.mode(sub?.id)
     Row(
@@ -321,7 +328,7 @@ private fun BaseSheet(settings: Settings, onChange: (Settings) -> Unit, sub: Sub
         onChange(if (sub == null) settings.copy(routing = mode!!) else settings.copy(routingFor = if (mode == null) settings.routingFor - sub.id else settings.routingFor + (sub.id to mode)))
         close++
     }
-    AppSheet(if (sub == null) stringResource(R.string.routes_rest) else stringResource(R.string.routes_rest_for, sub.title), onDismiss, dismissRequestId = close) {
+    AppSheet(if (sub == null) stringResource(R.string.routes_rest) else stringResource(R.string.routes_rest_for, subTitle(sub)), onDismiss, dismissRequestId = close) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             val options = RoutingMode.entries
             val count = options.size + if (sub == null) 0 else 1
@@ -350,7 +357,7 @@ private fun BaseSheet(settings: Settings, onChange: (Settings) -> Unit, sub: Sub
     }
     when (inside) {
         RoutingMode.Smart -> ModeRulesSheet(stringResource(R.string.routes_rest_smart), remember { ModeRules.smart() }, null, { inside = null }, remember { ModeRules.privateNets() })
-        RoutingMode.Subscription -> subscription?.let { ModeRulesSheet(it.name.ifBlank { stringResource(R.string.routes_rest_sub) }, it.entries, it.rest, { inside = null }) }
+        RoutingMode.Subscription -> subscription?.let { ModeRulesSheet(it.name.ifBlank { stringResource(R.string.routes_rest_sub) }, it.entries, it.rest, { inside = null }, note = R.string.rules_builtin_sub) }
         else -> {}
     }
 }

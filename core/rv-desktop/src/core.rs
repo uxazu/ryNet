@@ -13,7 +13,17 @@ use tokio::sync::{mpsc, oneshot};
 use crate::{emit, owner, proxy, tun};
 
 pub enum Cmd {
-    Start { text: String, profile: String, options: Value, tun: bool, port: u16, kill_switch: bool, mtu: usize, keep: bool },
+    Start {
+        text: String,
+        profile: String,
+        options: Value,
+        tun: bool,
+        port: u16,
+        kill_switch: bool,
+        mtu: usize,
+        keep: bool,
+        keep_flows: bool,
+    },
     Stop,
     /// The app is open: with `true` nothing leaves this computer outside of the vpn, connected or not.
     #[cfg(windows)]
@@ -24,11 +34,44 @@ pub enum Cmd {
     /// The process is leaving: the tunnel goes down, the kill switch stays until the user lifts it.
     #[cfg(windows)]
     Quit,
-    Ping { ticket: u64, generation: u64, text: String, names: Vec<String>, mode: i32, parallel: usize, timeout_ms: u64, url: String, tune: Value },
-    Probe { text: String, profile: String, options: Value, req: Value },
-    Services { text: String, profile: String, options: Value, req: Value },
-    Countries { text: String, names: Vec<String>, parallel: usize, timeout_ms: u64, tune: Value, req: Value },
-    Direct { url: String, timeout_ms: u64, req: Value },
+    Leave,
+    Settle(std::sync::mpsc::Sender<bool>),
+    Ping {
+        ticket: u64,
+        generation: u64,
+        text: String,
+        names: Vec<String>,
+        mode: i32,
+        parallel: usize,
+        timeout_ms: u64,
+        url: String,
+        tune: Value,
+    },
+    Probe {
+        text: String,
+        profile: String,
+        options: Value,
+        req: Value,
+    },
+    Services {
+        text: String,
+        profile: String,
+        options: Value,
+        req: Value,
+    },
+    Countries {
+        text: String,
+        names: Vec<String>,
+        parallel: usize,
+        timeout_ms: u64,
+        tune: Value,
+        req: Value,
+    },
+    Direct {
+        url: String,
+        timeout_ms: u64,
+        req: Value,
+    },
     Stats(bool),
     Network(bool),
 }
@@ -75,6 +118,7 @@ struct Connect {
     kill_switch: bool,
     mtu: usize,
     keep: bool,
+    keep_flows: bool,
 }
 
 struct Fault {
@@ -166,13 +210,14 @@ struct Session {
     task: tokio::task::JoinHandle<std::io::Result<()>>,
     stop: Option<oneshot::Sender<()>>,
     tun: bool,
-    handler: Option<Rc<EngineHandler>>,
-    engine: Option<Rc<Engine>>,
+    handler: Rc<EngineHandler>,
+    port: u16,
     network: Option<tokio::sync::watch::Sender<u64>>,
     system_dns: rv_core::engine::SystemDns,
     mtu: usize,
     kill_switch: bool,
     ipv4_only: bool,
+    _fetch: Option<crate::fetch::Via>,
 }
 
 impl Session {
@@ -184,11 +229,7 @@ impl Session {
 
     fn network_changed(&self) {
         tracing::info!(target: "rv::core", "network changed: pools reset");
-        match (&self.handler, &self.engine) {
-            (Some(h), _) => h.current().reset_pools(),
-            (None, Some(e)) => e.reset_pools(),
-            (None, None) => {}
-        }
+        self.handler.reset_pools();
         rv_core::pipe::cut_on_network_change();
         if let Some(n) = &self.network {
             n.send_modify(|n| *n += 1);
@@ -222,6 +263,11 @@ fn block_after_failure() -> bool {
         Ok(()) => true,
         Err(e) => {
             tracing::error!(target: "rv::core", "kill switch: {e}");
+            // With the rules in place or not, a failure must not open the network.
+            #[cfg(windows)]
+            tun::leave();
+            #[cfg(not(windows))]
+            tun::down();
             false
         }
     }
@@ -250,12 +296,20 @@ fn ended(s: &Session, r: Result<std::io::Result<()>, tokio::task::JoinError>) ->
         Ok(Err(e)) => e.to_string(),
         Err(e) => e.to_string(),
     };
-    if s.tun { format!("TUN: {why}") } else { why }
+    if s.tun {
+        format!("{}: {why}", rv_core::lang::t("Режим «Весь трафик» остановился", "“All traffic” mode stopped"))
+    } else {
+        why
+    }
+}
+
+fn started(tun: bool, port: u16) -> Value {
+    json!({ "ev": "started", "mode": if tun { "tun" } else { "proxy" }, "port": port })
 }
 
 async fn connect(running: &mut Option<Session>, keeper: &mut Keeper, c: Rc<Connect>, checked: Result<(), Fault>) {
-    let Connect { text, profile, options, tun, port, kill_switch, mtu, .. } = &*c;
-    let (tun, port, kill_switch, mtu) = (*tun, *port, *kill_switch, *mtu);
+    let Connect { text, profile, options, tun, port, kill_switch, mtu, keep_flows, .. } = &*c;
+    let (tun, port, kill_switch, mtu, keep_flows) = (*tun, *port, *kill_switch, *mtu, *keep_flows);
     if let Err(f) = checked {
         if running.is_some() {
             fail("connect", &f.why, false, true);
@@ -265,22 +319,23 @@ async fn connect(running: &mut Option<Session>, keeper: &mut Keeper, c: Rc<Conne
         return;
     }
     if let Some(s) = running.as_ref().filter(|s| {
-        s.tun
-            && tun
+        s.tun == tun
+            && (tun || keep_flows && s.port == port)
             && s.mtu == mtu
             && s.kill_switch == kill_switch
             && s.ipv4_only == options.get("ipv4Only").and_then(Value::as_bool).unwrap_or(false)
-    }) && let Some(h) = s.handler.clone()
-    {
+    }) {
         s.refresh_dns(system_dns());
-        match engine(text, profile, options, true, s.system_dns.clone()) {
+        match engine(text, profile, options, tun, s.system_dns.clone()) {
             Ok(e) => {
                 let nets = direct_nets(&e);
                 let capture = e.tunnel_nets();
-                h.swap(e);
-                tun::capture(&capture);
-                tun::direct(&nets);
-                emit(json!({ "ev": "started", "mode": "tun", "port": port }));
+                s.handler.swap(e, keep_flows);
+                if tun {
+                    tun::capture(&capture);
+                    tun::direct(&nets, keep_flows);
+                }
+                emit(started(tun, port));
                 keeper.started(c.clone());
                 #[cfg(windows)]
                 crate::fetch::connected();
@@ -297,7 +352,7 @@ async fn connect(running: &mut Option<Session>, keeper: &mut Keeper, c: Rc<Conne
     match start(text, profile, options, tun, port, kill_switch, mtu).await {
         Ok(s) => {
             *running = Some(s);
-            emit(json!({ "ev": "started", "mode": if tun { "tun" } else { "proxy" }, "port": port }));
+            emit(started(tun, port));
             keeper.started(c.clone());
             #[cfg(windows)]
             crate::fetch::connected();
@@ -310,10 +365,13 @@ async fn connect(running: &mut Option<Session>, keeper: &mut Keeper, c: Rc<Conne
     }
 }
 
-pub fn spawn() -> mpsc::UnboundedSender<Cmd> {
+pub fn spawn(blocked: bool) -> mpsc::UnboundedSender<Cmd> {
     rv_net::set_system_servers(network_dns);
     #[cfg(windows)]
-    rv_net::set_direct_v6(tun::direct_v6);
+    {
+        rv_net::set_direct_v6(tun::direct_v6);
+        rv_core::plugin::set_protect(tun::protect_inside());
+    }
     let (tx, mut rx) = mpsc::unbounded_channel::<Cmd>();
     std::thread::Builder::new()
         .name("rv-core".into())
@@ -323,7 +381,7 @@ pub fn spawn() -> mpsc::UnboundedSender<Cmd> {
             local.block_on(&rt, async move {
                 let mut running: Option<Session> = None;
                 let mut connecting: Option<(Rc<Connect>, Checking)> = None;
-                let mut keeper = Keeper::default();
+                let mut keeper = Keeper { blocked, ..Keeper::default() };
                 let mut stats = true;
                 let mut tick = stats_interval();
                 loop {
@@ -391,10 +449,10 @@ pub fn spawn() -> mpsc::UnboundedSender<Cmd> {
                                 *check = checking(c);
                             }
                         }
-                        Cmd::Start { text, profile, options, tun, port, kill_switch, mtu, keep } => {
+                        Cmd::Start { text, profile, options, tun, port, kill_switch, mtu, keep, keep_flows } => {
                             #[cfg(windows)]
                             let kill_switch = kill_switch || tun::strict();
-                            let c = Rc::new(Connect { text, profile, options, tun, port, kill_switch, mtu, keep });
+                            let c = Rc::new(Connect { text, profile, options, tun, port, kill_switch, mtu, keep, keep_flows });
                             #[cfg(windows)]
                             if tun && kill_switch && tun::capable()
                                 && let Err(e) = tun::hold()
@@ -445,6 +503,18 @@ pub fn spawn() -> mpsc::UnboundedSender<Cmd> {
                                 end(s, false).await;
                             }
                         }
+                        Cmd::Leave => {
+                            connecting = None;
+                            let hold = keeper.blocked || running.as_ref().is_some_and(|s| s.tun && s.kill_switch);
+                            if let Some(s) = running.take() {
+                                end(s, !hold).await;
+                            }
+                            keeper.forget();
+                            keeper.blocked = guard(hold, hold);
+                        }
+                        Cmd::Settle(done) => {
+                            let _ = done.send(keeper.blocked);
+                        }
                         Cmd::Ping { ticket, generation, text, names, mode, parallel, timeout_ms, url, tune } => {
                             let protect = tun::capable().then(tun::protect);
                             tokio::task::spawn_local(async move {
@@ -494,7 +564,7 @@ pub fn spawn() -> mpsc::UnboundedSender<Cmd> {
                                     Some(u) => rv_core::ping::direct(&u, protect, Duration::from_millis(timeout_ms.clamp(1000, 30_000)))
                                         .await
                                         .map_err(|e| rv_core::explain::explain(&e)),
-                                    None => Err(format!("bad url: {url}")),
+                                    None => Err(rv_core::tr!("Неверный адрес страницы: {url}", "Invalid page address: {url}")),
                                 };
                                 emit(match r {
                                     Ok(ms) => json!({ "ev": "direct", "req": req, "ms": ms }),
@@ -547,7 +617,7 @@ fn prepared(config: &str, profile: &str, options: &Value) -> Result<rv_config::P
     server_dns(options);
     let profiles = rv_config::parse_subscription(config).map_err(|e| e.to_string())?;
     let mut p = rv_config::find_profile(&profiles, profile).ok_or_else(|| {
-        if rv_core::lang::english() { format!("No server \"{profile}\"") } else { format!("Нет сервера «{profile}»") }
+        if rv_core::lang::english() { format!("No server “{profile}”") } else { format!("Нет сервера «{profile}»") }
     })?;
     rv_core::tune::Tune::from_json(options)?.apply(&mut p)?;
     Ok(p)
@@ -581,7 +651,6 @@ async fn check(config: &str, profile: &str, options: &Value, protect: Option<rv_
 }
 
 fn connection_options(options: &Value, use_tun: bool, system_dns: rv_core::engine::SystemDns) -> Result<Options, String> {
-    let debug = options.get("debugLog").and_then(Value::as_bool).unwrap_or(false);
     let user_rules = rv_core::procroute::wrap(text(options, "userRules"), text(options, "processes"), text(options, "processesMode"))?;
     let user_rules = rv_core::portroute::wrap(&user_rules, text(options, "directPorts"))?;
     Ok(Options {
@@ -591,26 +660,35 @@ fn connection_options(options: &Value, use_tun: bool, system_dns: rv_core::engin
         fake_dns: !use_tun || options.get("fakeDns").and_then(Value::as_bool).unwrap_or(false),
         ipv4_only: options.get("ipv4Only").and_then(Value::as_bool).unwrap_or(false),
         owner: Some(owner::owner()),
-        log_apps: debug,
         sub_routing: options.get("subRouting").filter(|v| v.is_object()).cloned(),
         on_failing: Some(std::sync::Arc::new(|failing| emit(json!({ "ev": if failing { "failing" } else { "recovered" } })))),
+        #[cfg(windows)]
+        on_loop: use_tun.then(|| std::sync::Arc::new(tun::detour) as rv_core::engine::Detour),
+        #[cfg(not(windows))]
+        on_loop: None,
         dns: options
             .get("dns")
             .and_then(|v| v.as_array())
             .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
             .unwrap_or_default(),
         background: false,
-        proxy_hosts: Vec::new(),
         #[cfg(windows)]
         no_direct_fallback: tun::strict() || options.get("killSwitch").and_then(Value::as_bool).unwrap_or(false),
         #[cfg(not(windows))]
         no_direct_fallback: options.get("killSwitch").and_then(Value::as_bool).unwrap_or(false),
+        gateway: None,
+        proxy_hosts: options
+            .get("proxyHosts")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+            .unwrap_or_default(),
     })
 }
 
 pub fn routing(config: &str, profile: &str, options: &Value, use_tun: bool) -> Result<Value, String> {
     let profiles = rv_config::parse_subscription(config).map_err(|e| e.to_string())?;
-    let mut p = rv_config::find_profile(&profiles, profile).ok_or_else(|| "no such profile".to_string())?;
+    let mut p =
+        rv_config::find_profile(&profiles, profile).ok_or_else(|| rv_core::tr!("Нет сервера «{profile}»", "No server “{profile}”"))?;
     rv_core::tune::Tune::from_json(options)?.apply(&mut p)?;
     let mut opts = connection_options(options, use_tun, std::sync::Arc::new(std::sync::Mutex::new(system_dns())))?;
     let geo = geodat::apply(&mut opts, &options["geoSources"], &crate::store::geo_dir());
@@ -634,13 +712,7 @@ fn no_system_dns(p: &mut rv_config::Profile) {
     });
 }
 
-fn engine(
-    config: &str,
-    profile: &str,
-    options: &Value,
-    use_tun: bool,
-    sys_dns: rv_core::engine::SystemDns,
-) -> Result<Rc<Engine>, String> {
+fn engine(config: &str, profile: &str, options: &Value, use_tun: bool, sys_dns: rv_core::engine::SystemDns) -> Result<Rc<Engine>, String> {
     let mut p = prepared(config, profile, options)?;
     let mut opts = connection_options(options, use_tun, sys_dns)?;
     if opts.no_direct_fallback {
@@ -669,6 +741,15 @@ fn engine(
     Ok(engine)
 }
 
+fn tun_handler(engine: Rc<Engine>, dns: &rv_core::engine::SystemDns) -> Rc<EngineHandler> {
+    // The names of direct sites do not go to the provider's server either, they stay with the servers of the profile.
+    #[cfg(windows)]
+    if tun::strict() {
+        return Rc::new(EngineHandler::new(engine));
+    }
+    Rc::new(EngineHandler::new(engine).with_system_dns(dns.clone()))
+}
+
 async fn start(
     config: &str,
     profile: &str,
@@ -689,10 +770,10 @@ async fn start(
         let nets = direct_nets(&engine);
         let cfg = tun::config(mtu, kill_switch, ipv4_only, net_rx).await.map_err(|why| Fault { why, passing: tun::capable() })?;
         tun::capture(&engine.tunnel_nets());
-        tun::direct(&nets);
+        tun::direct(&nets, false);
         #[cfg(unix)]
         let fd = crate::fd::FdGuard::new(cfg.fd);
-        let handler = Rc::new(EngineHandler::new(engine));
+        let handler = tun_handler(engine, &sys_dns);
         let h = handler.clone();
         let task = tokio::task::spawn_local(async move {
             #[cfg(unix)]
@@ -703,21 +784,31 @@ async fn start(
             task,
             stop: Some(stop_tx),
             tun: true,
-            handler: Some(handler),
-            engine: None,
+            handler,
+            port,
             network: Some(net_tx),
             system_dns: sys_dns,
             mtu,
             kill_switch,
             ipv4_only,
+            _fetch: None,
         });
     }
     let listener = TcpListener::bind(("127.0.0.1", port)).await.map_err(|e| {
-        let busy = if rv_core::lang::english() { format!("Port {port} is busy") } else { format!("Порт {port} занят") };
-        Fault::lasting(if e.kind() == std::io::ErrorKind::AddrInUse { busy } else { format!("{busy}: {e}") })
+        Fault::lasting(if e.kind() == std::io::ErrorKind::AddrInUse {
+            rv_core::tr!("Порт {port} занят", "Port {port} is busy")
+        } else {
+            rv_core::tr!("Не удалось открыть порт {port}: {e}", "Couldn't open port {port}: {e}")
+        })
     })?;
-    let task = tokio::task::spawn_local(serve(engine.clone(), listener));
-    Ok(Session { task, stop: None, tun: false, handler: None, engine: Some(engine), network: None, system_dns: sys_dns, mtu, kill_switch, ipv4_only })
+    let handler = Rc::new(EngineHandler::new(engine));
+    let h = handler.clone();
+    let task = tokio::task::spawn_local(async move {
+        proxy::serve(listener, h).await;
+        Ok(())
+    });
+    let _fetch = Some(crate::fetch::Via::new(port));
+    Ok(Session { task, stop: None, tun: false, handler, port, network: None, system_dns: sys_dns, mtu, kill_switch, ipv4_only, _fetch })
 }
 
 const DIRECT_NETS_MAX: usize = 64;
@@ -730,29 +821,6 @@ fn direct_nets(e: &Engine) -> Vec<(IpAddr, u8)> {
         nets.truncate(DIRECT_NETS_MAX);
     }
     nets
-}
-
-const ACCEPT_RETRY: Duration = Duration::from_millis(50);
-
-async fn serve(engine: Rc<Engine>, listener: TcpListener) -> std::io::Result<()> {
-    let mut conns = tokio::task::JoinSet::new();
-    loop {
-        tokio::select! {
-            a = listener.accept() => {
-                let Ok((s, src)) = a else {
-                    tokio::time::sleep(ACCEPT_RETRY).await;
-                    continue;
-                };
-                let engine = engine.clone();
-                conns.spawn_local(async move {
-                    if let Err(e) = proxy::handle(&engine, s, src).await {
-                        tracing::debug!("proxy conn: {e}");
-                    }
-                });
-            }
-            Some(_) = conns.join_next(), if !conns.is_empty() => {}
-        }
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -951,10 +1019,8 @@ mod tests {
         EVENTS.lock().unwrap().clear();
         crate::set_emit(|v| EVENTS.lock().unwrap().push(v));
         let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let text = format!(
-            "vless://9205c503-358f-4d8d-a081-20c98eddf64a@{}?type=tcp&security=tls&sni=a.example#t",
-            silent.local_addr().unwrap()
-        );
+        let text =
+            format!("vless://9205c503-358f-4d8d-a081-20c98eddf64a@{}?type=tcp&security=tls&sni=a.example#t", silent.local_addr().unwrap());
         let start = |profile: &str| super::Cmd::Start {
             text: text.clone(),
             profile: profile.into(),
@@ -964,8 +1030,9 @@ mod tests {
             kill_switch: false,
             mtu: 1500,
             keep: false,
+            keep_flows: false,
         };
-        let tx = super::spawn();
+        let tx = super::spawn(false);
         let _ = tx.send(start("t"));
         let (_held, _) = silent.accept().unwrap();
         let t0 = std::time::Instant::now();
@@ -992,6 +1059,7 @@ mod tests {
             kill_switch: false,
             mtu: 1500,
             keep: true,
+            keep_flows: false,
         });
         let fault = |passing| super::Fault { why: "x".into(), passing };
         let left = |k: &super::Keeper| {
@@ -1032,6 +1100,21 @@ mod tests {
         let e = std::rc::Rc::new(Engine::new(&p, &Default::default(), None, &o).unwrap());
         assert_eq!(hops(&e, "nas.lan")[0], DnsHop::Direct(old_dns));
 
+        let own = Options {
+            routing: RoutingMode::Global,
+            system_dns: sys_dns.clone(),
+            dns: vec!["1.1.1.1".into()],
+            user_rules: "DOMAIN-SUFFIX,direct.example,DIRECT".into(),
+            ..Options::default()
+        };
+        let tun = super::tun_handler(std::rc::Rc::new(Engine::new(&profile(), &Default::default(), None, &own).unwrap()), &sys_dns);
+        for (name, local) in [("router.lan", true), ("panel.direct.example", true), ("far.example", false)] {
+            let rv_tun::DnsRoute::Servers(s) = rv_tun::Handler::dns_route(&*tun, &rv_core::dns::query_for(name, 1)) else {
+                panic!("{name}")
+            };
+            assert_eq!(matches!(s[0].0, rv_tun::DnsHop::Direct(a) if a == old_dns), local, "{name}");
+        }
+
         *super::NETWORK_DNS_CACHE.lock().unwrap() = Some((std::time::Instant::now(), vec![old_dns.ip()]));
         super::clear_network_dns_cache();
         assert!(super::NETWORK_DNS_CACHE.lock().unwrap().is_none());
@@ -1042,20 +1125,24 @@ mod tests {
                 let (net_tx, net_rx) = tokio::sync::watch::channel(0u64);
                 let (mut local_a, _local_b) = tokio::io::duplex(64);
                 let (mut remote_a, _remote_b) = tokio::io::duplex(64);
-                let relay = tokio::task::spawn_local(async move { rv_core::pipe::copy(&mut local_a, &mut remote_a, Duration::from_secs(60)).await });
+                let relay =
+                    tokio::task::spawn_local(
+                        async move { rv_core::pipe::copy(&mut local_a, &mut remote_a, Duration::from_secs(60)).await },
+                    );
                 tokio::task::yield_now().await;
 
                 let session = super::Session {
                     task: tokio::task::spawn_local(async { Ok(()) }),
                     stop: None,
                     tun: true,
-                    handler: None,
-                    engine: Some(e.clone()),
+                    handler: std::rc::Rc::new(rv_host::EngineHandler::new(e.clone())),
+                    port: 0,
                     network: Some(net_tx),
                     system_dns: sys_dns,
                     mtu: 1500,
                     kill_switch: false,
                     ipv4_only: false,
+                    _fetch: None,
                 };
                 session.refresh_dns(vec![new_dns]);
                 assert_eq!(hops(&e, "nas.lan")[0], DnsHop::Direct(new_dns));

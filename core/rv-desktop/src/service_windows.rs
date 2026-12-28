@@ -241,8 +241,7 @@ fn serve(pipe: Arc<Pipe>) {
     let started = admit(&pipe).and_then(|(hello, client, token)| {
         let _turn = lock(&TURN);
         launch(hello, &client, &token, &pipe).map_err(|e| {
-            let text =
-                if hello.english { "The elevated core didn't start" } else { "Ядро с правами не запустилось" };
+            let text = if hello.english { "The VPN service didn't start" } else { "Служба VPN не запустилась" };
             format!("{text}: {e}")
         })
     });
@@ -301,7 +300,8 @@ fn admit(pipe: &Arc<Pipe>) -> Result<(Hello, String, OwnedHandle), String> {
     while line.len() < HELLO_MAX && b[0] != b'\n' && end.read(&mut b).unwrap_or(0) == 1 {
         line.push(b[0]);
     }
-    let hello = Hello::parse(&line).ok_or("unknown greeting")?;
+    let hello =
+        Hello::parse(&line).ok_or_else(|| rv_core::lang::t("Неизвестный запрос к службе VPN", "Unknown request to the VPN service"))?;
     let say = |ru: &str, en: &str| if hello.english { en } else { ru }.to_string();
     let known = || -> io::Result<(String, OwnedHandle)> {
         let process = unsafe { own(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pipe.client()?)) }?;
@@ -316,13 +316,13 @@ fn admit(pipe: &Arc<Pipe>) -> Result<(Hello, String, OwnedHandle), String> {
         tracing::warn!("client {client} is not the app the access was granted to");
         return Err(say(
             "Режим «Весь трафик» разрешён другой копии anet: разрешите его в настройках ещё раз",
-            "\"All traffic\" mode is allowed for another copy of anet: allow it in settings again",
+            "“All traffic” mode is allowed for another copy of anet: allow it in settings again",
         ));
     }
     let admin = admin(&token).map_err(|e| e.to_string())?.ok_or_else(|| {
         say(
             "Режим «Весь трафик» работает только в учётной записи администратора Windows",
-            "\"All traffic\" mode works only in a Windows administrator account",
+            "“All traffic” mode works only in a Windows administrator account",
         )
     })?;
     Ok((hello, client, admin))
@@ -537,7 +537,9 @@ fn halt(dir: &Path) -> Result<Option<Scm>, Fail> {
     if let Some(s) = &service {
         match s.configure(SERVICE_DISABLED, None) {
             Err(e) if !is(&e, ERROR_SERVICE_MARKED_FOR_DELETE) => return Err((Step::Stop, e)),
-            _ => at(Step::Stop, s.stop(STOP_LIMIT + SHUTDOWN_LIMIT))?,
+            _ => at(Step::Stop, s.stop(STOP_LIMIT + SHUTDOWN_LIMIT)).inspect_err(|_| {
+                let _ = s.configure(SERVICE_DEMAND_START, None);
+            })?,
         }
     }
     let inside = format!("{}\\", dir.to_string_lossy().to_lowercase());
@@ -561,7 +563,7 @@ fn register(dir: &Path, client: &str) -> io::Result<()> {
             }
             r => r?,
         };
-        let about = rv_core::lang::t("Подключает режим «Весь трафик»", "Runs \"All traffic\" mode");
+        let about = rv_core::lang::t("Подключает режим «Весь трафик»", "Runs “All traffic” mode");
         service.describe(about, SHUTDOWN_LIMIT)?;
         win::set_clients(&merge(win::clients(), client))?;
         let start = if service.start_type()? == SERVICE_DISABLED { SERVICE_DEMAND_START } else { SERVICE_NO_CHANGE };

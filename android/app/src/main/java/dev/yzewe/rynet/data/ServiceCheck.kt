@@ -46,6 +46,11 @@ object ServiceCheck {
         return found
     }
 
+    fun opened(services: List<Service>, found: Map<String, Access>): Int? {
+        val all = shown(services, found)
+        return if (services.any { all[it.probe] == Access.Open || all[it.probe] == Access.Blocked }) services.count { all[it.probe] == Access.Open } else null
+    }
+
     fun shown(services: List<Service>, found: Map<String, Access>): Map<String, Access> {
         val alive = services.any { found[it.probe].let { a -> a == Access.Open || a == Access.Blocked } }
         return found.mapValues { (_, a) -> if (a != Access.Silent) a else if (alive) Access.Blocked else Access.Unknown }

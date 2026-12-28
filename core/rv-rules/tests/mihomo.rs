@@ -20,7 +20,7 @@ fn common_mappings_and_targets() {
     assert_eq!(t.rules[6]["sourcePort"], "12");
     assert_eq!(t.rules[7]["network"], "udp");
     assert_eq!(t.rules[8]["outboundTag"], "block");
-    assert!(t.warnings.iter().any(|w| w.contains("sourcePort")));
+    assert_eq!(t.warnings.iter().any(|w| w.contains("sourcePort")), !cfg!(feature = "router"));
     assert!(t.warnings.iter().any(|w| w.contains("IP-ASN")));
     assert_eq!(t.warnings.iter().filter(|w| w.contains("unknown target")).count(), 1)
 }
@@ -93,6 +93,7 @@ fn translated_rules_precede_subscription_and_final_catches_remaining() {
     rules.splice(0..0, translated.rules);
     let router = Router::new(&config, &GeoData::default()).unwrap();
     let ctx = |domain| RouteCtx {
+        source: None,
         domain,
         ip: Some("93.184.216.34".parse::<IpAddr>().unwrap()),
         port: 443,
@@ -154,7 +155,10 @@ MATCH,PROXY",
     );
     assert!(t.warnings.is_empty(), "{:?}", t.warnings);
     assert_eq!(t.rules.len(), 5, "{:?}", t.rules);
-    assert_eq!(t.rules[0]["except"], json!([{ "domain": ["domain:ozon.test", "full:b.a.test"] }, { "processName": ["com.browser"] }, { "network": "udp", "port": "53" }]));
+    assert_eq!(
+        t.rules[0]["except"],
+        json!([{ "domain": ["domain:ozon.test", "full:b.a.test"] }, { "processName": ["com.browser"] }, { "network": "udp", "port": "53" }])
+    );
     let r = Router::new(&json!({ "rules": t.rules }), &GeoData::default()).unwrap();
     assert!(r.warnings().is_empty() && r.uses_process() && r.needs_domain());
     let tcp = |d, ip, app| went(&r, d, ip, 443, Network::Tcp, app);
@@ -173,8 +177,16 @@ MATCH,PROXY",
 
 #[test]
 fn neighbours_with_one_target_become_one_rule_and_keep_the_order() {
-    let lines: Vec<String> = (0..500).map(|i| format!("DOMAIN-SUFFIX,s{i}.test,DIRECT\nPROCESS-NAME,com.app{i},DIRECT\nIP-CIDR,10.{}.{}.0/24,DIRECT", i / 256, i % 256)).collect();
-    let t = translate(&format!("{}\nDOMAIN-SUFFIX,s1.test,REJECT\nDOMAIN-SUFFIX,late.test,DIRECT\nGEOIP,ru,DIRECT\nIP-CIDR,11.0.0.0/8,DIRECT", lines.join("\n")), &targets());
+    let lines: Vec<String> = (0..500)
+        .map(|i| format!("DOMAIN-SUFFIX,s{i}.test,DIRECT\nPROCESS-NAME,com.app{i},DIRECT\nIP-CIDR,10.{}.{}.0/24,DIRECT", i / 256, i % 256))
+        .collect();
+    let t = translate(
+        &format!(
+            "{}\nDOMAIN-SUFFIX,s1.test,REJECT\nDOMAIN-SUFFIX,late.test,DIRECT\nGEOIP,ru,DIRECT\nIP-CIDR,11.0.0.0/8,DIRECT",
+            lines.join("\n")
+        ),
+        &targets(),
+    );
     assert_eq!(t.rules.len(), 7);
     assert_eq!(t.rules[0]["domain"].as_array().unwrap().len(), 500);
     let r = Router::new(&json!({ "rules": t.rules }), &GeoData::default()).unwrap();

@@ -1,6 +1,7 @@
 package dev.yzewe.rynet.data
 
 import androidx.test.core.app.ApplicationProvider
+import dev.yzewe.rynet.ui.splitCountries
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -25,10 +26,19 @@ class AutoSelectTest {
     }
 
     @Test
+    fun markedCountriesAndTheLargestOnesStayInSight() {
+        val all = "DE DE DE NL NL NL NL FI FI PL RU US".split(" ")
+        assertEquals(listOf("NL", "DE") to 4, splitCountries(all, emptyList()).let { it.first to it.second.size })
+        assertEquals(listOf("RU", "NL"), splitCountries(all, listOf("RU")).first)
+        assertEquals(4, splitCountries(all, listOf("RU", "US", "PL", "KZ")).first.size)
+        assertEquals(emptyList<String>(), splitCountries("DE DE NL NL FI".split(" "), emptyList()).second)
+    }
+
+    @Test
     fun learningFollowsTheServerAddressNotItsName() {
-        val a = profile("Москва").copy(server = "84.201.140.7:443", sni = "vk.com")
+        val a = profile("Москва").copy(server = "203.0.113.7:443", sni = "vk.com")
         assertEquals(AutoSelect.sig(a), AutoSelect.sig(a.copy(remarks = "Переименован", name = "Переименован")))
-        assertTrue(AutoSelect.sig(a) != AutoSelect.sig(a.copy(server = "84.201.140.8:443")))
+        assertTrue(AutoSelect.sig(a) != AutoSelect.sig(a.copy(server = "203.0.113.8:443")))
     }
 
     @Test
@@ -54,6 +64,28 @@ class AutoSelectTest {
     fun preferredOnesWinOnlyWhenThereAreAny() {
         assertEquals(listOf(2, 4), AutoSelect.preferring(listOf(1, 2, 3, 4)) { it % 2 == 0 })
         assertEquals(listOf(1, 3), AutoSelect.preferring(listOf(1, 3)) { it % 2 == 0 })
+    }
+
+    @Test
+    fun aPreferredTransportWinsOnlyNearTheFastest() {
+        fun r(ms: Int, liked: Boolean = false, now: Boolean = false, samples: Int = 3) = AutoSelect.Rated(ms, liked, now, samples)
+        assertEquals("close enough", 1, AutoSelect.pick(listOf(r(100), r(140, liked = true)), 50))
+        assertEquals("too slow", 0, AutoSelect.pick(listOf(r(100), r(400, liked = true)), 50))
+        assertEquals("nothing preferred", 0, AutoSelect.pick(listOf(r(100), r(140)), 50))
+        assertEquals("moves over from a live server", 1, AutoSelect.pick(listOf(r(100, now = true), r(140, liked = true)), 50))
+        assertEquals("not after a single answer", 0, AutoSelect.pick(listOf(r(100, now = true), r(140, liked = true, samples = 1)), 50))
+        assertEquals("the current one is not dropped at once", 1, AutoSelect.pick(listOf(r(100), r(190, liked = true, now = true)), 50))
+        assertEquals("but is dropped when it gets slow", 0, AutoSelect.pick(listOf(r(100), r(260, liked = true, now = true)), 50))
+        assertEquals("a failed one has no bonus", 0, AutoSelect.pick(listOf(r(100), r(190, liked = true, now = true)), 50, failed = true))
+        assertEquals(-1, AutoSelect.pick(emptyList(), 50))
+    }
+
+    @Test
+    fun bothKindsAreMeasuredWhenOneIsPreferred() {
+        assertEquals(listOf(2, 1, 4, 3, 5), AutoSelect.mixed(listOf(1, 2, 3, 4, 5)) { it % 2 == 0 })
+        assertEquals(listOf(1, 2, 3), AutoSelect.mixed(listOf(1, 2, 3)) { false })
+        assertEquals(listOf(100, 130, 141), AutoSelect.leading(listOf(100, 110, 120, 130, 141), 50, { it > 125 }) { it })
+        assertEquals(listOf(100, 110, 120), AutoSelect.leading(listOf(120, 100, 110, 130), 50, { false }) { it })
     }
 
     @Test

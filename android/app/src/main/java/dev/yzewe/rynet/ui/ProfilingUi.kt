@@ -2,6 +2,8 @@ package dev.yzewe.rynet.ui
 
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,7 +28,9 @@ internal fun ProfilingSection(vpnOn: Boolean, extra: List<Item> = emptyList()) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var dumping by remember { mutableStateOf(false) }
-    var tracing by remember { mutableStateOf(Profiling.isTracing) }
+    val trace by Profiling.tracing.collectAsState()
+    val tracing = trace != null
+    var started by remember { mutableStateOf(tracing) }
     var note by remember { mutableStateOf<String?>(null) }
 
     fun dump() {
@@ -49,20 +53,24 @@ internal fun ProfilingSection(vpnOn: Boolean, extra: List<Item> = emptyList()) {
     }
 
     fun trace() {
-        if (!tracing) {
-            Profiling.clean(ctx)
-            runCatching { Profiling.startTrace(ctx) }
-                .onSuccess {
-                    tracing = true
-                    note = ctx.getString(R.string.settings_prof_tracing)
-                }
-                .onFailure { note = ctx.getString(R.string.settings_prof_trace_failed, it.message) }
-        } else {
-            val f = Profiling.stopTrace()
-            tracing = false
-            note = null
-            if (f != null && f.exists()) ctx.shareFiles(listOf(f), ctx.getString(R.string.settings_prof_trace_chooser), DUMP_TYPE) else note = ctx.getString(R.string.settings_prof_trace_empty)
+        if (tracing) {
+            Profiling.stopTrace()
+            return
         }
+        Profiling.clean(ctx)
+        runCatching { Profiling.startTrace(ctx) }
+            .onSuccess {
+                started = true
+                note = ctx.getString(R.string.settings_prof_tracing)
+            }
+            .onFailure { note = ctx.getString(R.string.settings_prof_trace_failed) }
+    }
+    LaunchedEffect(tracing) {
+        if (tracing || !started) return@LaunchedEffect
+        started = false
+        val f = Profiling.stopTrace()
+        note = if (f != null && f.exists()) null else ctx.getString(R.string.settings_prof_trace_empty)
+        if (f != null && f.exists()) ctx.shareFiles(listOf(f), ctx.getString(R.string.settings_prof_trace_chooser), DUMP_TYPE)
     }
 
     Header(stringResource(R.string.settings_prof))
@@ -73,6 +81,7 @@ internal fun ProfilingSection(vpnOn: Boolean, extra: List<Item> = emptyList()) {
                 stringResource(R.string.settings_prof_dump),
                 null,
                 action = true,
+                plays = true,
                 busy = dumping,
                 enabled = !tracing,
                 onClick = ::dump
@@ -82,6 +91,7 @@ internal fun ProfilingSection(vpnOn: Boolean, extra: List<Item> = emptyList()) {
                 if (tracing) stringResource(R.string.settings_prof_stop) else stringResource(R.string.settings_prof_trace),
                 null,
                 action = true,
+                plays = true,
                 enabled = !dumping,
                 onClick = ::trace
             )

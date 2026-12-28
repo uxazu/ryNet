@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,7 +32,7 @@ import dev.yzewe.rynet.data.Selection
 import dev.yzewe.rynet.data.ServerInfo
 import dev.yzewe.rynet.data.ServerSort
 
-class AllEntry(val sub: String, val p: Profile, val ping: Int?, val error: String?, val waiting: Boolean) {
+class AllEntry(val sub: String, val p: Profile, val ping: Int?, val error: String?, val waiting: Boolean, val title: String = "") {
     val key: String get() = sub + "\u001f" + p.remarks
     val selection: Selection get() = Selection(sub, p.remarks)
 }
@@ -49,25 +50,29 @@ fun AllServersContent(
     query: String,
     onAuto: () -> Unit,
     columns: Int? = null,
+    last: Set<Selection> = emptySet(),
     navInset: Boolean = true,
     onLongClick: (AllEntry) -> Unit,
     onSelect: (AllEntry) -> Unit
 ) {
     val c = MaterialTheme.colorScheme
     val q = query.trim()
-    val shown = remember(entries, q, sort) {
+    val shown = remember(entries, q, sort, last) {
         val words = queryWords(q)
         val found = if (words.isEmpty()) entries else entries.filter { it.p.matches(words) }
         when (sort) {
-            ServerSort.Ping -> found.sortedBy { it.ping?.takeIf { v -> v >= 0 } ?: Int.MAX_VALUE }
-            ServerSort.Name -> found.sortedBy { it.p.name.lowercase() }
+            ServerSort.Ping -> found.sortedWith(compareBy<AllEntry> { it.selection in last }.thenBy { it.ping?.takeIf { v -> v >= 0 } ?: Int.MAX_VALUE })
+            ServerSort.Name -> found.sortedWith(compareBy<AllEntry> { it.selection in last }.thenBy { it.p.name.lowercase() })
             else -> found
         }
     }
+    val twins = remember(entries) { entries.groupBy { it.p.name }.filterValues { l -> l.distinctBy { it.sub }.size > 1 }.keys }
     val top = if (q.isEmpty()) shown.filter { it.key in pinned } else emptyList()
     val rest = shown.filter { it !in top }
     val nav = if (navInset) navBottom() else 0.dp
     val placement = Springs.spatial<IntOffset>()
+    val state = rememberLazyGridState()
+    KeepTop(state, top.size)
     val since = rememberEnterStart()
 
     @Composable
@@ -79,7 +84,9 @@ fun AllServersContent(
     )
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val cols = adaptiveColumns(maxWidth.value.toInt(), columns)
+        val tight = tightTile(maxWidth, cols)
         LazyVerticalGrid(
+            state = state,
             columns = GridCells.Fixed(cols),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = nav + 96.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -94,7 +101,7 @@ fun AllServersContent(
             if (top.isNotEmpty()) {
                 item(key = "pin-h", span = { GridItemSpan(maxLineSpan) }) { header(stringResource(R.string.servers_pinned_count, top.size)) }
                 itemsIndexed(top, key = { _, e -> "pin:" + e.key }) { j, e ->
-                    ServerTile(e.p, e.ping, e.error, e.selection == selected, cols == 1, info, Modifier.animateItem(placementSpec = placement).enter(j / cols, since), waiting = e.waiting, onLongClick = { onLongClick(e) }) { onSelect(e) }
+                    ServerTile(e.p, e.ping, e.error, e.selection == selected, cols == 1, info, Modifier.animateItem(placementSpec = placement).enter(j / cols, since), waiting = e.waiting, tight = tight, from = e.title.takeIf { e.p.name in twins }, onLongClick = { onLongClick(e) }) { onSelect(e) }
                 }
             }
             if (top.isNotEmpty() && rest.isNotEmpty() && q.isEmpty()) {
@@ -105,7 +112,7 @@ fun AllServersContent(
                 ServerTile(
                     e.p, e.ping, e.error, e.selection == selected, cols == 1, info,
                     Modifier.animateItem(placementSpec = placement).then(if (q.isEmpty()) Modifier.enter(from + j / cols, since) else Modifier),
-                    waiting = e.waiting, onLongClick = { onLongClick(e) }
+                    waiting = e.waiting, tight = tight, from = e.title.takeIf { e.p.name in twins }, onLongClick = { onLongClick(e) }
                 ) { onSelect(e) }
             }
             if (q.isNotEmpty() && shown.isEmpty()) {
@@ -121,10 +128,11 @@ private fun AutoTile(active: Boolean, pick: AllEntry?, onClick: () -> Unit) {
     val view = androidx.compose.ui.platform.LocalView.current
     val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val bg by androidx.compose.animation.animateColorAsState(if (active) c.secondaryContainer else c.card, Springs.effects(), label = "autoTile")
-    val fg = if (active) c.onSecondaryContainer else c.onSurface
+    val fg = inkOn(bg, c.onSurface, c.onSecondaryContainer)
+    val spot by androidx.compose.animation.animateColorAsState(if (active) c.primary else c.primaryContainer, Springs.effects(), label = "autoSpot")
     androidx.compose.foundation.layout.Row(
-        Modifier.fillMaxWidth().heightIn(min = 60.dp).pressSquish(src, 0.97f).remoteFocus(src, MaterialTheme.shapes.largeIncreased)
-            .clip(MaterialTheme.shapes.largeIncreased).background(bg)
+        Modifier.fillMaxWidth().heightIn(min = 60.dp).pressSquish(src).remoteFocus(src, Segments.Card)
+            .clip(Segments.Card).background(bg)
             .clickable(src, PressGlow) {
                 view.haptic(Haptic.Tap)
                 onClick()
@@ -133,9 +141,9 @@ private fun AutoTile(active: Boolean, pick: AllEntry?, onClick: () -> Unit) {
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
     ) {
         androidx.compose.foundation.layout.Box(
-            Modifier.size(width = 58.67.dp, height = 44.dp).clip(MaterialTheme.shapes.medium).background(if (active) c.primary else c.primaryContainer),
+            Modifier.size(width = 58.67.dp, height = 44.dp).clip(MaterialTheme.shapes.medium).background(spot),
             contentAlignment = androidx.compose.ui.Alignment.Center
-        ) { androidx.compose.material3.Icon(Glyph.Auto, null, tint = if (active) c.onPrimary else c.onPrimaryContainer, modifier = Modifier.size(24.dp)) }
+        ) { androidx.compose.material3.Icon(Glyph.Auto, null, tint = inkOn(spot, c.onPrimaryContainer, c.onPrimary), modifier = Modifier.size(24.dp)) }
         androidx.compose.foundation.layout.Spacer(Modifier.width(14.dp))
         androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
             Text(stringResource(R.string.servers_auto_select), style = MaterialTheme.typography.titleMediumEmphasized, color = fg)
@@ -143,7 +151,7 @@ private fun AutoTile(active: Boolean, pick: AllEntry?, onClick: () -> Unit) {
                 Text(
                     listOfNotNull(e.p.flag.takeIf { it.isNotBlank() }, e.p.name).joinToString(" "),
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (active) fg.copy(alpha = 0.72f) else c.onSurfaceVariant,
+                    color = if (active) fg else c.onSurfaceVariant,
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )

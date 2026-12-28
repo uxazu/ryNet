@@ -156,7 +156,8 @@ fun AppSheet(
         }
     }
 
-    val bg = MaterialTheme.colorScheme.surfaceContainerLow
+    val scheme = MaterialTheme.colorScheme.lifted()
+    val bg = scheme.surfaceContainerLow
     val sheetBg = bg.copy(alpha = bg.alpha * bgAlpha)
     val base = MaterialTheme.motionScheme
     val settled = state.currentValue != SheetValue.Hidden
@@ -233,12 +234,14 @@ fun AppSheet(
         }
     }
     if (LocalInspectionMode.current) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-            Surface(shape = MaterialTheme.shapes.extraLarge.copy(bottomStart = CornerSize(0), bottomEnd = CornerSize(0)), color = bg) { body() }
+        MaterialTheme(scheme) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                Surface(shape = MaterialTheme.shapes.extraLarge.copy(bottomStart = CornerSize(0), bottomEnd = CornerSize(0)), color = bg) { body() }
+            }
         }
         return
     }
-    MaterialTheme(motionScheme = motion) {
+    MaterialTheme(scheme, motionScheme = motion) {
         ModalBottomSheet(
             onDismissRequest = { requestDismiss() },
             sheetState = state,

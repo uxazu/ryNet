@@ -1,8 +1,8 @@
 import { Theme, L, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Opt, Row, Cell, Strip, Line } from "types.slint";
-import { S, Pop, Art } from "state.slint";
-import { T, Icon, Pic, Glyph, Btn, IconBtn, Press, Scroll, Spinner, HintView, Pill, Shade, Card } from "kit.slint";
+import { S, Pop, Art, Focus, Drag, Slide } from "state.slint";
+import { T, Icon, Pic, Glyph, Btn, IconBtn, Press, Scroll, Spinner, HintView, Pill, Shade, Card, Hint } from "kit.slint";
 import { Rows, LongRows } from "rows.slint";
 import { Hero, NavBar, Mood } from "home.slint";
 import { Servers } from "servers.slint";
@@ -19,10 +19,9 @@ component Turn inherits Rectangle {
     property <float> t: root.up && root.on ? 1 : 0;
     property <float> a: root.up && root.on ? 1 : 0;
     property <length> shift: (1 - root.t) * root.way * (root.on ? 40px : -24px);
-    animate t { duration: root.on ? Motion.long : 140ms; easing: root.on ? Motion.glide : Motion.leave; }
-    animate a { duration: root.on ? 220ms : Motion.out; easing: Motion.fade; }
-    init => { if (root.way == 0) { root.up = true; } }
-    Timer { interval: 1ms; running: !root.up; triggered => { root.up = true; } }
+    animate t { delay: root.on ? 70ms : 0ms; duration: root.on ? Motion.long : 140ms; easing: root.on ? Motion.glide : Motion.leave; }
+    animate a { delay: root.on ? 70ms : 0ms; duration: root.on ? 210ms : 90ms; easing: Motion.fade; }
+    init => { if (root.way == 0 || root.t + root.a < 2) { root.up = true; } }
     x: root.across ? root.shift : 0px;
     y: root.across ? 0px : root.shift;
     opacity: root.a;
@@ -38,69 +37,99 @@ component MenuView inherits Rectangle {
     animate a { duration: Motion.out; easing: Motion.fade; }
     function shut() { root.left(); Pop.open = false; }
     property <int> cursor: -1;
+    property <int> at: -1;
+    pure function near(i: int, by: int) -> int {
+        Pop.items[i].kind == "" && !Pop.items[i].off ? i : mod(i + by + Pop.items.length, Pop.items.length)
+    }
+    function step(from: int, by: int) {
+        root.cursor = root.near(root.near(root.near(root.near(mod(from + by + Pop.items.length, Pop.items.length), by), by), by), by);
+    }
     property <length> tall: box.preferred-height;
     TouchArea { enabled: root.on; clicked => { root.shut(); } pointer-event(e) => { if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) { root.shut(); } } scroll-event(e) => { accept } }
     keys := FocusScope {
+        focus-on-click: false;
         key-pressed(e) => {
             if (e.text == Key.Escape) { root.shut(); return accept; }
-            if (e.text == Key.DownArrow) { root.cursor = mod(root.cursor + 1, Pop.items.length); return accept; }
-            if (e.text == Key.UpArrow) { root.cursor = root.cursor <= 0 ? Pop.items.length - 1 : root.cursor - 1; return accept; }
+            if (e.text == Key.DownArrow) { root.step(root.cursor >= 0 ? root.cursor : root.at, 1); return accept; }
+            if (e.text == Key.UpArrow) { root.step(max(0, root.cursor >= 0 ? root.cursor : root.at), -1); return accept; }
             if ((e.text == Key.Return || e.text == Key.Space) && root.cursor >= 0) { root.take(root.cursor); return accept; }
             accept
         }
     }
-    init => { keys.focus(); }
-    Timer { interval: 1ms; running: !root.up; triggered => { root.up = true; } }
+    init => {
+        keys.focus();
+        if (root.t + root.a < 2) { root.up = true; }
+    }
     function take(i: int) {
         if (Pop.items[i].kind != "" || Pop.items[i].off) { return; }
         root.shut();
+        if (Pop.target == "text") {
+            Pop.verb = Pop.items[i].id;
+            Pop.turn += 1;
+            return;
+        }
         S.act(Pop.target, Pop.items[i].id);
     }
     Shade { x: pane.x; y: pane.y; width: pane.width; height: pane.height; radius: pane.border-radius; opacity: root.a; }
     pane := Rectangle {
         property <length> tall: min(root.tall, root.height - 16px);
-        property <bool> below: Pop.y + self.tall <= root.height - 8px;
-        property <length> top: self.below ? Pop.y : max(8px, min(Pop.y - self.tall - 40px, root.height - self.tall - 8px) < 8px ? root.height - self.tall - 8px : Pop.y - self.tall - 40px);
+        property <bool> below: Pop.over || Pop.y + self.tall <= root.height - 8px;
+        property <length> top: Pop.over ? max(8px, min(root.height - self.tall - 8px, Pop.y - 4px - max(0, root.at) * 36px)) : self.below ? Pop.y : max(8px, min(Pop.y - self.tall - 40px, root.height - self.tall - 8px) < 8px ? root.height - self.tall - 8px : Pop.y - self.tall - 40px);
         opacity: root.a;
         x: max(8px, min(root.width - self.width - 8px, Pop.x > root.width - self.width - 8px || Pop.w > 0px ? Pop.x - (Pop.w > 0px ? self.width : 0px) : Pop.x));
-        y: self.below ? self.top : self.top + self.tall - self.height;
+        y: Pop.over ? self.top + (self.tall - self.height) / 2 : self.below ? self.top : self.top + self.tall - self.height;
         width: max(abs(Pop.w), min(Pop.items[0].sub == "" ? 320px : 420px, root.width - 16px, box.preferred-width));
         height: self.tall * (0.55 + 0.45 * root.t);
         border-radius: Theme.fluent ? Theme.sheet : 16px;
-        border-width: Theme.fluent ? 1px : 0px;
+        border-width: Theme.fluent ? Theme.hair : 0px;
         border-color: Theme.edge;
         background: Theme.menu;
         clip: true;
         Flickable {
-            y: 0px;
+            y: Pop.over ? (pane.height - pane.tall) / 2 : 0px;
             height: pane.tall;
             content-width: self.width;
             content-height: root.tall;
             mouse-drag-pan-enabled: false;
             box := VerticalLayout {
-                padding: 5px;
+                padding: Theme.fluent ? 4px : 5px;
+                spacing: Theme.fluent ? 4px : 0px;
                 for o[i] in Pop.items: VerticalLayout {
                     if o.kind == "info": VerticalLayout {
                         padding: 9px;
                         spacing: 3px;
                         if o.text != "": T { text: o.text; font-weight: 600; }
                         if o.sub != "": T { text: o.sub; font-size: 12px; color: o.bad ? Theme.bad : Theme.text2; wrap: word-wrap; max-width: 290px; overflow: clip; }
+                        if o.fill > 0: VerticalLayout {
+                            padding-top: 5px;
+                            Rectangle {
+                                height: 4px;
+                                border-radius: 2px;
+                                background: Theme.press;
+                                Rectangle { x: 0px; width: max(4px, parent.width * min(1, o.fill)); border-radius: 2px; background: o.fill >= 0.9 ? Theme.bad : Theme.accent; }
+                            }
+                        }
                     }
-                    if o.kind == "line": VerticalLayout { padding: Theme.fluent ? 5px : 0px; Rectangle { height: Theme.fluent ? 1px : 10px; background: Theme.fluent ? Theme.split : transparent; } }
+                    if o.kind == "line": VerticalLayout { padding-top: Theme.fluent ? 1px : 0px; padding-bottom: self.padding-top; Rectangle { height: Theme.fluent ? Theme.hair : 10px; background: Theme.fluent ? Theme.split : transparent; } }
                     if o.kind == "": Press {
-                        property <bool> lit: self.hot || root.cursor == i;
-                        height: o.sub != "" ? 52px : Theme.fluent ? 32px : 36px;
+                        property <bool> lit: root.cursor == i;
+                        init => { if (o.on) { root.at = i; } }
+                        changed hot => {
+                            if (self.hot) { root.cursor = i; }
+                            else if (root.cursor == i) { root.cursor = -1; }
+                        }
+                        height: o.sub != "" ? 52px : !Theme.fluent ? 36px : Pop.over ? 32px : 28px;
                         enabled: !o.off && root.on;
                         label: o.text;
-                        border-radius: Theme.fluent ? 4px : 11px;
+                        border-radius: !Theme.fluent ? 11px : Pop.over ? 3px : 4px;
                         opacity: o.off ? 0.45 : 1;
-                        background: Theme.fluent ? (self.lit || (o.on && Pop.w > 0px) ? Theme.faint : transparent) : o.on ? Theme.soft : self.down ? Theme.press : self.lit ? Theme.plain : transparent;
+                        background: Theme.fluent ? (self.down || (self.lit && o.on && Pop.w > 0px) ? Theme.press : self.lit || (o.on && Pop.w > 0px) ? Theme.faint : transparent) : o.on ? (self.lit ? Theme.soft.mix(Theme.on-soft, 0.93) : Theme.soft) : self.down ? Theme.press : self.lit ? Theme.plain : transparent;
                         animate background { duration: 100ms; easing: Motion.fade; }
                         clicked => { root.take(i); }
                         if Theme.fluent && o.on && Pop.w > 0px: Pill { x: 0px; y: (parent.height - self.height) / 2; }
                         HorizontalLayout {
-                            padding-left: Theme.fluent ? 12px : 9px;
-                            padding-right: 14px;
+                            padding-left: Theme.fluent ? 11px : 9px;
+                            padding-right: Theme.fluent ? 11px : 14px;
                             spacing: Theme.fluent ? 12px : 10px;
                             if o.icon != "": VerticalLayout { alignment: center; Pic { icon: o.icon; tint: o.bad ? Theme.bad : Theme.fluent ? Theme.text : Theme.text2; } }
                             VerticalLayout {
@@ -121,60 +150,65 @@ component MenuView inherits Rectangle {
 
 component DialogView inherits Rectangle {
     in property <bool> on;
+    in property <length> floor;
+    property <length> low: max(12px, root.floor);
+    animate low { duration: Motion.mid; easing: Motion.glide; }
     property <bool> up;
     property <float> t: root.up && root.on ? 1 : 0;
     property <float> a: root.up && root.on ? 1 : 0;
     animate t { duration: root.on ? Motion.long : Motion.out; easing: root.on ? Motion.glide : Motion.fade; }
     animate a { duration: root.on ? 200ms : Motion.out; easing: Motion.fade; }
-    Timer { interval: 1ms; running: !root.up; triggered => { root.up = true; } }
+    init => { if (root.t + root.a < 2) { root.up = true; } }
+    property <int> into: Focus.into;
+    changed into => { if (Focus.back) { shut.focus(); } else { first.focus(); } }
     background: #000000.with-alpha((Theme.fluent ? 0.3 : 0.36) * root.a);
-    TouchArea { clicked => { S.act("dlg:close", ""); } scroll-event(e) => { accept } }
-    property <length> chrome: 58px + (S.dialog-sub != "" ? sub.preferred-height + 6px : 0px) + (S.dialog-buttons.length > 0 ? (Theme.fluent ? 80px : 60px) : 16px);
+    TouchArea { enabled: root.on; clicked => { if (!S.dialog-holds) { S.act("dlg:close", ""); } } scroll-event(e) => { accept } }
+    property <length> edge: Theme.fluent ? 24px : 20px;
+    property <length> brow: Theme.fluent ? 64px : 58px;
+    property <bool> shuts: !Theme.fluent || S.dialog-buttons.length == 0;
+    property <length> chrome: root.brow + head.more + (S.dialog-sub != "" ? sub.preferred-height + 6px : 0px) + (S.dialog-buttons.length > 0 ? (Theme.fluent ? 80px : 60px) + card.more : 16px);
     card := Rectangle {
-        width: min(root.width - 24px, max(S.dialog-width, (Theme.fluent ? foot.min-width : foot.preferred-width) + 40px));
-        property <length> want: min(root.height - 24px, S.dialog-tall ? 640px : root.chrome + body.tall);
-        property <length> first;
+        width: min(root.width - 24px, max(S.dialog-width, (Theme.fluent ? foot.min-width : foot.preferred-width) + 2 * root.edge));
+        property <length> want: min(root.height - 12px - max(12px, root.floor), S.dialog-tall ? 640px : root.chrome + body.goal);
         height: self.want;
         animate height { duration: root.t < 1 ? 0ms : 260ms; easing: Motion.glide; }
-        init => { self.first = self.want; }
-        y: max(12px, min((parent.height - max(self.first, 160px)) / 2, parent.height - self.height - 12px)) + (1 - root.t) * (root.on ? 48px : 16px);
+        y: max(12px, min((parent.height - self.height) / 2, parent.height - root.low - self.height)) + (1 - root.t) * (root.on ? 48px : 16px);
         opacity: root.a;
         clip: true;
         border-radius: Theme.fluent ? Theme.sheet : 24px;
-        border-width: Theme.fluent ? 1px : 0px;
+        border-width: Theme.fluent ? Theme.hair : 0px;
         border-color: Theme.split;
         background: Theme.menu;
-        TouchArea { }
+        property <int> count: S.dialog-buttons.length;
+        property <bool> tight: self.count > 1 && (Theme.fluent ? gauge.preferred-width * self.count + 8px * (self.count - 1) : foot.preferred-width) > self.width - 2 * root.edge;
+        property <length> more: self.tight ? 40px * (self.count - 1) : 0px;
+        TouchArea { enabled: root.on; clicked => { S.act("win:rest", ""); } }
+        gauge := VerticalLayout {
+            visible: false;
+            for o in S.dialog-buttons: Btn { text: o.text; icon: o.icon; kind: o.kind; enabled: false; }
+        }
         if Theme.fluent && S.dialog-buttons.length > 0: Rectangle {
             x: 1px;
-            y: parent.height - 73px;
+            y: parent.height - 81px - card.more;
             width: parent.width - 2px;
-            height: 72px;
+            height: 80px + card.more;
             border-bottom-left-radius: 7px;
             border-bottom-right-radius: 7px;
             background: Theme.bg;
-            Rectangle { y: 0px; height: 1px; background: Theme.line; }
+            Rectangle { y: 0px; height: Theme.hair; background: Theme.line; }
         }
-        HorizontalLayout {
-            x: 20px;
-            y: 14px;
-            width: parent.width - 32px;
-            height: 32px;
-            spacing: 10px;
-            if S.dialog-icon != "": VerticalLayout { alignment: center; Icon { size: 20px; text: S.dialog-icon; } }
-            T { text: S.dialog-title; font-size: Theme.fluent ? 20px : 17px; font-weight: 600; horizontal-stretch: 1; min-width: 0px; }
-            if S.dialog-busy: VerticalLayout { alignment: center; Spinner { } }
-            IconBtn { icon: Icons.close; label: L.t("Закрыть", "Close"); clicked => { S.act("dlg:close", ""); } }
-        }
-        sub := T { x: 20px; y: 50px; width: parent.width - 40px; height: S.dialog-sub != "" ? self.preferred-height : 0px; text: S.dialog-sub; color: Theme.text2; wrap: word-wrap; vertical-alignment: top; }
-        property <length> start: 58px + (S.dialog-sub != "" ? sub.height + 6px : 0px);
+        FocusScope { enabled: root.on; focus-on-click: false; focus-gained => { if (root.shuts) { shut.focus(); } else { tail.focus(); } } }
+        tail := FocusScope { width: 0px; height: 0px; enabled: false; }
+        first := FocusScope { enabled: false; }
+        sub := T { x: root.edge; y: root.brow - 8px + head.more; width: parent.width - 2 * root.edge; height: S.dialog-sub != "" ? self.preferred-height : 0px; text: S.dialog-sub; color: Theme.text2; wrap: word-wrap; vertical-alignment: top; }
+        property <length> start: root.brow + head.more + (S.dialog-sub != "" ? sub.height + 6px : 0px);
         body := Rows {
             visible: !S.dialog-tall;
             x: 0px;
             y: card.start;
             width: parent.width;
             height: S.dialog-tall ? 0px : parent.height - root.chrome;
-            pad: 20px;
+            pad: root.edge;
             limit: 2000px;
             scope: "dlg:";
             key: S.dialog-key;
@@ -185,15 +219,15 @@ component DialogView inherits Rectangle {
             y: card.start;
             width: parent.width;
             height: parent.height - root.chrome;
-            pad: 20px;
+            pad: root.edge;
             scope: "dlg:";
             rows: S.dialog-rows;
         }
         foot := HorizontalLayout {
-            visible: S.dialog-buttons.length > 0;
-            x: 20px;
-            y: parent.height - (Theme.fluent ? 53px : 48px);
-            width: parent.width - 40px;
+            visible: S.dialog-buttons.length > 0 && !card.tight;
+            x: root.edge;
+            y: parent.height - (Theme.fluent ? 56px : 48px);
+            width: parent.width - 2 * root.edge;
             height: 32px;
             spacing: 8px;
             if !Theme.fluent || S.dialog-buttons.length == 1: Rectangle { horizontal-stretch: 1; preferred-width: 1px; }
@@ -209,6 +243,40 @@ component DialogView inherits Rectangle {
                 clicked => { S.act("dlg:" + self.o.id, ""); }
             }
         }
+        if card.tight: VerticalLayout {
+            x: root.edge;
+            y: parent.height - (Theme.fluent ? 56px : 48px) - card.more;
+            width: parent.width - 2 * root.edge;
+            spacing: 8px;
+            for x[i] in S.dialog-buttons: Btn {
+                property <Opt> o: S.dialog-buttons[S.dialog-buttons.length - 1 - i];
+                text: self.o.text;
+                icon: self.o.icon;
+                kind: self.o.kind == "flat" ? "soft" : self.o.kind;
+                enabled: !self.o.off;
+                clicked => { S.act("dlg:" + self.o.id, ""); }
+            }
+        }
+        HorizontalLayout {
+            x: root.edge;
+            y: Theme.fluent ? 20px : 14px;
+            width: parent.width - root.edge - (root.shuts ? 12px : root.edge);
+            height: 32px + head.more;
+            spacing: 10px;
+            if S.dialog-icon != "": VerticalLayout { alignment: center; Icon { size: 20px; text: S.dialog-icon; } }
+            head := T {
+                property <length> more: max(0px, self.preferred-height - 32px);
+                text: S.dialog-title;
+                font-size: Theme.fluent ? 20px : 17px;
+                font-weight: 600;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                wrap: word-wrap;
+            }
+            if S.dialog-busy: VerticalLayout { alignment: center; Spinner { } }
+            shut := IconBtn { visible: root.shuts; enabled: root.shuts; width: root.shuts ? 32px : 0px; icon: Icons.close; label: L.t("Закрыть", "Close"); clicked => { S.act("dlg:close", ""); } }
+        }
+        FocusScope { enabled: root.on; focus-on-click: false; focus-gained => { first.focus(); } }
     }
 }
 
@@ -225,6 +293,7 @@ export component Main inherits Window {
 
     out property <bool> compact: root.width < 600px;
     out property <bool> split: root.width >= 1000px;
+    out property <bool> narrow: root.width < 672px;
     property <length> bar: S.intro ? 0px : root.compact ? 84px : 96px;
     property <string> nav: S.nav;
     property <bool> at-home: root.now == "home";
@@ -248,6 +317,9 @@ export component Main inherits Window {
         p == "intro" ? 0 : p == "home" ? 1 : p == "servers" ? 2 : p == "routes" ? 3 : p == "log" ? 4 : 5
     }
     changed page => {
+        Drag.id = "";
+        Slide.id = "";
+        Hint.text = "";
         root.was = root.now;
         root.now = root.page;
         root.way = root.was == "" ? 0 : root.rank(root.now) > root.rank(root.was) ? 1 : -1;
@@ -256,19 +328,35 @@ export component Main inherits Window {
     Timer { interval: 160ms; running: root.was != ""; triggered => { root.was = ""; } }
     property <bool> asking: S.dialog;
     property <bool> asked;
-    changed asking => { if (self.asking) { root.asked = true; } }
+    changed asking => {
+        Hint.text = "";
+        if (self.asking) { root.asked = true; }
+    }
     Timer { interval: 160ms; running: root.asked && !S.dialog; triggered => { root.asked = false; } }
+    property <length> frame: root.width + root.height;
+    changed frame => {
+        if (Pop.open) {
+            Pop.open = false;
+            root.back();
+        }
+    }
     property <bool> popping: Pop.open;
     property <bool> popped;
-    changed popping => { if (self.popping) { root.popped = true; } }
+    changed popping => {
+        Hint.text = "";
+        if (self.popping) { root.popped = true; }
+    }
     Timer { interval: 160ms; running: root.popped && !Pop.open; triggered => { root.popped = false; } }
     property <string> notice: S.notice;
     property <string> said;
     changed notice => { if (self.notice != "") { root.said = self.notice; } }
-    property <bool> settled: !Pop.open && !S.dialog;
-    changed settled => { if (self.settled) { keys.focus(); } }
 
     public function rest() { keys.focus(); }
+    public function leave() { if (!Focus.rail) { keys.focus(); } }
+    public function back() {
+        keys.focus();
+        Focus.turn += 1;
+    }
     public function put-clip(text: string) {
         clip.text = text;
         clip.select-all();
@@ -283,17 +371,25 @@ export component Main inherits Window {
     clip := TextInput { x: 0px; y: -40px; width: 10px; height: 10px; opacity: 0; single-line: false; accessible-role: none; }
 
     keys := FocusScope {
-        capture-key-pressed(e) => {
+        key-pressed(e) => {
             if (e.text == Key.Escape && !Pop.open) {
+                if (Drag.id != "") { Drag.quit = !Drag.landing; return accept; }
+                if (Slide.id != "") {
+                    if (!Slide.landing) {
+                        Slide.quit = true;
+                        Slide.landing = true;
+                    }
+                    return accept;
+                }
                 if (S.dialog) { S.act("dlg:close", ""); return accept; }
+                if (S.arranging) { S.act("srv:arranged", ""); return accept; }
+                if (!self.has-focus) { self.focus(); return accept; }
                 S.act("win:back", "");
                 return accept;
             }
-            reject
-        }
-        key-pressed(e) => {
-            if ((e.text == Key.LeftArrow || e.text == Key.RightArrow) && root.settled && (root.nav == "home" || root.nav == "servers")) {
-                S.act("srv:flip", e.text == Key.LeftArrow ? "-1" : "1");
+            if (S.dialog && self.has-focus && (e.text == Key.Tab || e.text == Key.Backtab)) {
+                Focus.back = e.text == Key.Backtab || e.modifiers.shift;
+                Focus.into += 1;
                 return accept;
             }
             if (e.text == Key.Return && S.dialog) { S.act("dlg:enter", ""); return accept; }
@@ -325,30 +421,33 @@ export component Main inherits Window {
             mode: root.at-home;
             tight: root.compact;
         }
-        if S.dialog || root.asked: DialogView { on: S.dialog; }
+        if S.dialog || root.asked: DialogView { on: S.dialog; floor: S.notice != "" ? snack.height + root.bar + (root.compact ? 26px : 44px) : 0px; }
     }
 
     HintView { room-x: root.width; room-y: root.height; }
-    if Pop.open || root.popped: MenuView { on: Pop.open; left => { keys.focus(); } }
+    if Pop.open || root.popped: MenuView { on: Pop.open; left => { root.back(); } }
     snack := Rectangle {
         property <float> t: S.notice != "" ? 1 : 0;
         animate t { duration: S.notice != "" ? Motion.mid : Motion.out; easing: S.notice != "" ? Motion.glide : Motion.fade; }
         visible: self.t > 0;
         opacity: min(1, self.t * 1.5);
         property <length> room: root.width;
-        width: root.compact ? self.room - 32px : min(self.room - 32px, max(300px, min(560px, words.preferred-width + 84px)));
-        height: max(46px, words.preferred-height + 26px);
+        width: root.compact ? self.room - 32px : min(self.room - 32px, max(300px, min(560px, words.preferred-width + ok.width + self.lead + 24px)));
+        property <length> lead: Theme.fluent ? 46px : 16px;
+        height: max(Theme.fluent ? 50px : 46px, words.preferred-height + (Theme.fluent ? 30px : 26px));
         x: (self.room - self.width) / 2;
         y: root.height - self.height - root.bar - 10px + (1 - self.t) * 40px;
         Shade { width: 100%; height: 100%; radius: 16px; }
         Rectangle {
             border-radius: Theme.fluent ? Theme.sheet : 16px;
-            border-width: Theme.fluent ? 1px : 0px;
+            border-width: Theme.fluent ? Theme.hair : 0px;
             border-color: Theme.edge;
             background: Theme.menu;
         }
         TouchArea { }
-        words := T { x: 16px; y: 0px; width: parent.width - 84px; height: 100%; text: root.said; wrap: word-wrap; max-lines: 3; }
-        Btn { x: parent.width - self.width - 8px; y: (parent.height - 30px) / 2; width: self.preferred-width; height: 30px; kind: "flat"; text: "OK"; clicked => { S.act("win:notice", ""); } }
+        if Theme.fluent: Icon { x: 16px; y: 17px; text: Icons.info; color: Theme.accent; }
+        words := T { x: snack.lead; y: 0px; width: parent.width - ok.width - snack.lead - 24px; height: 100%; text: root.said; wrap: word-wrap; max-lines: 3; }
+        if Theme.fluent: IconBtn { x: parent.width - 41px; y: 6px; width: 36px; height: 36px; glyph: 12px; icon: Icons.close; label: L.t("Закрыть", "Close"); clicked => { S.act("win:notice", ""); } }
+        ok := Btn { visible: !Theme.fluent; enabled: !Theme.fluent; x: parent.width - self.width - 8px; y: (parent.height - 30px) / 2; width: Theme.fluent ? 38px : self.preferred-width; height: 30px; kind: "flat"; text: L.t("Понятно", "Got it"); clicked => { S.act("win:notice", ""); } }
     }
 }

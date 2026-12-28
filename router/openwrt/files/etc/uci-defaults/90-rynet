@@ -1,0 +1,18 @@
+#!/bin/sh
+mkdir -p /etc/rynet
+chmod 700 /etc/rynet
+
+uci -q get firewall.rynet >/dev/null && exit 0
+uci -q batch <<UCI
+set firewall.rynet=zone
+set firewall.rynet.name='rynet'
+add_list firewall.rynet.device='ry0'
+set firewall.rynet.input='REJECT'
+set firewall.rynet.output='ACCEPT'
+set firewall.rynet.forward='REJECT'
+set firewall.rynet_lan=forwarding
+set firewall.rynet_lan.src='lan'
+set firewall.rynet_lan.dest='rynet'
+commit firewall
+UCI
+exit 0

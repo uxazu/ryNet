@@ -36,6 +36,7 @@ import dev.yzewe.rynet.R
 import dev.yzewe.rynet.data.CoreProc
 import dev.yzewe.rynet.data.CoreStats
 import dev.yzewe.rynet.data.Diag
+import dev.yzewe.rynet.data.Profiling
 import dev.yzewe.rynet.data.Reports
 import dev.yzewe.rynet.data.Root
 import dev.yzewe.rynet.data.Settings
@@ -61,14 +62,15 @@ fun DiagScreen(settings: Settings, vpnOn: Boolean, onChange: (Settings) -> Unit,
         DeleteDialog(
             stringResource(R.string.settings_diag_clear_title),
             stringResource(R.string.settings_diag_clear_text),
-            stringResource(R.string.settings_diag_clear),
+            stringResource(R.string.settings_diag_clear_log),
             onConfirm = {
                 scope.launch(Dispatchers.IO) {
                     Diag.clear(ctx)
                     refresh++
                 }
             },
-            onDismiss = { confirmClear = false }
+            onDismiss = { confirmClear = false },
+            dismissText = stringResource(R.string.servers_cancel)
         )
     }
 
@@ -94,16 +96,22 @@ fun DiagScreen(settings: Settings, vpnOn: Boolean, onChange: (Settings) -> Unit,
             }
         }
     }
-    val tail by produceState(emptyList<String>(), refresh) {
-        value = withContext(Dispatchers.IO) { Diag.tail(ctx).takeLast(80) }
+    val tail by produceState(emptyList<String>(), refresh, settings.debugLog) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                value = withContext(Dispatchers.IO) { Diag.tail(ctx).takeLast(80) }
+                delay(2000)
+            }
+        }
     }
 
+    val tools = remember { Profiling.shown(ctx) }
     val root by produceState(false) { value = withContext(Dispatchers.IO) { Root.available() } }
 
     fun toggleLog() {
         val on = !settings.debugLog
         onChange(if (on) settings.copy(debugLog = true) else settings.sendingLogs(false))
-        note = if (on) ctx.getString(R.string.settings_diag_recording_note) else null
+        note = if (on) ctx.getString(if (vpnOn) R.string.settings_diag_recording_vpn else R.string.settings_diag_recording_note) else null
         if (on && root) scope.launch(Dispatchers.IO) { Root.run("dumpsys batterystats --reset") }
     }
 
@@ -116,7 +124,7 @@ fun DiagScreen(settings: Settings, vpnOn: Boolean, onChange: (Settings) -> Unit,
             }
             val zip = withContext(Dispatchers.IO) { runCatching { Diag.export(ctx, root) } }
             busy = false
-            zip.onSuccess { ctx.shareFiles(listOf(it), ctx.getString(R.string.settings_diag_log_chooser), "application/zip") }.onFailure { note = it.message }
+            zip.onSuccess { ctx.shareFiles(listOf(it), ctx.getString(R.string.settings_diag_log_chooser), "application/zip") }.onFailure { note = it.reason(ctx, R.string.error_file) }
         }
     }
 
@@ -140,7 +148,7 @@ fun DiagScreen(settings: Settings, vpnOn: Boolean, onChange: (Settings) -> Unit,
                     Item(
                         Glyph.Share,
                         stringResource(R.string.settings_diag_share),
-                        null,
+                        stringResource(R.string.settings_diag_share_empty).takeIf { size == 0L },
                         action = true,
                         busy = busy,
                         enabled = size > 0,
@@ -158,23 +166,10 @@ fun DiagScreen(settings: Settings, vpnOn: Boolean, onChange: (Settings) -> Unit,
             NoteText(note)
         }
         item {
-            ProfilingSection(
-                vpnOn,
-                extra = listOf(
-                    Item(
-                        Glyph.Grid,
-                        stringResource(R.string.settings_diag_ui_debug),
-                        null,
-                        settings.uiDebug
-                    ) { onChange(settings.copy(uiDebug = !settings.uiDebug)) }
-                )
-            )
-        }
-        item {
             Header(stringResource(R.string.settings_diag_core))
             val (s, p) = live
             if (!vpnOn || s == null) {
-                Group(listOf(Item(Glyph.Power, stringResource(R.string.settings_diag_state), stringResource(R.string.settings_diag_vpn_off), onClick = null)))
+                Group(listOf(Item(Glyph.Power, stringResource(R.string.settings_diag_state), stringResource(if (vpnOn) R.string.settings_diag_loading else R.string.settings_diag_vpn_off), onClick = null)))
             } else {
                 Group(
                     emptyList(),
@@ -214,7 +209,7 @@ fun DiagScreen(settings: Settings, vpnOn: Boolean, onChange: (Settings) -> Unit,
         if (tail.isNotEmpty()) {
             item {
                 Header(stringResource(R.string.settings_diag_log))
-                Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.card, modifier = Modifier.fillMaxWidth()) {
+                Surface(shape = Segments.Card, color = MaterialTheme.colorScheme.card, modifier = Modifier.fillMaxWidth()) {
                     Text(
                         tail.joinToString("\n") { it.substringAfter('T').replace(Regex("^(\\d\\d:\\d\\d:\\d\\d)\\.\\d+Z"), "$1") },
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
@@ -222,6 +217,21 @@ fun DiagScreen(settings: Settings, vpnOn: Boolean, onChange: (Settings) -> Unit,
                         modifier = Modifier.horizontalScroll(rememberScrollState()).padding(16.dp)
                     )
                 }
+            }
+        }
+        if (tools || settings.uiDebug) {
+            item {
+                ProfilingSection(
+                    vpnOn,
+                    extra = listOf(
+                        Item(
+                            Glyph.Grid,
+                            stringResource(R.string.settings_diag_ui_debug),
+                            stringResource(R.string.settings_diag_ui_debug_summary),
+                            settings.uiDebug
+                        ) { onChange(settings.copy(uiDebug = !settings.uiDebug)) }
+                    )
+                )
             }
         }
     }

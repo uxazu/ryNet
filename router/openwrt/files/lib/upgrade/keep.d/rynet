@@ -1,0 +1,4 @@
+/etc/config/rynet
+/etc/rynet/router.json
+/etc/rynet/password.given
+/etc/rynet/cache/state.json

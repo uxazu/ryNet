@@ -15,14 +15,18 @@ impl Engine {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "app outside the vpn").into());
         }
         let t0 = Instant::now();
-        let mut first = vec![0u8; 16 * 1024 + 5];
+        let sniff = self.sniffs(dst.port());
+        let mut first = vec![0u8; if sniff { 16 * 1024 + 5 } else { 0 }];
         let sniff_until = tokio::time::Instant::now() + Duration::from_millis(500);
-        let mut n = match tokio::time::timeout_at(sniff_until, local.read(&mut first)).await {
-            Ok(Ok(0)) => return Ok(()),
-            Ok(Ok(n)) => n,
-            Ok(Err(e)) => return Err(e.into()),
-            Err(_) => 0,
-        };
+        let mut n = 0;
+        if sniff {
+            n = match tokio::time::timeout_at(sniff_until, local.read(&mut first)).await {
+                Ok(Ok(0)) => return Ok(()),
+                Ok(Ok(n)) => n,
+                Ok(Err(e)) => return Err(e.into()),
+                Err(_) => 0,
+            };
+        }
         while n > 0 && n < first.len() && crate::sniff::need_more(&first[..n]) {
             match tokio::time::timeout_at(sniff_until, local.read(&mut first[n..])).await {
                 Ok(Ok(0)) | Err(_) => break,
@@ -40,6 +44,7 @@ impl Engine {
         }
         let domain = fake_name.or(sniffed.domain);
         let ctx = RouteCtx {
+            source: src,
             domain: domain.as_deref(),
             ip: (!fake).then(|| dst.ip()),
             port: dst.port(),
@@ -49,7 +54,13 @@ impl Engine {
             process: process.as_deref(),
         };
         let cancelled = self.cancel_setup.notified();
-        let (out, trace) = Box::pin(self.route_async(&ctx)).await;
+        tokio::pin!(cancelled);
+        let moved = || Error::Io(io::Error::new(io::ErrorKind::NetworkDown, crate::pipe::NETWORK_CHANGED));
+        let (out, trace) = tokio::select! {
+            biased;
+            () = &mut cancelled => return Err(moved()),
+            picked = Box::pin(self.route_async(&ctx)) => picked,
+        };
         let via = trace.path.as_str();
         if matches!(out, Out::Block) && trace.last.as_ref().is_some_and(|t| self.http_blocks.contains(t)) {
             let _ = local.write_all(HTTP_403).await;
@@ -57,19 +68,22 @@ impl Engine {
         }
         let host = domain.clone().unwrap_or_default();
         let (app, site) = (process.as_deref().unwrap_or_default(), if host.is_empty() { dst.ip().to_string() } else { host.clone() });
-        let counted = crate::traffic::open(app, &site, target(&out, &trace));
+        let counted = self.counted(app, &site, target(&out, &trace));
         let smart = match &self.smart_fallback {
             Some(Out::Proxy(p)) if trace.last.as_deref() == Some(SMART_DIRECT) => Some(p.clone()),
             _ => None,
         };
-        let looped = self.own_loop(process.as_deref(), &host, dst);
-        let direct_key = if fake { host.clone() } else { dst.ip().to_string() };
+        let looped = self.tcp_loop(process.as_deref(), &host, dst);
+        let direct_key = if host.is_empty() { dst.ip().to_string() } else { host.clone() };
         let refused_key = refused_key(trace.last.as_deref(), &host, dst);
         let fell_back = std::cell::Cell::new(false);
         let refused_log = std::cell::Cell::new(None::<Option<u32>>);
         let app_key = || format!("{}|{refused_key}", process.as_deref().unwrap_or_default());
         let stall_app = process.as_deref().filter(|p| !p.is_empty());
         let stalled = stall_app.is_some_and(|a| self.stalled(a, Instant::now()));
+        let nameless = (smart.is_some() && host.is_empty())
+            .then(|| stall_app.map(str::to_owned).or_else(|| src.map(|s| s.ip().to_string())))
+            .flatten();
         let is_direct = matches!(out, Out::Direct);
         let is_proxy = main_proxy(&out, trace.last.as_deref()) && !looped;
         let pending = std::cell::Cell::new(None::<Rc<Proxy>>);
@@ -99,32 +113,43 @@ impl Engine {
                             if fake { crate::stage::set("dns"); }
                             let ips = if fake { self.resolve_addresses(name).await? } else { vec![dst.ip()] };
                             crate::stage::set("tcp");
-                            rv_net::dial_tcp_resolved(ips, dst.port(), &opts).await
+                            let e = match rv_net::dial_tcp_resolved(ips, dst.port(), &opts).await {
+                                Err(e) if !fake && dst.is_ipv6() && !name.is_empty() && no_route(&e) => e,
+                                r => return r,
+                            };
+                            let v4 = self.resolve_query(name, crate::dns::TYPE_A).await.unwrap_or_default();
+                            if v4.is_empty() {
+                                return Err(e);
+                            }
+                            tracing::debug!(target: "rv::conn", "direct {dst} host={name}: no ipv6 here, going over ipv4");
+                            rv_net::dial_tcp_resolved(v4, dst.port(), &opts).await
                         };
                         match &smart {
                             None => Box::new(direct(self.direct_dial.clone()).await?),
                             Some(p) => {
                                 let quick = DialOptions { timeout: Some(SMART_DIRECT_TRY), ..self.direct_dial.clone() };
-                                let tried = if stalled {
-                                    Some(direct(quick).await)
-                                } else if self.direct_failed_recently(&direct_key) {
+                                let detour = || self.detour_allowed(nameless.as_deref(), Instant::now());
+                                let tried = if !stalled && self.direct_failed_recently(&direct_key) && detour() {
                                     None
                                 } else {
                                     match direct(quick).await {
-                                        Ok(s) => Some(Ok(s)),
-                                        Err(e) if direct_blocked(&e) => {
-                                            tracing::debug!(target: "rv::conn", "direct {dst} host={host} failed: {e}; via proxy for {}s", SMART_DIRECT_TTL.as_secs());
-                                            self.remember_direct_failure(direct_key.clone());
+                                        Err(e) if !stalled && direct_blocked(&e) && detour() => {
+                                            let held = self.remember_direct_failure(direct_key.clone(), Instant::now());
+                                            tracing::debug!(target: "rv::conn", "direct {dst} host={host} failed: {e}; via proxy for {}s", held.as_secs());
                                             None
                                         }
-                                        Err(e) => Some(Err(e)),
+                                        Ok(s) => {
+                                            self.direct_failed.borrow_mut().remove(&direct_key);
+                                            Some(Ok(s))
+                                        }
+                                        r => Some(r),
                                     }
                                 };
                                 match tried {
                                     Some(r) => Box::new(r?),
                                     None => {
                                         fell_back.set(true);
-                                        let dest = if fake && self.ipv4_only { Address::from_ip(self.resolve_real(&host).await?) }
+                                        let dest = if fake && self.resolves_here() { Address::from_ip(self.resolve_real(&host).await?) }
                                             else if fake { Address::Domain(host.clone()) } else { Address::from_ip(dst.ip()) };
                                         crate::stage::set("connect");
                                         match self.dial(p, dest, dst.port(), Some(&pending)).await {
@@ -138,7 +163,7 @@ impl Engine {
                     }
                     Out::Proxy(p) => {
                         let dest = match (fake, domain) {
-                            (true, Some(d)) if self.ipv4_only => Address::from_ip(self.resolve_real(&d).await?),
+                            (true, Some(d)) if self.resolves_here() => Address::from_ip(self.resolve_real(&d).await?),
                             (true, Some(d)) => Address::Domain(d),
                             _ => Address::from_ip(dst.ip()),
                         };
@@ -186,7 +211,7 @@ impl Engine {
             let stage = Rc::new(std::cell::Cell::new("connect"));
             let setup_result = tokio::select! {
                 biased;
-                () = cancelled => return Err(Error::Io(io::Error::new(io::ErrorKind::NetworkDown, crate::pipe::NETWORK_CHANGED))),
+                () = &mut cancelled => return Err(moved()),
                 result = tokio::time::timeout(SETUP_TIMEOUT, Box::pin(crate::stage::scope(stage.clone(), setup_io))) => result,
             };
             let Some(mut remote) = setup_result
@@ -247,8 +272,14 @@ impl Engine {
                 }
             }
             if smart.is_some() && is_direct && !fell_back.get() && direct_silent(&r, sent, relay_t0.elapsed()) {
-                tracing::debug!(target: "rv::conn", "direct {dst} host={host} silent for {}ms; via proxy for {}s", relay_t0.elapsed().as_millis(), SMART_DIRECT_TTL.as_secs());
-                self.remember_direct_failure(direct_key.clone());
+                let held = self.remember_direct_failure(direct_key.clone(), Instant::now());
+                tracing::debug!(target: "rv::conn", "direct {dst} host={host} silent for {}ms; via proxy for {}s", relay_t0.elapsed().as_millis(), held.as_secs());
+            }
+            if fell_back.get()
+                && let Some(who) = &nameless
+                && (r.down > 0 || unanswered(&r, sent))
+            {
+                self.detour_note(who, r.down > 0, Instant::now());
             }
             if proxied && let Some(app) = stall_app {
                 if r.down > 0 {

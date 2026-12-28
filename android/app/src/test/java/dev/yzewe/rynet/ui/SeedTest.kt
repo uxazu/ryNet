@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -61,5 +62,33 @@ class SeedTest {
 
     @Test fun toneIsLstar() {
         for (t in listOf(10.0, 40.0, 90.0)) assertEquals(t, Hct.lstarFromArgb(Hct.toArgb(250.0, 36.0, t)), 0.5)
+    }
+
+    @Test fun rolesThatIgnoreTheWallpaperAreNoticed() {
+        val olive = 0xFF616118.toInt()
+        val factory = 0xFF2A4174.toInt()
+        val grey = 0xFF5E5E5E.toInt()
+        assertTrue(Seed.akin(olive, olive))
+        assertTrue(Seed.akin(0xFF000000.toInt(), grey))
+        assertTrue(Seed.akin(0xFF313100.toInt(), olive))
+        assertFalse(Seed.akin(factory, olive))
+        assertFalse(Seed.akin(factory, grey))
+    }
+
+    @Test fun paletteGivesTheSystemRoles() {
+        fun scheme(dark: Boolean) = Seed.scheme(
+            listOf(0xFF616118, 0xFF79795A, 0xFF567F6F).map { it.toInt() },
+            listOf(0xFF79776C, 0xFF797869).map { it.toInt() },
+            dark,
+            0
+        )
+        val light = scheme(false)
+        val dark = scheme(true)
+        val pairs = listOf(
+            Color(0xFF616118) to light.primary, Color(0xFFCBCB76) to dark.primary, Color(0xFFFDF9EC) to light.surface,
+            Color(0xFFF1EEE1) to light.surfaceContainer, Color(0xFF36352C) to dark.surfaceContainerHighest
+        )
+        val bad = pairs.filter { !close(it.first, it.second, 4) }.map { "${hex(it.first)} vs ${hex(it.second)}" }
+        assertTrue(bad.joinToString("\n"), bad.isEmpty())
     }
 }

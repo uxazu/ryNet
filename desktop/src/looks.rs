@@ -80,7 +80,7 @@ fn port(value: &str) -> String {
 
 pub fn of(p: &Piece) -> Look {
     if let Some(r) = services::with(p) {
-        return look(r.key, r.title);
+        return look(r.key, r.title());
     }
     let v = &p.value;
     match p.part {
@@ -144,7 +144,7 @@ pub fn stack(all: &[Look]) -> (Vec<O>, String) {
 pub fn action_name(action: &str) -> String {
     match action {
         "direct" => t("Напрямую", "Direct"),
-        "block" => t("Блок", "Block"),
+        "block" => t("Блокировать", "Block"),
         "server" => t("Через сервер", "Through a server"),
         _ => t("Через VPN", "Through VPN"),
     }

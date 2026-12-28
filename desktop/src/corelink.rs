@@ -18,6 +18,7 @@ use crate::{platform, rt, store};
 pub type Reply = Box<dyn FnOnce(&mut App, Obj)>;
 
 const REPLY_MS: i64 = 60_000;
+const BYE: &[u8] = b"{\"cmd\":\"bye\"}\n";
 
 static IDS: AtomicU64 = AtomicU64::new(1);
 
@@ -25,6 +26,7 @@ struct Shared {
     id: u64,
     alive: AtomicBool,
     closed: AtomicBool,
+    hold: AtomicBool,
     inbox: Mutex<Vec<Obj>>,
     child: Mutex<Option<Child>>,
     #[cfg(windows)]
@@ -60,6 +62,12 @@ impl Shared {
         }
     }
 
+    fn part(&self, mut from: impl Write) {
+        if !self.hold.load(Ordering::SeqCst) {
+            let _ = from.write_all(BYE).and_then(|_| from.flush());
+        }
+    }
+
     fn finish(self: &Arc<Self>) {
         self.alive.store(false, Ordering::SeqCst);
         self.push(object(json!({"ev": "exited"})));
@@ -67,7 +75,7 @@ impl Shared {
 
     #[cfg(windows)]
     fn refuse(self: &Arc<Self>, why: &str) {
-        let message = t("Ядро с правами не запустилось: %1", "The elevated core didn't start: %1").replace("%1", why);
+        let message = t("Служба VPN не запустилась: %1", "The VPN service didn't start: %1").replace("%1", why);
         self.push(object(json!({"ev": "error", "message": message, "elevatedFailed": true})));
         self.finish();
     }
@@ -94,11 +102,12 @@ pub struct Core {
 }
 
 impl Core {
-    pub fn new(debug: bool, elevated: bool) -> Core {
+    pub fn new(debug: bool, elevated: bool, after: Option<Receiver<()>>) -> Core {
         let shared = Arc::new(Shared {
             id: IDS.fetch_add(1, Ordering::Relaxed),
             alive: AtomicBool::new(true),
             closed: AtomicBool::new(false),
+            hold: AtomicBool::new(false),
             inbox: Mutex::default(),
             child: Mutex::default(),
             #[cfg(windows)]
@@ -108,6 +117,9 @@ impl Core {
         let (over, done) = channel::<()>();
         let me = shared.clone();
         thread::spawn(move || {
+            if let Some(old) = after {
+                let _ = old.recv();
+            }
             if elevated {
                 run_elevated(&me, debug, rx);
             } else {
@@ -142,7 +154,7 @@ impl Core {
             self.write(&cmd);
             return;
         }
-        let why = t("Не удалось отправить команду ядру", "Couldn't send a command to the core");
+        let why = t("Служба VPN не отвечает", "The VPN service isn't responding");
         let id = self.id();
         let reply = cmd.get("req").and_then(num).and_then(|r| self.replies.remove(&r));
         rt::later(0, move |app| {
@@ -189,15 +201,19 @@ impl Core {
         std::mem::take(&mut self.replies).into_values().map(|r| r.1).collect()
     }
 
-    pub fn close(mut self) {
+    pub fn close(&mut self, hold: bool) -> Receiver<()> {
+        self.shared.hold.store(hold, Ordering::SeqCst);
         self.shared.closed.store(true, Ordering::SeqCst);
         self.tx = None;
         let (shared, done) = (self.shared.clone(), std::mem::replace(&mut self.done, channel().1));
+        let (over, closed) = channel();
         thread::spawn(move || {
-            if done.recv_timeout(Duration::from_secs(3)).is_err() {
+            if done.recv_timeout(Duration::from_secs(4)).is_err() {
                 kill(&shared);
             }
+            let _ = over.send(());
         });
+        closed
     }
 
     pub fn shutdown(mut self) {
@@ -208,7 +224,7 @@ impl Core {
         self.tx = None;
         if died {
             restore();
-        } else if self.done.recv_timeout(Duration::from_secs(2)).is_err() {
+        } else if self.done.recv_timeout(Duration::from_secs(4)).is_err() {
             kill(&self.shared);
         }
     }
@@ -228,7 +244,10 @@ fn kill(shared: &Shared) {
 }
 
 fn restore() {
-    let Ok(mut c) = command(&binary()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(log_file()).spawn() else { return };
+    let Ok(mut c) = command(&binary()).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(log_file()).spawn() else { return };
+    if let Some(mut stdin) = c.stdin.take() {
+        let _ = stdin.write_all(BYE);
+    }
     for _ in 0..60 {
         if !matches!(c.try_wait(), Ok(None)) {
             return;
@@ -285,14 +304,18 @@ fn run_child(shared: &Arc<Shared>, debug: bool, rx: Receiver<Vec<u8>>) {
     };
     let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
     *shared.child.lock().unwrap() = Some(child);
-    if let Some(stdin) = stdin {
-        thread::spawn(move || pump(rx, stdin));
+    if let Some(mut stdin) = stdin {
+        let me = shared.clone();
+        thread::spawn(move || {
+            pump(rx, &mut stdin);
+            me.part(stdin);
+        });
     }
     if let Some(stdout) = stdout {
         shared.read(stdout);
     }
-    if let Some(c) = shared.child.lock().unwrap().as_mut() {
-        let _ = c.wait();
+    while shared.child.lock().unwrap().as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None))) {
+        thread::sleep(Duration::from_millis(50));
     }
     shared.finish();
 }
@@ -304,7 +327,7 @@ fn run_elevated(shared: &Arc<Shared>, debug: bool, rx: Receiver<Vec<u8>>) {
 
 #[cfg(windows)]
 fn run_elevated(shared: &Arc<Shared>, debug: bool, rx: Receiver<Vec<u8>>) {
-    use rv_service::{BYE, Hello, win};
+    use rv_service::{Hello, win};
     let old = if win::ready(&win::my_path()) { Ok(None) } else { run_task(shared, debug) };
     match old {
         Ok(Some((read, write))) => {
@@ -325,9 +348,10 @@ fn run_elevated(shared: &Arc<Shared>, debug: bool, rx: Receiver<Vec<u8>>) {
         Err(e) => return shared.refuse(&e.to_string()),
     };
     *shared.quit.lock().unwrap() = Some(quit);
+    let me = shared.clone();
     thread::spawn(move || {
         pump(rx, &mut write);
-        let _ = write.write_all(BYE.as_bytes());
+        me.part(write);
     });
     shared.read(read);
     shared.finish();
@@ -350,7 +374,7 @@ fn run_task(shared: &Arc<Shared>, debug: bool) -> Result<Option<(BufReader<Tcp>,
     match platform::run_for("schtasks", &["/run", "/tn", rv_service::TASK], 15_000) {
         Some((0, _)) => {}
         Some((_, text)) if !text.is_empty() => return Err(text),
-        _ => return Err(t("задача не запустилась", "the task did not start")),
+        _ => return Err(t("задача не запустилась", "the task didn't start")),
     }
     let deadline = now_ms() + 20_000;
     let (port, token) = loop {
@@ -363,7 +387,7 @@ fn run_task(shared: &Arc<Shared>, debug: bool) -> Result<Option<(BufReader<Tcp>,
             break (port, token.to_string());
         }
         if now_ms() > deadline || shared.closed.load(Ordering::SeqCst) {
-            return Err(t("ядро не ответило", "the core did not respond"));
+            return Err(t("служба VPN не ответила", "the VPN service didn't respond"));
         }
         thread::sleep(Duration::from_millis(100));
     };

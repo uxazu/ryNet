@@ -50,7 +50,7 @@ internal fun RynetService.autoPick(requested: Selection, gen: Int): Selection {
     val prev = AutoSelect.load(this)
     AutoSelect.publish(this, (prev ?: AutoState()).copy(running = true))
     val st = runCatching {
-        AutoSelect.evaluate(this, s, AutoSelect.Run(underlying(), requested, quick = true, service = autoService(), prepare = ::autoPrepare, alive = { gen == generation }))
+        AutoSelect.evaluate(this, s, AutoSelect.Run(underlying(), requested, quick = true, avoid = flaps.avoid(t0), service = autoService(), prepare = ::autoPrepare, alive = { gen == generation }))
     }.onFailure { Diag.event(this, "auto", "state" to "error", "error" to it.text()) }.getOrNull()
     autoFullAt = SystemClock.elapsedRealtime()
     if (st == null) {
@@ -121,9 +121,10 @@ internal fun RynetService.autoRun(l: Live, gen: Int, why: AutoWhy, error: String
         }
     }
     val current = Selection(l.sub, l.profile)
+    if (failed) flaps.failed(current, SystemClock.elapsedRealtime())
     AutoSelect.publish(this, prev.copy(running = true))
     val light = why == AutoWhy.Periodic && SystemClock.elapsedRealtime() - autoDeepAt < AUTO_DEEP_MS
-    val st = AutoSelect.evaluate(this, s, AutoSelect.Run(net, current, failed = failed, light = light, service = autoService(), prepare = ::autoPrepare, alive = { gen == generation }))
+    val st = AutoSelect.evaluate(this, s, AutoSelect.Run(net, current, failed = failed, light = light, avoid = flaps.avoid(SystemClock.elapsedRealtime()), service = autoService(), prepare = ::autoPrepare, alive = { gen == generation }))
     trimSoon()
     if (!light) autoDeepAt = SystemClock.elapsedRealtime()
     autoFullAt = SystemClock.elapsedRealtime()
@@ -134,6 +135,7 @@ internal fun RynetService.autoRun(l: Live, gen: Int, why: AutoWhy, error: String
     Diag.event(this, "auto", "state" to "checked", "why" to why.name.lowercase(), "mode" to st.mode.key, "from" to l.profile, "to" to (to?.profile ?: ""), "held" to held, "light" to light)
     if (to == null || to == current || held) {
         if (to == null && failed) {
+            renew(current, gen)
             main.post {
                 if (gen != generation) return@post
                 if (s.healthNotify && error != null) notifyDead(error)
@@ -147,7 +149,7 @@ internal fun RynetService.autoRun(l: Live, gen: Int, why: AutoWhy, error: String
         if (gen != generation) return@post
         Subs.select(this, to)
         if (s.autoNotify) notifyAuto(prev, st, current, to, failed)
-        connect(to)
+        connect(to, keepFlows = !failed && (st.mode == prev.mode || st.mode == NetMode.Free))
     }
 }
 
@@ -176,9 +178,9 @@ internal fun RynetService.notifyAuto(prev: AutoState, st: AutoState, from: Selec
     channel(AUTO, R.string.auto_channel, NotificationManager.IMPORTANCE_LOW)
     val new = st.candidates.firstOrNull { it.selection == to }
     val old = st.candidates.firstOrNull { it.selection == from }
-    val toName = new?.let { listOf(it.flag, it.name).filter(String::isNotBlank).joinToString(" ") } ?: to.profile
+    val toName = new?.let { listOf(it.flag, it.name).filter(String::isNotBlank).joinToString(" ") } ?: Profile.label(to.profile)
     val toMs = new?.ms?.takeIf { it >= 0 }?.let { getString(R.string.auto_notif_ms, it) }.orEmpty()
-    val fromName = old?.name ?: from.profile
+    val fromName = old?.name ?: Profile.label(from.profile)
     val fromMs = old?.ms?.takeIf { it >= 0 }
     val (title, text) = when {
         st.mode == NetMode.Whitelist && prev.mode != NetMode.Whitelist ->

@@ -66,8 +66,9 @@ fn caption(app: &App, s: &Server, wide: bool) -> String {
     }
 }
 
-fn cell(app: &App, s: &Server, wide: bool, selected: &str, waiting: &HashSet<&str>, pings: &HashMap<String, Ping>) -> C {
-    let got = pings.get(&s.remarks);
+fn cell(app: &App, s: &Server, wide: bool, selected: &str, waiting: &HashSet<&str>, pings: [&HashMap<String, Ping>; 2]) -> C {
+    let waits = s.supported && waiting.contains(s.remarks.as_str());
+    let got = pings[0].get(&s.remarks).or_else(|| pings[1].get(&s.remarks).filter(|_| waits));
     let broken = got.filter(|p| p.ms.is_none() && !p.error.is_empty());
     let line = if let Some(p) = broken {
         before(before(&p.error, ":"), " — ").to_string()
@@ -76,7 +77,7 @@ fn cell(app: &App, s: &Server, wide: bool, selected: &str, waiting: &HashSet<&st
         let no = t("не поддерживается", "not supported");
         if kind.is_empty() { no } else { format!("{kind} · {no}") }
     } else if !s.members.is_empty() && app.settings.server_info != "none" {
-        t("Балансер · %1", "Balancer · %1").replace("%1", &s.members.len().to_string())
+        t("Балансер · %1", "Balancer · %1").replace("%1", &plural(s.members.len() as i64, "сервер", "сервера", "серверов", "server"))
     } else {
         caption(app, s, wide)
     };
@@ -91,7 +92,7 @@ fn cell(app: &App, s: &Server, wide: bool, selected: &str, waiting: &HashSet<&st
         on: s.remarks == selected,
         off: !s.supported,
         bad: broken.is_some(),
-        waiting: s.supported && waiting.contains(s.remarks.as_str()),
+        waiting: waits,
     }
 }
 
@@ -112,7 +113,7 @@ pub fn strips(app: &App, ui: &Ui) -> Vec<St> {
 
 pub fn shown(app: &App, query: &str) -> Vec<Server> {
     let q = query.trim().to_lowercase();
-    let base = if app.entry_pick { &app.entry_servers } else { &app.servers };
+    let base = app.servers_in(&app.listed());
     let exit = if app.entry_pick && app.is_current(&app.entry_sub) { app.profile() } else { String::new() };
     base.iter().filter(|s| (exit.is_empty() || s.remarks != exit) && finds(s, &q)).cloned().collect()
 }
@@ -120,15 +121,24 @@ pub fn shown(app: &App, query: &str) -> Vec<Server> {
 fn own(app: &App, ui: &Ui, q: &str) -> Vec<St> {
     let s = &app.settings;
     let list = shown(app, q);
+    let peeked = app.peeked();
+    let shown = app.listed();
     let selected = if app.entry_pick {
         s.chain_entry().filter(|(sub, _)| *sub == app.entry_sub).map(|c| c.1).unwrap_or_default()
+    } else if peeked {
+        String::new()
     } else {
         app.profile()
     };
     let wide = s.grid == "1x1";
-    let waiting: HashSet<&str> = app.waiting.iter().map(String::as_str).collect();
-    let pings = if app.entry_pick { app.pings_of(&app.entry_sub) } else { &app.pings };
-    let cell = |x: &Server| cell(app, x, wide, &selected, &waiting, pings);
+    let here = app.ping_sub.as_ref() == Some(&shown);
+    let waiting: HashSet<&str> = app.waiting.iter().filter(|_| here).map(String::as_str).collect();
+    let pings = app.pings_of(&shown);
+    let still = ui.frozen.as_ref().filter(|f| f.0 == shown).map_or(pings, |f| &f.1);
+    let cell = |x: &Server| {
+        let c = cell(app, x, wide, &selected, &waiting, [pings, still]);
+        if peeked { C { id: format!("{shown}{SEP}{}", c.id), ..c } } else { c }
+    };
     let mut groups = model::sections(&list);
     if s.view == "single" {
         let mut all = Section { title: String::new(), items: Vec::new(), note: String::new() };
@@ -143,27 +153,35 @@ fn own(app: &App, ui: &Ui, q: &str) -> Vec<St> {
         out.push(all);
         groups = out;
     }
-    let still = ui.frozen.as_ref().filter(|f| !app.entry_pick && app.is_current(&f.0)).map_or(pings, |f| &f.1);
     for g in &mut groups {
-        model::sort_servers(&mut g.items, &s.sort, still);
+        model::sort_servers(&mut g.items, &s.sort, still, |x| s.last_in_list(&shown, x));
     }
     let current = by_remarks(&list, &selected).filter(|x| !x.placeholder);
     let lift = !app.entry_pick;
-    let sub = app.current_id();
-    let pins: &[String] = if app.entry_pick || !q.is_empty() { &[] } else { s.pinned(Some(&sub)) };
+    let pins: &[String] = if app.entry_pick || !q.is_empty() { &[] } else { s.pinned(Some(&shown)) };
     let top: Vec<&Server> = pins
         .iter()
-        .filter(|r| Some(r.as_str()) != current.map(|c| c.remarks.as_str()))
+        .filter(|r| !lift || Some(r.as_str()) != current.map(|c| c.remarks.as_str()))
         .filter_map(|r| by_remarks(&list, r))
         .filter(|x| !x.placeholder)
         .collect();
     let mut skip: HashSet<&str> = top.iter().map(|x| x.remarks.as_str()).collect();
     let mut out = Vec::new();
+    if s.auto_feature && q.is_empty() && !app.entry_pick && !peeked {
+        out.push(auto_tile(app));
+    }
     if let Some(c) = current.filter(|_| lift) {
         skip.insert(&c.remarks);
         cells(&mut out, vec![cell(c)], 1);
     }
     if !top.is_empty() {
+        if s.view != "single" && groups.first().is_some_and(|g| g.title.is_empty() && g.note.is_empty() && g.items.len() == 1) {
+            let lone = groups.remove(0).items;
+            cells(&mut out, lone.iter().filter(|x| !skip.contains(x.remarks.as_str())).map(cell).collect(), ui.cols);
+        }
+        for g in groups.iter_mut().filter(|g| g.title.is_empty() && !g.items.is_empty()) {
+            g.title = t("Все серверы", "All servers");
+        }
         out.push(head(t("Закреплённые", "Pinned"), top.len()));
         cells(&mut out, top.iter().map(|x| cell(x)).collect(), ui.cols);
     }
@@ -187,42 +205,47 @@ fn own(app: &App, ui: &Ui, q: &str) -> Vec<St> {
     out
 }
 
+fn auto_tile(app: &App) -> St {
+    let on = app.settings.auto_select;
+    let pick = if on { by_remarks(&app.servers, &app.profile()) } else { None };
+    let line = pick.map(|p| p.name.clone()).unwrap_or_default();
+    let c = C { name: t("Автовыбор", "Auto select"), line, id: "auto".into(), on, ..Default::default() };
+    St { kind: "auto", cells: vec![c], ..Default::default() }
+}
+
 fn every(app: &App, ui: &Ui, q: &str) -> Vec<St> {
     let s = &app.settings;
     let wide = s.grid == "1x1";
     let none = HashSet::new();
-    let mut all: Vec<(C, bool, i64)> = Vec::new();
+    let mut same: HashMap<&str, usize> = HashMap::new();
+    for sub in &app.subs {
+        let names: HashSet<&str> = app.every.get(&sub.id).into_iter().flatten().map(|x| x.name.as_str()).collect();
+        names.into_iter().for_each(|n| *same.entry(n).or_default() += 1);
+    }
+    let mut all: Vec<(C, bool, i64, bool)> = Vec::new();
     for sub in &app.subs {
         let pings = app.pings_of(&sub.id);
-        for x in ui.every.get(&sub.id).into_iter().flatten().filter(|x| x.usable() && finds(x, q)) {
-            let mut c = cell(app, x, wide, "", &none, pings);
+        for x in app.every.get(&sub.id).into_iter().flatten().filter(|x| x.usable() && finds(x, q)) {
+            let mut c = cell(app, x, wide, "", &none, [pings; 2]);
             c.on = !s.auto_select && app.is_current(&sub.id) && s.profile.as_deref() == Some(&x.remarks);
             c.id = format!("{}{SEP}{}", sub.id, x.remarks);
             if !c.bad {
-                c.line = caption(app, x, wide);
+                c.line = if same.get(x.name.as_str()).is_some_and(|n| *n > 1) { sub.name() } else { caption(app, x, wide) };
             }
             let still = ui.frozen.as_ref().filter(|f| f.0 == sub.id).map_or(pings, |f| &f.1);
             let ms = still.get(&x.remarks).and_then(|p| p.ms).unwrap_or(i64::MAX);
-            all.push((c, s.pinned(Some(&sub.id)).contains(&x.remarks), ms));
+            all.push((c, s.pinned(Some(&sub.id)).contains(&x.remarks), ms, s.last_in_list(&sub.id, x)));
         }
     }
     match s.sort.as_str() {
-        "ping" => all.sort_by_key(|x| x.2),
-        "name" => all.sort_by(|a, b| model::compare_names(&a.0.name, &b.0.name)),
+        "ping" => all.sort_by_key(|x| (x.3, x.2)),
+        "name" => all.sort_by(|a, b| a.3.cmp(&b.3).then_with(|| model::compare_names(&a.0.name, &b.0.name))),
         _ => {}
     }
     let (pinned, rest): (Vec<_>, Vec<_>) = all.into_iter().partition(|x| x.1 && q.is_empty());
     let mut out = Vec::new();
     if s.auto_feature && q.is_empty() {
-        let pick = if s.auto_select { by_remarks(&app.servers, &app.profile()) } else { None };
-        let c = C {
-            name: t("Автовыбор", "Auto select"),
-            line: pick.map(|p| p.name.clone()).unwrap_or_default(),
-            id: "auto".into(),
-            on: s.auto_select,
-            ..Default::default()
-        };
-        out.push(St { kind: "auto", cells: vec![c], ..Default::default() });
+        out.push(auto_tile(app));
     }
     let titled = !pinned.is_empty();
     if titled {

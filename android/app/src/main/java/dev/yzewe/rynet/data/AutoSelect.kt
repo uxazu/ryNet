@@ -110,7 +110,6 @@ object AutoSelect {
     private const val PROBE_MS = 3500
     private const val RACE_MS = 700L
     private const val USUAL_MS = 2500L
-    private const val SWITCH_MIN_MS = 80
     private const val SWITCH_SHARE = 30
     private const val FREE_BYTES = 32 * 1024
     private const val FREE_MS = 1500L
@@ -284,7 +283,7 @@ object AutoSelect {
             val pinned = s.pinned(sub.id).toSet()
             val prior = Pings.forSub(ctx, sub.id).results
             runCatching { Subs.servers(ctx, sub.id) }.getOrDefault(emptyList())
-                .let(::pickable).filterNot { skip.covers(it.remarks) }
+                .let(::pickable).filterNot { skip.covers(it.remarks) || s.autoSkips(it) }
                 .map {
                     Entry(
                         sub, it, sig(it) in learned.yes, sig(it) in learned.no, pinned.covers(it.remarks), prior[it.remarks]?.takeIf { v -> v >= 0 },
@@ -298,15 +297,15 @@ object AutoSelect {
 
     fun passed(ctx: Context): Set<String> = learned(ctx).yes
 
-    private fun pickable(list: List<Profile>) = list.flatMap { p -> p.members.ifEmpty { listOf(p) } }.filter { it.usable }
+    fun pickable(list: List<Profile>) = list.flatMap { p -> p.members.ifEmpty { listOf(p) } }.filter { it.usable }
 
     fun servers(ctx: Context): List<Pair<Sub, List<Profile>>> = Subs.list(ctx).map { sub ->
-        sub to pickable(Subs.profiles(ctx, sub.id))
+        sub to Subs.profiles(ctx, sub.id).mapNotNull { p -> if (p.members.isEmpty()) p.takeIf { it.usable } else p.copy(members = p.members.filter { it.usable }).takeIf { it.members.isNotEmpty() } }
     }.filter { it.second.isNotEmpty() }
 
     fun withMembers(s: Settings, groups: List<Pair<Sub, List<Profile>>>): Settings {
         fun spread(sub: String, list: List<String>): List<String> {
-            val servers = groups.firstOrNull { it.first.id == sub }?.second.orEmpty()
+            val servers = pickable(groups.firstOrNull { it.first.id == sub }?.second.orEmpty())
             return list.flatMap { r -> servers.filter { Profile.parentOf(it.remarks) == r }.map { it.remarks }.ifEmpty { listOf(r) } }.distinct()
         }
         return s.copy(autoSkip = s.autoSkip.mapValues { (sub, list) -> spread(sub, list) }, autoWl = s.autoWl.mapValues { (sub, list) -> spread(sub, list) })
@@ -318,6 +317,7 @@ object AutoSelect {
         val failed: Boolean = false,
         val quick: Boolean = false,
         val light: Boolean = false,
+        val avoid: Set<Selection> = emptySet(),
         val service: VpnService? = null,
         val prepare: (List<String>) -> Unit = {},
         val alive: () -> Boolean = { true }
@@ -368,7 +368,7 @@ object AutoSelect {
                     val json = runCatching {
                         JSONObject(
                             Native.ping(
-                                run.service, Subs.source(ctx, group.first().sub.id).orEmpty(), JSONArray(names).toString(), PingMode.Proxy.code,
+                                Native.PING_AUTO, run.service, Subs.source(ctx, group.first().sub.id).orEmpty(), JSONArray(names).toString(), PingMode.Proxy.code,
                                 names.size.coerceIn(1, s.pingParallel.coerceAtLeast(1)), timeout, sink, url, tune
                             )
                         )
@@ -377,8 +377,8 @@ object AutoSelect {
                     group.associate { e -> e.key to read(json?.opt(e.p.remarks)) }
                 }
             }
+            val until = SystemClock.elapsedRealtime() + timeout * 4L + 10_000
             if (race) {
-                val until = SystemClock.elapsedRealtime() + timeout * 4L + 10_000
                 while (!futures.all { it.isDone } && SystemClock.elapsedRealtime() < until && run.alive()) {
                     if (raceOver(SystemClock.elapsedRealtime(), firstOk.get(), firstUsual.get(), usual.isEmpty() || limited())) {
                         return list.mapNotNull { e -> live[e.key]?.let { e.key to read(it) } }.toMap()
@@ -386,7 +386,8 @@ object AutoSelect {
                     Thread.sleep(25)
                 }
             }
-            futures.flatMap { f -> runCatching { f.get(timeout * 4L + 10_000, TimeUnit.MILLISECONDS) }.getOrNull()?.entries.orEmpty() }
+            if (!run.alive()) return emptyMap()
+            futures.flatMap { f -> runCatching { f.get((until - SystemClock.elapsedRealtime()).coerceAtLeast(0), TimeUnit.MILLISECONDS) }.getOrNull()?.entries.orEmpty() }
                 .associate { it.key to it.value }
         } finally {
             pool.shutdownNow()
@@ -409,12 +410,16 @@ object AutoSelect {
         return (first + second).filterValues { it != Carry.Unknown }
     }
 
-    private fun order(list: List<Entry>, current: Selection?, prefer: (Entry) -> Boolean): List<Entry> = list.sortedWith(
-        compareBy<Entry> { if (it.sel == current) 0 else 1 }
-            .thenBy { if (prefer(it)) 0 else 1 }
-            .thenBy { if (it.pinned) 0 else 1 }
-            .thenBy { it.prior ?: Int.MAX_VALUE }
-    )
+    private fun order(list: List<Entry>, current: Selection?, prefer: (Entry) -> Boolean): List<Entry> {
+        val sorted = list.sortedWith(compareBy<Entry> { if (it.sel == current) 0 else 1 }.thenBy { if (it.pinned) 0 else 1 }.thenBy { it.prior ?: Int.MAX_VALUE })
+        val (now, rest) = sorted.partition { it.sel == current }
+        return now + mixed(rest, prefer)
+    }
+
+    internal fun <T> mixed(list: List<T>, prefer: (T) -> Boolean): List<T> {
+        val (liked, other) = list.partition(prefer)
+        return (0 until maxOf(liked.size, other.size)).flatMap { listOfNotNull(liked.getOrNull(it), other.getOrNull(it)) }
+    }
 
     private fun whitelistOrder(list: List<Entry>, current: Selection?, prefer: (Entry) -> Boolean): List<Entry> = list.sortedWith(
         compareBy<Entry> {
@@ -434,15 +439,34 @@ object AutoSelect {
     )
 
     internal fun switches(best: Int, current: Int, margin: Int, bestSamples: Int, currentSamples: Int): Boolean {
-        val need = maxOf(margin, SWITCH_MIN_MS, (current.toLong() * SWITCH_SHARE / 100).toInt())
+        val need = maxOf(margin, (current.toLong() * SWITCH_SHARE / 100).toInt())
         return bestSamples >= 2 && currentSamples >= 2 && best.toLong() + need < current
     }
+
+    internal class Rated(val score: Int, val liked: Boolean = false, val current: Boolean = false, val samples: Int = 3)
+
+    internal fun pick(ranked: List<Rated>, margin: Int, failed: Boolean = false, quick: Boolean = false): Int {
+        val top = ranked.firstOrNull() ?: return -1
+        val cur = ranked.firstOrNull { it.current }.takeUnless { failed }
+        val best = ranked.firstOrNull { it.liked && it.score - top.score <= if (it === cur) margin * 2 else margin } ?: top
+        val go = when {
+            cur == null || best === cur -> true
+            best.liked && !cur.liked -> quick || best.samples >= 2
+            quick -> best.score + margin < cur.score
+            else -> switches(best.score, cur.score, margin, best.samples, cur.samples)
+        }
+        return ranked.indexOf(if (go) best else cur)
+    }
+
+    internal fun <T> leading(list: List<T>, margin: Int, prefer: (T) -> Boolean, ms: (T) -> Int): List<T> =
+        (listOfNotNull(list.minByOrNull(ms)) + list.sortedBy { ms(it) - if (prefer(it)) margin else 0 }).distinct().take(3)
 
     internal fun <T> preferring(list: List<T>, prefer: (T) -> Boolean): List<T> = list.filter(prefer).ifEmpty { list }
 
     fun evaluate(ctx: Context, s: Settings, run: Run): AutoState {
         val every = entries(ctx, s)
-        val early = if (s.autoWhitelist != WhitelistMode.Always) every.filterNot { it.reserve } else every
+        val early = (if (s.autoWhitelist != WhitelistMode.Always) every.filterNot { it.reserve } else every)
+            .let { l -> if (run.quick) preferring(l) { it.sel !in run.avoid } else l }
         val wanted = s.autoTransports.toSet()
         val prefers = { e: Entry -> transport(e.p) in wanted }
         val netName = network(ctx, run.network)
@@ -511,7 +535,7 @@ object AutoSelect {
 
         val tries = HashMap<String, MutableList<Int>>()
         res.forEach { (k, v) -> tries[k] = mutableListOf(v) }
-        val lead = passing(all).sortedWith(compareBy<Entry> { if (prefers(it)) 0 else 1 }.thenBy { res[it.key] }).take(3).toMutableList()
+        val lead = leading(passing(all), s.autoMargin, prefers) { res[it.key] ?: Int.MAX_VALUE }.toMutableList()
         all.firstOrNull { it.sel == run.current && it !in lead && (res[it.key] ?: -1) >= 0 }?.let { lead += it }
         if (!run.quick && lead.size > 1) {
             repeat(if (run.light) 1 else 2) {
@@ -558,20 +582,11 @@ object AutoSelect {
             NetMode.Free -> if (e.bypass) 1 else 0
             NetMode.Offline -> 0
         }
-        val answered = passing(all)
+        val answered = preferring(passing(all)) { it.sel !in run.avoid }
         val top = answered.minOfOrNull(::rank)
         val ranked = answered.filter { rank(it) == top }.map { it to score(it) }.sortedBy { it.second }
-        val pool = preferring(ranked) { prefers(it.first) }
-        val best = pool.firstOrNull()
-        val cur = pool.firstOrNull { it.first.sel == run.current }
-        fun samples(e: Entry) = tries[e.key].orEmpty().count { it >= 0 }
-        val chosen = when {
-            best == null -> null
-            cur == null || run.failed -> best.first.sel
-            run.quick -> if (best.second + s.autoMargin < cur.second) best.first.sel else cur.first.sel
-            switches(best.second, cur.second, s.autoMargin, samples(best.first), samples(cur.first)) -> best.first.sel
-            else -> cur.first.sel
-        }
+        val rated = ranked.map { (e, score) -> Rated(score, prefers(e), e.sel == run.current, tries[e.key].orEmpty().count { it >= 0 }) }
+        val chosen = ranked.getOrNull(pick(rated, s.autoMargin, run.failed, run.quick))?.first?.sel
         if (mode == NetMode.Whitelist) {
             val tried = all.filter { it.key in res }
             learn(
@@ -590,7 +605,7 @@ object AutoSelect {
 
         val shown = res.keys.mapNotNull { k -> all.firstOrNull { it.key == k } }
             .map { e ->
-                Candidate(e.sub.id, e.p.remarks, e.p.name, e.p.flag, e.sub.info.title.orEmpty(), median(e) ?: -1, score(e), e.whitelist, e.yes, pool = true)
+                Candidate(e.sub.id, e.p.remarks, e.p.name, e.p.flag, e.sub.title, median(e) ?: -1, score(e), e.whitelist, e.yes, pool = true)
             }
             .sortedWith(compareBy<Candidate> { if (it.ok) 0 else 1 }.thenBy { it.score })
             .take(12)

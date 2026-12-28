@@ -6,8 +6,21 @@ use crate::Words;
 
 fn shared(event: impl Fn(Event) + Send + Sync + 'static) -> Shared {
     let w = |s: &str| s.to_string();
-    let words = Words { connect: w("Connect"), disconnect: w("Disconnect"), servers: w("Servers"), open: w("Open"), quit: w("Quit") };
-    let state = State { on: true, title: "On".into(), servers: vec!["a_b".into(), "c".into()], current: "c".into(), ..State::default() };
+    let words = Words {
+        connect: w("Connect"),
+        disconnect: w("Disconnect"),
+        unblock: w("Unblock"),
+        servers: w("Servers"),
+        open: w("Open"),
+        quit: w("Quit"),
+    };
+    let state = State {
+        on: true,
+        title: "On".into(),
+        servers: vec![("1".into(), "a_b".into()), ("2".into(), "c".into())],
+        current: "2".into(),
+        ..State::default()
+    };
     Shared { words, state: Mutex::new(state), event: Box::new(event) }
 }
 
@@ -44,7 +57,7 @@ fn clicks_become_events() {
     item.ask(&msg(ITEM, "Activate", vec![V::I32(1), V::I32(1)])).unwrap();
     drop(item);
     let got: Vec<Event> = rx.try_iter().collect();
-    assert_eq!(got, [Event::Toggle, Event::Open, Event::Quit, Event::Server("a_b".into()), Event::Open]);
+    assert_eq!(got, [Event::Toggle, Event::Open, Event::Quit, Event::Server("1".into()), Event::Open]);
     assert!(self::item(&s).ask(&msg(ITEM, "Unknown", vec![])).is_none());
 }
 

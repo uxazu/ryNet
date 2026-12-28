@@ -3,10 +3,9 @@
 package dev.yzewe.rynet.ui
 
 import android.os.Build
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -43,6 +42,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -118,12 +119,15 @@ private fun Swatch(colors: Triple<Color, Color, Color>?, selected: Boolean, labe
     val c = MaterialTheme.colorScheme
     val view = LocalView.current
     val src = remember { MutableInteractionSource() }
-    val ring by animateColorAsState(if (selected) c.primary else Color.Transparent, Springs.effects(), label = "swatchRing")
+    val mark by animateFloatAsState(if (selected) 1f else 0f, Springs.bouncy(), label = "swatchMark")
     Box(
         Modifier
             .size(48.dp)
             .clip(CircleShape)
-            .border(2.dp, ring, CircleShape)
+            .drawBehind {
+                val on = mark.coerceIn(0f, 1f)
+                if (on > 0f) drawCircle(c.primary.copy(alpha = on), size.minDimension / 2 * (0.8f + 0.2f * mark) - 1.dp.toPx(), style = Stroke(2.dp.toPx()))
+            }
             .clickable(src, indication = null) {
                 if (badge == null && selected) return@clickable
                 view.haptic(Haptic.Segment)
@@ -135,7 +139,11 @@ private fun Swatch(colors: Triple<Color, Color, Color>?, selected: Boolean, labe
                 this.selected = selected
             }
             .padding(4.dp)
-            .pressSquish(src, 0.88f)
+            .graphicsLayer {
+                scaleX = 1.04f - 0.12f * mark
+                scaleY = scaleX
+            }
+            .pressSquish(src, Springs.PRESS_SMALL)
             .clip(CircleShape)
             .drawBehind {
                 if (colors == null) {
