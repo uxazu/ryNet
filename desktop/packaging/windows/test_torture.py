@@ -311,10 +311,11 @@ def talkers(count=12):
 
     def talk(s):
         try:
-            s.sendall(b"POST / HTTP/1.1\r\nHost: 1.1.1.1\r\nContent-Length: 90000000\r\n\r\n")
+            # A request whose headers never end: the server waits for the rest.
+            s.sendall(b"GET / HTTP/1.1\r\nHost: 1.1.1.1\r\n")
             while True:
-                s.sendall(b"x" * 300)
-                time.sleep(0.02)
+                s.sendall(b"X-A: b\r\n")
+                time.sleep(0.1)
         except OSError:
             ends.append(time.time())
     for n in range(count):
@@ -345,7 +346,7 @@ try:
     closed_at = time.time()
     print("  filters:", count_filters(), flush=True)
     time.sleep(1.5)
-    check("old connections are cut at once", gone < 12 and len(ends) == 12 and max(ends) < closed_at + 1, f"{gone} before, {len(ends)} of 12")
+    check("old connections are cut at once", gone < 12 and len(ends) == 12 and max(ends) < closed_at + 1, f"{gone} before, {len(ends)} of 12, {[round(t - closed_at, 2) for t in ends]}")
     silence("vpn off", 6)
     print("  vpn off, windows accepts an ipv6 packet:", six(), flush=True)
     if has_box:
