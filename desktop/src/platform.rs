@@ -537,6 +537,17 @@ pub fn grant_tun() -> Result<(), String> {
 }
 
 #[cfg(windows)]
+pub fn unblock() -> Result<(), String> {
+    match rv_service::win::elevate(&corelink::bundled(), "--unblock --ask") {
+        Ok(0) => Ok(()),
+        _ => Err(t(
+            "Интернет всё ещё закрыт защитой от утечки: нажмите «Отключить» ещё раз или перезагрузите компьютер",
+            "The kill switch still blocks the internet: press Disconnect again or restart the computer",
+        )),
+    }
+}
+
+#[cfg(windows)]
 fn failure(code: i32) -> String {
     use rv_service::Step;
     let Some((step, os)) = Step::of(code) else { return t("код %1", "code %1").replace("%1", &code.to_string()) };

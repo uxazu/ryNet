@@ -53,7 +53,8 @@ impl LogFile {
 
 impl Write for LogFile {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let n = self.file.write(buf)?;
+        // A full disk must cost log lines, not the connection.
+        let Ok(n) = self.file.write(buf) else { return Ok(buf.len()) };
         self.written += n as u64;
         if self.written >= CHECK_EVERY {
             self.written = 0;
@@ -63,13 +64,25 @@ impl Write for LogFile {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.file.flush()
+        let _ = self.file.flush();
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_log_that_cannot_be_written_is_not_an_error() {
+        let path = std::env::temp_dir().join(format!("rynet-readonly-{}.log", std::process::id()));
+        std::fs::write(&path, "old\n").unwrap();
+        let mut log = LogFile::new(File::open(&path).unwrap(), path.clone());
+        log.write_all(b"new\n").unwrap();
+        log.flush().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "old\n");
+        std::fs::remove_file(&path).unwrap();
+    }
 
     #[test]
     fn keeps_the_tail_from_a_line_start() {

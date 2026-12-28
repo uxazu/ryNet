@@ -51,7 +51,8 @@ pub fn command() -> Option<i32> {
     let has = |k: &str| args.iter().any(|a| a == k);
     let value = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
     let (service, install) = (has("--service"), has("--install"));
-    if !service && !install && !has("--uninstall") {
+    let unblock = has("--unblock");
+    if !service && !install && !unblock && !has("--uninstall") {
         return None;
     }
     unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
@@ -64,6 +65,10 @@ pub fn command() -> Option<i32> {
         return Some(win::elevate(&exe, &again.join(" ")).unwrap_or_else(|e| Step::Rights.code(code(&e))));
     }
     rv_core::lang::set_english(value("--lang").as_deref() == Some("en"));
+    if unblock {
+        tun::lift();
+        return Some(if tun::blocked() { ERROR_GEN_FAILURE as i32 } else { 0 });
+    }
     let done =
         if install { self::install(value("--client"), [value("--core-sum"), value("--dll-sum")]) } else { uninstall(value("--client")) };
     Some(done.map_or_else(|(step, e)| step.code(code(&e)), |()| 0))
@@ -83,7 +88,7 @@ fn dispatch() -> i32 {
     {
         win::errors_to(&f);
         let log = Mutex::new(logfile::LogFile::new(f, path));
-        tracing_subscriber::fmt().with_writer(log).with_ansi(false).with_max_level(tracing::Level::INFO).init();
+        tracing_subscriber::fmt().with_writer(log).with_ansi(false).with_max_level(tracing::Level::INFO).log_internal_errors(false).init();
     }
     let mut name = wide(rv_service::SERVICE);
     let table = [SERVICE_TABLE_ENTRYW { lpServiceName: name.as_mut_ptr(), lpServiceProc: Some(run) }, Default::default()];
@@ -586,6 +591,7 @@ fn uninstall(client: Option<String>) -> Result<(), Fail> {
     let dir = at(Step::Remove, win::folder())?;
     let service = halt(&dir)?;
     tun::tidy();
+    tun::lift();
     tun::drop_tasks(&[tun::RESTORE_TASK, rv_service::TASK]);
     if let Some(s) = service {
         match s.delete() {

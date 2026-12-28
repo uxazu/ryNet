@@ -15,6 +15,9 @@ use crate::{emit, owner, proxy, tun};
 pub enum Cmd {
     Start { text: String, profile: String, options: Value, tun: bool, port: u16, kill_switch: bool, mtu: usize, keep: bool },
     Stop,
+    /// The process is leaving: the tunnel goes down, the kill switch stays until the user lifts it.
+    #[cfg(windows)]
+    Quit,
     Ping { ticket: u64, generation: u64, text: String, names: Vec<String>, mode: i32, parallel: usize, timeout_ms: u64, url: String, tune: Value },
     Probe { text: String, profile: String, options: Value, req: Value },
     Services { text: String, profile: String, options: Value, req: Value },
@@ -373,6 +376,13 @@ pub fn spawn() -> mpsc::UnboundedSender<Cmd> {
                         }
                         Cmd::Start { text, profile, options, tun, port, kill_switch, mtu, keep } => {
                             let c = Rc::new(Connect { text, profile, options, tun, port, kill_switch, mtu, keep });
+                            #[cfg(windows)]
+                            if tun && kill_switch && tun::capable()
+                                && let Err(e) = tun::hold()
+                            {
+                                fail("kill switch", &e, tun::blocked(), running.is_some());
+                                continue;
+                            }
                             (keeper.waiting, keeper.attempt) = (None, 0);
                             connecting = Some((c.clone(), checking(&c)));
                         }
@@ -384,6 +394,14 @@ pub fn spawn() -> mpsc::UnboundedSender<Cmd> {
                             }
                             guard(false, false);
                             emit(json!({ "ev": "stopped" }));
+                        }
+                        #[cfg(windows)]
+                        Cmd::Quit => {
+                            connecting = None;
+                            keeper.forget();
+                            if let Some(s) = running.take() {
+                                end(s, false).await;
+                            }
                         }
                         Cmd::Ping { ticket, generation, text, names, mode, parallel, timeout_ms, url, tune } => {
                             let protect = tun::capable().then(tun::protect);

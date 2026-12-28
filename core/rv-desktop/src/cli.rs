@@ -1242,7 +1242,7 @@ fn connect_cmd(st: &mut State, args: &[String]) -> Result<i32, String> {
     let path = dir().join("core.log");
     if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
-        tracing_subscriber::fmt().with_writer(Mutex::new(logfile::LogFile::new(f, path))).with_ansi(false).with_env_filter(filter).init();
+        tracing_subscriber::fmt().with_writer(Mutex::new(logfile::LogFile::new(f, path))).with_ansi(false).with_env_filter(filter).log_internal_errors(false).init();
     }
     if saved.geo_pending.contains(&id) {
         println!("{}", t("Загружаю списки для маршрутов…", "Downloading routing lists…"));
@@ -1412,8 +1412,8 @@ fn status_cmd(st: &State) -> Result<(), String> {
         println!(
             "{}",
             t(
-                "DNS системы заблокирован правилом, оставшимся от прошлого подключения. Снять: rynet-cli disconnect (от администратора)",
-                "System DNS is blocked by a rule left by the last connection. Lift it: rynet-cli disconnect (as administrator)"
+                "Интернет заблокирован правилами, оставшимися от прошлого подключения. Снять: rynet-cli disconnect (от администратора)",
+                "Internet is blocked by rules left by the last connection. Lift it: rynet-cli disconnect (as administrator)"
             )
         );
     }
@@ -1468,13 +1468,13 @@ fn disconnect_cmd() -> Result<(), String> {
         if !tun::capable() {
             return Err(tun_hint());
         }
-        if tun::clear_leftover() {
-            println!("{}", t("Снято правило DNS, оставшееся от прошлого подключения", "Removed the DNS rule left by the last connection"));
+        if tun::lift() | tun::clear_leftover() {
+            println!("{}", t("Сняты правила, оставшиеся от прошлого подключения", "Removed the rules left by the last connection"));
             return Ok(());
         }
         return Err(t(
-            "Не удалось снять правило DNS, оставшееся от прошлого подключения (подробности в core.log)",
-            "Could not remove the DNS rule left by the last connection (see core.log)",
+            "Не удалось снять правила, оставшиеся от прошлого подключения (подробности в core.log)",
+            "Could not remove the rules left by the last connection (see core.log)",
         )
         .into());
     }

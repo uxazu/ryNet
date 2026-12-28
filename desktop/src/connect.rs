@@ -186,10 +186,24 @@ impl App {
     pub fn disconnect(&mut self) {
         self.cancel_auto_pick();
         self.resume_after_stop = false;
+        self.reconnect_after_ready = false;
         self.failure.clear();
         self.offline = false;
         self.server_down = false;
+        #[cfg(windows)]
+        if self.blocked && !self.core.elevated {
+            rt::spawn(platform::unblock, |app, done| {
+                if let Err(e) = done {
+                    app.blocked = true;
+                    app.set_phase(Phase::Fail);
+                    app.say(e);
+                }
+            });
+        }
         if !self.stopping {
+            if !self.core.alive() {
+                self.swap_core(self.core.elevated);
+            }
             self.epoch += 1;
             self.health.stop();
             self.stopping = true;

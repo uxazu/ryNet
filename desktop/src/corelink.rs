@@ -202,6 +202,8 @@ impl Core {
 
     pub fn shutdown(mut self) {
         let died = !self.elevated && !self.shared.alive.load(Ordering::SeqCst);
+        // Quitting the app is a request to open the network, a lost link to the core is not.
+        self.send_quiet(json!({"cmd": "stop"}));
         self.shared.closed.store(true, Ordering::SeqCst);
         self.tx = None;
         if died {

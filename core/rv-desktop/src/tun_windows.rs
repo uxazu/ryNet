@@ -3,7 +3,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -39,7 +39,6 @@ const GUID: u128 = 0x6d3c_f723_5e4d_4f5f_b44d_fb1f_5669_dc87;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const FIREWALL_RULE: &str = "ryNet core";
 const IPV6_BLOCK: &str = "ryNet IPv4 only";
-static IPV4_ONLY: AtomicBool = AtomicBool::new(false);
 static IPV6_BLOCKED: Mutex<Option<FilterSession>> = Mutex::new(None);
 static DNS_GUARD: Mutex<Option<FilterSession>> = Mutex::new(None);
 
@@ -49,6 +48,12 @@ use dns_guard::FilterSession;
 
 #[path = "nrpt_windows.rs"]
 mod nrpt;
+
+#[path = "killswitch_windows.rs"]
+mod killswitch;
+
+/// The tunnel the kill switch lets through, once this core has armed it.
+static ARMED: Mutex<Option<Option<u64>>> = Mutex::new(None);
 
 static NRPT: Mutex<Option<Ipv4Addr>> = Mutex::new(None);
 
@@ -354,12 +359,60 @@ fn busy_elsewhere() -> bool {
 
 #[allow(dead_code)]
 pub fn leftover() -> Option<bool> {
-    (!tunnel_up() && nrpt::present()).then_some(true)
+    (!tunnel_up() && (nrpt::present() || killswitch::present())).then_some(true)
+}
+
+pub fn blocked() -> bool {
+    killswitch::present()
+}
+
+/// Closes the network before the tunnel exists. Rules this core has already set stay as they are.
+pub fn hold() -> Result<(), String> {
+    let mut armed = ARMED.lock().unwrap_or_else(|e| e.into_inner());
+    if armed.is_some() && killswitch::present() {
+        return Ok(());
+    }
+    arm(&mut armed, live_luid())
+}
+
+fn arm(armed: &mut Option<Option<u64>>, tunnel: Option<u64>) -> Result<(), String> {
+    killswitch::arm(tunnel).map_err(|e| format!("{}: {e}", rv_core::lang::t("Защита от утечки не включилась", "The kill switch didn't turn on")))?;
+    tracing::info!("kill switch: on, tunnel {}", if tunnel.is_some() { "open" } else { "closed" });
+    *armed = Some(tunnel);
+    Ok(())
+}
+
+fn live_luid() -> Option<u64> {
+    if OURS.load(Ordering::Relaxed) == 0 {
+        return None;
+    }
+    ADAPTER.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|a| unsafe { a.get_luid().Value })
+}
+
+/// Opens the network again. Only for an explicit request of the user.
+pub fn lift() -> bool {
+    let mut armed = ARMED.lock().unwrap_or_else(|e| e.into_inner());
+    if armed.is_none() && busy_elsewhere() {
+        return false;
+    }
+    match killswitch::disarm() {
+        Ok(was) => {
+            *armed = None;
+            if was {
+                tracing::info!("kill switch: off");
+            }
+            was
+        }
+        Err(e) => {
+            tracing::error!("kill switch: {e}");
+            false
+        }
+    }
 }
 
 #[allow(dead_code)]
 pub fn clear_leftover() -> bool {
-    if leftover().is_none() {
+    if tunnel_up() || !nrpt::present() {
         return false;
     }
     nrpt_remove()
@@ -1057,7 +1110,7 @@ fn online(ipv4_only: bool) -> bool {
     PHYS_V4.load(Ordering::Relaxed) != 0 || (!ipv4_only && PHYS_V6.load(Ordering::Relaxed) != 0)
 }
 
-fn bring_up(mtu: usize, block: bool, ipv4_only: bool) -> Result<Tunnel, String> {
+fn bring_up(mtu: usize, kill_switch: bool, ipv4_only: bool) -> Result<Tunnel, String> {
     if !elevated() {
         return Err(rv_core::lang::t(
             "Нет прав на режим «Весь трафик»: разрешите его в настройках",
@@ -1078,7 +1131,7 @@ fn bring_up(mtu: usize, block: bool, ipv4_only: bool) -> Result<Tunnel, String> 
     if ipv4_only {
         block_ipv6().map_err(|e| format!("IPv6 block: {e}"))?;
     }
-    if !changes.until(Duration::from_secs(5), || online(ipv4_only) || block) {
+    if !changes.until(Duration::from_secs(5), || online(ipv4_only)) {
         return Err(rv_core::lang::t("Нет подключения к сети", "No network connection").into());
     }
     let dns = system_dns();
@@ -1097,7 +1150,11 @@ fn bring_up(mtu: usize, block: bool, ipv4_only: bool) -> Result<Tunnel, String> 
     let v4 = crate::tun_setup::pick_v4(&taken);
     let gw = IpAddr::V4(v4.1);
     let r = (|| -> io::Result<bool> {
-        guard_dns(unsafe { adapter.get_luid().Value }).map_err(|e| io::Error::other(format!("DNS guard: {e}")))?;
+        let luid = unsafe { adapter.get_luid().Value };
+        if kill_switch {
+            arm(&mut ARMED.lock().unwrap_or_else(|e| e.into_inner()), Some(luid)).map_err(io::Error::other)?;
+        }
+        guard_dns(luid).map_err(|e| io::Error::other(format!("DNS guard: {e}")))?;
         await_interface(&changes, AF_INET, index, Duration::from_secs(8))?;
         set_interface(AF_INET, index, mtu)?;
         set_address(index, v4.0.into(), 30)?;
@@ -1105,13 +1162,7 @@ fn bring_up(mtu: usize, block: bool, ipv4_only: bool) -> Result<Tunnel, String> 
             await_interface(&changes, AF_INET6, index, Duration::from_millis(if ipv6_off() { 500 } else { 8_000 }))
                 .inspect_err(|e| tracing::warn!("tun: IPv6 is off in Windows, IPv4 only: {e}"))
         };
-        let v6 = match crate::tun_setup::ipv6(ipv4_only, block_ipv6, ready, || setup_ipv6(index, mtu)) {
-            Err(e) if block && !ipv4_only => {
-                tracing::warn!("kill switch: {e}");
-                false
-            }
-            r => r?,
-        };
+        let v6 = crate::tun_setup::ipv6(ipv4_only, block_ipv6, ready, || setup_ipv6(index, mtu))?;
         if let Err(e) = set_dns(index, gw) {
             tracing::warn!("tun dns: {e}");
         }
@@ -1128,7 +1179,7 @@ fn bring_up(mtu: usize, block: bool, ipv4_only: bool) -> Result<Tunnel, String> 
         let mut last = None;
         let bound = changes.until(Duration::from_secs(8), || {
             last = std::net::TcpListener::bind((v4.0, 0))
-                .and_then(|_| if block || !v6 { Ok(()) } else { std::net::TcpListener::bind((V6.0, 0)).map(drop) })
+                .and_then(|_| if !v6 { Ok(()) } else { std::net::TcpListener::bind((V6.0, 0)).map(drop) })
                 .err();
             last.is_none()
         });
@@ -1147,7 +1198,7 @@ fn bring_up(mtu: usize, block: bool, ipv4_only: bool) -> Result<Tunnel, String> 
     if v6 {
         release_ipv6_block();
     }
-    if !block {
+    {
         let mut rule = NRPT.lock().unwrap_or_else(|e| e.into_inner());
         *rule = Some(v4.1);
         match nrpt::add(v4.1) {
@@ -1170,9 +1221,8 @@ pub async fn config(
     ipv4_only: bool,
     network: tokio::sync::watch::Receiver<u64>,
 ) -> Result<rv_tun::Config, String> {
-    IPV4_ONLY.store(ipv4_only, Ordering::Relaxed);
     let Tunnel { session, v4, v6 } =
-        match tokio::task::spawn_blocking(move || bring_up(mtu, false, ipv4_only)).await.map_err(|e| e.to_string()).and_then(|r| r) {
+        match tokio::task::spawn_blocking(move || bring_up(mtu, kill_switch, ipv4_only)).await.map_err(|e| e.to_string()).and_then(|r| r) {
             Ok(tunnel) => tunnel,
             Err(error) => {
                 reset();
@@ -1235,17 +1285,18 @@ pub async fn config(
 }
 
 pub fn block() -> Result<(), String> {
-    let session = bring_up(1500, true, IPV4_ONLY.load(Ordering::Relaxed))?.session;
-    let s = session.clone();
-    let reader = std::thread::Builder::new()
-        .name("wintun-block".into())
-        .spawn(move || while s.receive_blocking().is_ok() {})
-        .map_err(|e| e.to_string())?;
-    *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Up { session, reader: Some(reader), stop: Default::default() });
+    hold()?;
+    reset();
     Ok(())
 }
 
 pub fn down() {
+    lift();
+    leave();
+}
+
+/// Takes the tunnel down and leaves the kill switch as it is.
+pub fn leave() {
     reset();
     release_dns_guard();
     release_ipv6_block();

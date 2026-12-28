@@ -1,0 +1,91 @@
+name: windows
+on:
+  push:
+    branches: ["fix/**", main]
+    paths: ["core/**", "desktop/**", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  RUSTFLAGS: -C target-feature=+crt-static
+
+jobs:
+  killswitch:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: this version, ref: "" }
+          - { name: original 1.0.0 (expected to fail), ref: 72ce6b8, original: true }
+    name: kill switch, ${{ matrix.name }}
+    runs-on: windows-2022
+    timeout-minutes: 45
+    continue-on-error: ${{ matrix.original == true }}
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: Copy-Item desktop/packaging/windows/test_killswitch.py $env:RUNNER_TEMP
+      - if: matrix.ref != ''
+        run: git checkout -q ${{ matrix.ref }}
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: |
+          pip install -q ziglang
+          python -c "import ziglang, os; print(os.path.dirname(ziglang.__file__))" >> $env:GITHUB_PATH
+      - run: cargo build --release --locked -p rv-desktop --bin rynet-core --features plugins
+        working-directory: core
+      - run: |
+          Copy-Item desktop/packaging/windows/wintun.dll core/target/release/
+          python $env:RUNNER_TEMP/test_killswitch.py core/target/release
+        timeout-minutes: 8
+
+  unit:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { dir: core, args: -p rv-desktop -p rv-service --features rv-desktop/plugins }
+          - { dir: desktop, args: "" }
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@v4
+      - run: |
+          pip install -q ziglang
+          python -c "import ziglang, os; print(os.path.dirname(ziglang.__file__))" >> $env:GITHUB_PATH
+      - run: cargo test --locked ${{ matrix.args }}
+        working-directory: ${{ matrix.dir }}
+
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@v4
+      - run: |
+          pip install -q ziglang
+          python -c "import ziglang, os; print(os.path.dirname(ziglang.__file__))" >> $env:GITHUB_PATH
+          choco upgrade innosetup -y --no-progress | Select-Object -Last 3
+      - run: cargo build --release --locked -p rv-desktop --features plugins
+        working-directory: core
+      - run: cargo build --release --locked
+        working-directory: desktop
+      - run: |
+          $ver = (Select-String -Path desktop/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          $app = "$env:RUNNER_TEMP\app\ryNet"
+          New-Item -ItemType Directory -Force $app, out | Out-Null
+          Copy-Item desktop/target/release/rynet.exe, core/target/release/rynet-core.exe, core/target/release/rynet-cli.exe, desktop/packaging/windows/wintun.dll, desktop/packaging/windows/wintun-LICENSE.txt $app
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q /DService "/DAppVersion=$ver" "/DSrc=$app" "/DOut=$PWD\out" desktop/packaging/windows/rynet.iss
+          if ($LASTEXITCODE) { exit 1 }
+          New-Item -ItemType Directory "$app\data" | Out-Null
+          Set-Content "$app\data\README.txt" "Portable ryNet keeps its settings, subscriptions and logs in this folder."
+          tar -a -c -f "out/ryNet-$ver-portable.zip" -C "$env:RUNNER_TEMP\app" ryNet
+          Get-FileHash out/* | Format-List
+      - uses: actions/upload-artifact@v4
+        with: { name: ryNet-windows, path: out }

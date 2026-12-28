@@ -39,6 +39,7 @@ pub const ALL: u32 = u32::MAX;
 
 const COUNTRY_TTL: i64 = 7 * 24 * 3600 * 1000;
 const START_GUARD: u64 = 120_000;
+const RESPAWN_PAUSE: u64 = 15_000;
 const EXPIRY: u64 = 6 * 3600 * 1000;
 pub const CLOCK: u64 = 60_000;
 
@@ -470,13 +471,20 @@ impl App {
             if app.phase != Phase::Wait || app.stopping {
                 return;
             }
+            let blocked = app.guarded();
             app.swap_core(app.core.elevated);
             app.reconnect_after_ready = false;
             app.resume_after_stop = false;
             app.on_error(&object(json!({
                 "message": t("Подключение не удалось: ядро не ответило", "Couldn't connect: the core did not respond"),
+                "blocked": blocked,
             })));
         });
+    }
+
+    /// The kill switch outlives the core, so the network stays closed until the user disconnects.
+    pub fn guarded(&self) -> bool {
+        !cfg!(target_os = "macos") && self.settings.kill_switch && self.settings.conn_mode == "tun"
     }
 
     pub fn swap_core(&mut self, elevated: bool) {
@@ -656,7 +664,7 @@ impl App {
             self.phase = Phase::Off;
             self.connect();
         }
-        if bool_of(e, "blocked", false) && !matches!(self.phase, Phase::Wait | Phase::On) {
+        if bool_of(e, "blocked", false) && !self.stopping && !matches!(self.phase, Phase::Wait | Phase::On) {
             self.blocked = true;
             self.set_phase(Phase::Fail);
         }
@@ -695,11 +703,27 @@ impl App {
             self.swap_core(self.core.elevated);
             self.say(t("Ядро перезапущено", "Core restarted"));
             if reconnect {
+                self.blocked = self.guarded();
                 self.set_phase(Phase::Wait);
             }
             return;
         }
         self.failure = stopped_text();
+        if reconnect {
+            self.start_guard.stop();
+            self.stopping = false;
+            self.blocked = self.guarded();
+            self.clear_connection();
+            self.set_phase(Phase::Wait);
+            let id = self.core.id();
+            rt::later(RESPAWN_PAUSE, move |app| {
+                if app.core.id() == id && app.phase == Phase::Wait {
+                    app.reconnect_after_ready = true;
+                    app.swap_core(app.core.elevated);
+                }
+            });
+            return;
+        }
         self.set_phase(Phase::Fail);
     }
 
@@ -769,6 +793,7 @@ impl App {
             self.set_tun_capable(false);
             self.say(message);
             self.win_tun = false;
+            self.blocked = self.guarded() && (self.blocked || self.phase == Phase::On);
             if matches!(self.phase, Phase::Wait | Phase::On) {
                 self.reconnect_after_ready = true;
                 self.set_phase(Phase::Wait);

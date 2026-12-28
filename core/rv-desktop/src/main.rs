@@ -87,11 +87,19 @@ fn load_plugins() {
 }
 
 fn finish(core: &tokio::sync::mpsc::UnboundedSender<core::Cmd>) {
-    let _ = core.send(core::Cmd::Stop);
-    std::thread::sleep(Duration::from_millis(300));
-    tun::down();
     #[cfg(windows)]
-    tun::close();
+    {
+        let _ = core.send(core::Cmd::Quit);
+        std::thread::sleep(Duration::from_millis(300));
+        tun::leave();
+        tun::close();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = core.send(core::Cmd::Stop);
+        std::thread::sleep(Duration::from_millis(300));
+        tun::down();
+    }
 }
 
 #[cfg(unix)]
@@ -153,14 +161,15 @@ fn main() {
                     .with_writer(Mutex::new(logfile::LogFile::new(f, path)))
                     .with_ansi(false)
                     .with_env_filter(filter())
+                    .log_internal_errors(false)
                     .init()
             }
             Err(_) => tracing_subscriber::fmt().with_writer(std::io::sink).with_env_filter(filter()).init(),
         }
     } else if let Some(log) = logfile::LogFile::stderr() {
-        tracing_subscriber::fmt().with_writer(Mutex::new(log)).with_ansi(false).with_env_filter(filter()).init();
+        tracing_subscriber::fmt().with_writer(Mutex::new(log)).with_ansi(false).with_env_filter(filter()).log_internal_errors(false).init();
     } else {
-        tracing_subscriber::fmt().with_writer(std::io::stderr).with_ansi(false).with_env_filter(filter()).init();
+        tracing_subscriber::fmt().with_writer(std::io::stderr).with_ansi(false).with_env_filter(filter()).log_internal_errors(false).init();
     }
     #[cfg(windows)]
     if elevated {
@@ -197,14 +206,18 @@ fn main() {
     };
     #[cfg(windows)]
     let blocked = {
-        tun::down();
+        tun::leave();
         if elevated {
             tun::prepare();
         }
         if listening {
             tun::drop_tasks(&[tun::RESTORE_TASK]);
         }
-        false
+        let blocked = tun::blocked();
+        if blocked {
+            tracing::warn!(target: "rv::core", "a kill switch left by a stopped core still blocks traffic");
+        }
+        blocked
     };
     emit(
         json!({ "ev": "ready", "version": env!("CARGO_PKG_VERSION"), "tunCapable": tun::capable(), "elevated": elevated, "blocked": blocked }),
