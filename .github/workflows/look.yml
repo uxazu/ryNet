@@ -28,3 +28,18 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: look, path: shots }
+  core:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env: { CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 0 }
+    steps:
+      - run: git config --global core.longpaths true; git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            core/target
+          key: core-check-${{ hashFiles('core/Cargo.lock') }}
+      - run: cargo check --locked --tests -p rv-desktop -p rv-core -p rv-host -p rv-tray
+        working-directory: core
