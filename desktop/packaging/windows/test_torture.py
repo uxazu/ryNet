@@ -9,7 +9,8 @@ from ctypes import wintypes as w
 from killswitch_lab import *
 
 TMP = tempfile.gettempdir()
-quiet, tears = [], []
+quiet, tears, sixes, opened = [], [], [], []
+SIX = socket.inet_pton(socket.AF_INET6, "2001:db8:1::1")
 
 
 def sh(cmd, limit=60):
@@ -28,10 +29,16 @@ def tcp(source):
 def udp(host, port, data, source):
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.bind((source, 0)); s.settimeout(1); s.sendto(data, (host, port)); s.recv(500)
+def six(kind):
+    s = socket.socket(socket.AF_INET6, kind)
+    s.settimeout(0.3); s.bind(("2001:db8:1::1", 0)); s.connect(("2606:4700:4700::1111", 443)); s.send(b"x" * 33)
+    raise OSError
 jobs = {
     "bound-tcp": lambda: tcp((me, 0)),
     "bound-dns": lambda: udp("8.8.8.8", 53, query, me),
     "bound-udp": lambda: udp("1.1.1.1", 443, b"x" * 40, me),
+    "bound-six-udp": lambda: six(socket.SOCK_DGRAM),
+    "bound-six-tcp": lambda: six(socket.SOCK_STREAM),
     "free-tcp": lambda: tcp(None),
     "free-dns": lambda: udp("9.9.9.9", 53, query, "0.0.0.0"),
 }
@@ -148,6 +155,25 @@ def count_filters():
     return n
 
 
+def swap_filter():
+    h = firewall()
+    try:
+        for i in range(128):
+            key, p = GUID.of(FILTERS + i), ctypes.POINTER(Filter)()
+            if wfp.FwpmFilterGetByKey0(h, ctypes.byref(key), ctypes.byref(p)) != 0:
+                continue
+            f = p.contents
+            if bytes(f.layer) == bytes(GUID.of(CONNECT4)) and f.count == 0 and f.flags & 1:
+                new = Filter(key=key, names=Names("rogue", None), flags=1, layer=f.layer, sublayer=f.sublayer)
+                new.action.type = 0x1002
+                a = wfp.FwpmFilterDeleteByKey0(h, ctypes.byref(key))
+                b = wfp.FwpmFilterAdd0(h, ctypes.byref(new), None, None)
+                return a == 0 and b == 0
+        return False
+    finally:
+        wfp.FwpmEngineClose0(h)
+
+
 def let_through(exe):
     """Another program puts its own rule above ours."""
     h = firewall()
@@ -195,6 +221,11 @@ def judge(file):
     total, out = 0, {}
     for at, p in packets(file):
         total += 1
+        if len(p) >= 54 and p[12:14] == b"\x86\xdd" and p[22:38] == SIX and p[38] >> 5 == 1:
+            sixes.append(at)
+            if name := next((n for n, a, b in quiet if a < at < b), None):
+                out.setdefault(name, Counter())[f"ipv6 proto {p[20]} to {socket.inet_ntop(socket.AF_INET6, p[38:54])}"] += 1
+            continue
         if len(p) < 34 or p[12:14] != b"\x08\0":
             continue
         ip = p[14:]
@@ -222,8 +253,11 @@ def judge(file):
         out.setdefault(name, Counter())[what] += 1
     print("packets recorded", total, "goodbyes of cut connections", len(tears), flush=True)
     check("capture: it works", total > 100, str(total))
+    check("capture: ipv6 packets were seen before the network was closed", any(t < closed_at for t in sixes))
+    late = [t for t in sixes if t > closed_at + 1 and not any(a < t < b for a, b in opened)]
+    check("capture: no ipv6 packet past the vpn at any time after that", not late, str(len(late)))
     for name, _, _ in quiet:
-        check(f"capture, {name}: no packet for the internet", name not in out, str(dict(out.get(name, {}).most_common(6)) or ""))
+        check(f"capture, {name}: no packet for the internet", name not in out, str(dict(out.get(name, Counter()).most_common(6)) or ""))
 
 
 # ---- the run
@@ -265,7 +299,7 @@ def six():
 
 etl, pcap = os.path.join(TMP, "leak.etl"), os.path.join(TMP, "leak.pcapng")
 stop = threading.Event()
-noise = [listen(k) for k in ("bound-tcp", "bound-dns", "free-tcp", "free-dns", "bound-udp")]
+noise = [listen(k) for k in ("bound-tcp", "bound-dns", "free-tcp", "free-dns", "bound-udp", "bound-six-udp", "bound-six-tcp")]
 threading.Thread(target=system_noise, args=(stop,), daemon=True).start()
 core = None
 try:
@@ -276,18 +310,19 @@ try:
     print("  container reaches the internet:", has_box, flush=True)
     print(sh(f"pktmon start --capture --comp nics --pkt-size 128 --file-size 400 --file-name '{etl}'")[1][-200:])
 
+    time.sleep(2)
     core = fresh()
+    closed_at = time.time()
     print("  filters:", count_filters(), flush=True)
     time.sleep(1.5)
     silence("vpn off", 6)
-    check("vpn off: ipv6 is closed", not six())
+    print("  vpn off, windows accepts an ipv6 packet:", six(), flush=True)
     if has_box:
         check("vpn off: a container has no way out", not container("https://1.1.1.1/"))
 
     since = time.time()
     check("connected", core.start(f"{ME}.sslip.io") is not None)
     check("connected: sites open", opens())
-    check("connected: ipv6 is closed past the vpn", not six())
     if has_box:
         seen.clear()
         print("  container with the vpn:", container("https://1.1.1.1/"), "through the server:", "1.1.1.1" in seen, flush=True)
@@ -357,7 +392,8 @@ try:
     check("tampering: connected before", core.start() is not None)
     while not core.events.empty():
         core.events.get()
-    before, removed = time.time(), remove_filters()
+    begun, removed = time.time(), remove_filters()
+    before = time.time()
     said = None
     while time.time() < before + 5 and not said:
         try:
@@ -366,10 +402,26 @@ try:
         except queue.Empty:
             pass
     took = time.time() - before
-    check("tampering: noticed", bool(said) and said.get("blocked") is True, f"{removed} filters removed, closed again in {took:.2f}s, {said}")
+    check("tampering: noticed", bool(said) and said.get("blocked") is True, f"{removed} filters removed in {before - begun:.2f}s, closed again {took:.2f}s later, {said}")
     time.sleep(1.5)
-    print("  got out before that:", {k: len([t for t in v if before < t < before + took + 1]) for k, v in heard.items()}, flush=True)
+    print("  got out before that:", {k: len([t for t in v if begun < t < before + took + 1]) for k, v in heard.items()}, flush=True)
+    opened.append((begun, before + took + 1))
     silence("after tampering", 3)
+
+    # The same, but every rule seems to be in place: one of them lets everything through now.
+    mark, swapped = time.time(), swap_filter()
+    said = None
+    while time.time() < mark + 8 and not said:
+        try:
+            e = core.events.get(timeout=0.1)
+            said = e if e["ev"] == "error" else None
+        except queue.Empty:
+            pass
+    took = time.time() - mark
+    check("a swapped rule: noticed", swapped and bool(said), f"{swapped}, closed again in {took:.2f}s, {said}")
+    time.sleep(1.5)
+    print("  got out before that:", {k: len([t for t in v if mark < t]) for k, v in heard.items()}, flush=True)
+    silence("after a swapped rule", 3)
 
     undo = let_through(PROBE)
     mark = time.time()
@@ -402,6 +454,12 @@ try:
     core.send(cmd="guard", on=False)
     e = core.wait("guard")
     check("the manual button opens the network", bool(e) and e["blocked"] is False and opens(), str(e))
+    opened.append((time.time() - 60, time.time() + 600))
+    if has_box:
+        core.start(None, False)
+        print("  container with the vpn and no kill switch:", container("https://1.1.1.1/"), flush=True)
+        core.send(cmd="stop")
+        core.wait("stopped")
     core.p.stdin.close()
     core.p.wait(20)
 finally:
