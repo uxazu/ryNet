@@ -128,7 +128,7 @@ settings! {
     autostart: flag "autostart" = false;
     theme: key "theme" = "system".to_string(), ["system", "light", "dark", "amoled"];
     font: key "font" = "roboto".to_string(), ["roboto", "system"];
-    wallpaper_colors: flag "wallpaperColors" = true;
+    wallpaper_colors: flag "systemColors" = false;
     seed_color: str "seedColor" = String::new();
     debug_log: flag "debugLog" = false;
     health_check: flag "healthCheck" = false;

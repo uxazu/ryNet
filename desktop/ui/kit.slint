@@ -93,6 +93,8 @@ export component Swap inherits Rectangle {
     in property <color> tint: Theme.text;
     in property <length> size: Theme.size;
     in property <int> weight: 400;
+    in property <string> family: Theme.words;
+    in property <TextHorizontalAlignment> align: center;
     property <string> a;
     property <string> b;
     property <bool> second;
@@ -105,8 +107,8 @@ export component Swap inherits Rectangle {
         if (root.second) { root.a = root.text; } else { root.b = root.text; }
         root.second = !root.second;
     }
-    first := T { width: 100%; height: 100%; text: root.a; font-size: root.size; font-weight: root.weight; color: root.tint; horizontal-alignment: center; accessible-role: none; opacity: root.second ? 0 : 1; animate opacity { delay: root.second ? 0ms : 70ms; duration: root.second ? 90ms : 220ms; easing: Motion.fade; } animate color { duration: 200ms; } }
-    other := T { width: 100%; height: 100%; text: root.b; font-size: root.size; font-weight: root.weight; color: root.tint; horizontal-alignment: center; accessible-role: none; opacity: root.second ? 1 : 0; animate opacity { delay: root.second ? 70ms : 0ms; duration: root.second ? 220ms : 90ms; easing: Motion.fade; } animate color { duration: 200ms; } }
+    first := T { width: 100%; height: 100%; text: root.a; font-size: root.size; font-weight: root.weight; color: root.tint; font-family: root.family; horizontal-alignment: root.align; accessible-role: none; opacity: root.second ? 0 : 1; animate opacity { delay: root.second ? 0ms : 70ms; duration: root.second ? 90ms : 220ms; easing: Motion.fade; } animate color { duration: 500ms; easing: Motion.fade; } }
+    other := T { width: 100%; height: 100%; text: root.b; font-size: root.size; font-weight: root.weight; color: root.tint; font-family: root.family; horizontal-alignment: root.align; accessible-role: none; opacity: root.second ? 1 : 0; animate opacity { delay: root.second ? 70ms : 0ms; duration: root.second ? 220ms : 90ms; easing: Motion.fade; } animate color { duration: 500ms; easing: Motion.fade; } }
 }
 
 export component Shade inherits Rectangle {

@@ -1,7 +1,7 @@
 use std::sync::OnceLock;
 
 fn installed(fonts: &[(&str, &'static str)]) -> Option<&'static str> {
-    if !cfg!(windows) || !crate::theme::fluent() {
+    if !cfg!(windows) {
         return None;
     }
     let dir = std::path::PathBuf::from(std::env::var_os("WINDIR")?).join("Fonts");
@@ -10,7 +10,7 @@ fn installed(fonts: &[(&str, &'static str)]) -> Option<&'static str> {
 
 pub fn system() -> Option<&'static str> {
     static FONT: OnceLock<Option<&'static str>> = OnceLock::new();
-    *FONT.get_or_init(|| installed(&[("SegoeIcons.ttf", "Segoe Fluent Icons"), ("segmdl2.ttf", "Segoe MDL2 Assets")]))
+    *FONT.get_or_init(|| installed(&[("SegoeIcons.ttf", "Segoe Fluent Icons"), ("segmdl2.ttf", "Segoe MDL2 Assets")]).filter(|_| crate::theme::fluent()))
 }
 
 pub fn solid(glyph: &str) -> Option<(&'static str, bool)> {
@@ -33,6 +33,11 @@ pub fn solid(glyph: &str) -> Option<(&'static str, bool)> {
 
 pub fn text() -> Option<&'static str> {
     installed(&[("SegUIVar.ttf", "Segoe UI Variable")])
+}
+
+/// The heaviest letters there are, for the headline.
+pub fn loud() -> Option<&'static str> {
+    installed(&[("seguibl.ttf", "Segoe UI")])
 }
 
 pub fn icon(name: &str) -> &'static str {

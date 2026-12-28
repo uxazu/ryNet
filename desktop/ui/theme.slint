@@ -11,6 +11,8 @@ export global Theme {
     in-out property <color> text3: #70717a;
     in-out property <color> accent: #87d6bd;
     in-out property <color> on-accent: #00382c;
+    in-out property <color> glow: #c9f264;
+    in-out property <color> on-glow: #1a2000;
     in-out property <color> soft: #344c44;
     in-out property <color> on-soft: #cde9de;
     in-out property <color> ok: #58c98d;
@@ -21,24 +23,19 @@ export global Theme {
     in-out property <color> lift: #3a3c45;
     out property <color> shade: Theme.dark ? #00000052 : Theme.text.with-alpha(0.13);
     out property <color> haze: Theme.dark ? #0000004d : Theme.text.with-alpha(0.09);
-    in-out property <color> orb-fill: #2c2630;
-    in-out property <color> orb-line: #8e849180;
-    in-out property <color> orb-icon: #ccc4cc;
-    in-out property <color> orb-fill-on: #422636;
-    in-out property <color> orb-line-on: #e89793;
-    in-out property <color> orb-icon-on: #f5f0f4;
     in-out property <bool> fluent;
     in-out property <string> glyphs: "ryNet Icons";
     in-out property <string> words;
+    in-out property <string> loud;
     in-out property <length> section: 12px;
     in-out property <bool> divider: true;
     in-out property <string> mono: "monospace";
-    out property <length> radius: Theme.fluent ? 4px : 7px;
-    out property <length> sheet: Theme.fluent ? 8px : 20px;
+    out property <length> radius: Theme.fluent ? 4px : 12px;
+    out property <length> sheet: Theme.fluent ? 8px : 28px;
     out property <length> gap: Theme.divider ? 4px : 0px;
     out property <length> inner: Theme.divider ? min(4px, Theme.section) : 0px;
-    out property <length> size: Theme.fluent ? 14px : 13px;
-    out property <length> big: Theme.fluent ? 24px : 20px;
+    out property <length> size: 14px;
+    out property <length> big: Theme.fluent ? 24px : 28px;
     out property <duration> quick: 90ms;
     out property <MouseCursor> hand: Theme.fluent ? MouseCursor.default : MouseCursor.pointer;
 

@@ -405,6 +405,9 @@ impl Ui {
         g.set_text3(color(c.text3));
         g.set_accent(color(c.accent));
         g.set_on_accent(color(c.on_accent));
+        let (glow, on_glow) = theme::glow(&c);
+        g.set_glow(color(glow));
+        g.set_on_glow(color(on_glow));
         g.set_soft(color(c.soft));
         g.set_on_soft(color(c.on_soft));
         g.set_ok(color(c.ok));
@@ -413,13 +416,6 @@ impl Ui {
         g.set_bad_soft(color(c.bad_soft));
         g.set_menu(color(c.menu));
         g.set_lift(color(c.lift));
-        let [off, on] = theme::orbs(&c);
-        g.set_orb_fill(color(off.fill));
-        g.set_orb_line(color(off.line).with_alpha(if c.dark { 0.48 } else { 0.45 }));
-        g.set_orb_icon(color(off.icon));
-        g.set_orb_fill_on(color(on.fill));
-        g.set_orb_line_on(color(on.line));
-        g.set_orb_icon_on(color(on.icon));
         g.set_section(if theme::fluent() { 4.0 } else { look.1 as f32 });
         g.set_divider(look.2 != "none");
         w.global::<Palette>().set_color_scheme(if c.dark {
@@ -432,18 +428,20 @@ impl Ui {
     }
 
     #[cfg(windows)]
-    fn tint(&self, w: &Main) {
+    pub fn tint(&self, w: &Main) {
         use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        let Some((c, ..)) = self.look else { return };
+        let sky = w.get_caption();
+        let rgb = (sky.red() as u32) << 16 | (sky.green() as u32) << 8 | sky.blue() as u32;
+        let light = 299 * sky.red() as u32 + 587 * sky.green() as u32 + 114 * sky.blue() as u32 > 140_000;
         w.window().with_winit_window(|x| {
             if let Ok(RawWindowHandle::Win32(h)) = x.window_handle().map(|h| h.as_raw()) {
-                platform::titlebar(h.hwnd.get(), c.dark, c.bg);
+                platform::titlebar(h.hwnd.get(), !light, rgb);
             }
         });
     }
 
     #[cfg(not(windows))]
-    fn tint(&self, w: &Main) {
+    pub fn tint(&self, w: &Main) {
         let Some((c, ..)) = &self.look else { return };
         let theme = if c.dark { winit::window::Theme::Dark } else { winit::window::Theme::Light };
         w.window().with_winit_window(|x| x.set_theme(Some(theme)));
@@ -498,7 +496,7 @@ impl Ui {
     }
 
     fn home_shown(&self, app: &App) -> bool {
-        !home::intro(app) && !app.entry_pick && (app.nav == "home" || (self.split && app.nav == "servers"))
+        !home::intro(app) && !app.entry_pick && app.nav == "home"
     }
 
     fn clock(&mut self, app: &App, s: &S) {
@@ -842,7 +840,8 @@ fn build(app: &mut App) -> Option<Main> {
     if let Some(f) = icons::text() {
         w.global::<Theme>().set_words(f.into());
     }
-    w.global::<Art>().on_wave(|phase, size| art::wave(phase as f64, size as f64).into());
+    w.global::<Theme>().set_loud(icons::loud().unwrap_or_default().into());
+    w.global::<Art>().on_blob(|from, to, ready, turn, size| art::blob(from, to, ready as f64, turn as f64, size as f64).into());
     w.global::<Art>().on_letters(|text| {
         let all: Vec<SharedString> = text.chars().map(|c| c.to_string().into()).collect();
         Rc::new(VecModel::from(all)).into()
@@ -852,10 +851,6 @@ fn build(app: &mut App) -> Option<Main> {
         None => Solid { text: glyph, own: false },
     });
     w.global::<Art>().on_service(|key| SERVICES.iter().find(|s| s.0 == key.as_str()).map_or("", |s| s.1).into());
-    w.global::<Art>().on_dots(|w, h, full, inset, x, y, core, scale, accent, bg, dark, shown, wave| {
-        let rgb = |c: Color| [c.red(), c.green(), c.blue()];
-        art::sky(&art::Field { w, h, full, inset, x, y, core, scale, accent: rgb(accent), bg: rgb(bg), dark }, shown, wave)
-    });
     let s = w.global::<S>();
     let m = &app.ui.models;
     s.set_strips(m.strips.rc());
@@ -950,6 +945,16 @@ fn remember(app: &mut App) {
         if old != Some((a, b, max)) {
             store::save_window(a, b, max);
         }
+    }
+}
+
+/// The window for the gallery: made, but shown nowhere.
+#[cfg(test)]
+pub fn prepare(app: &mut App) {
+    app.ui.win = build(app);
+    app.ui.pics.scale = 1.0;
+    if let Some(w) = &app.ui.win {
+        let _ = w.show();
     }
 }
 

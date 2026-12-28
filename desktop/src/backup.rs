@@ -67,7 +67,7 @@ const KEYS: [(&str, &[&str]); 6] = [
         &[
             "theme",
             "font",
-            "wallpaperColors",
+            "systemColors",
             "seedColor",
             "sectionRadius",
             "sectionDivider",

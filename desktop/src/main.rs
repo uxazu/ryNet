@@ -20,6 +20,8 @@ mod instance;
 mod list;
 mod local;
 mod logs;
+#[cfg(test)]
+mod gallery;
 mod looks;
 mod misc;
 mod model;

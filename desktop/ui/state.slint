@@ -89,11 +89,10 @@ export global S {
 }
 
 export global Art {
-    pure callback wave(float, float) -> string;
+    pure callback blob(int, int, float, float, float) -> string;
     pure callback letters(string) -> [string];
     pure callback solid(string) -> Solid;
     pure callback service(string) -> string;
-    pure callback dots(length, length, length, length, length, length, length, float, color, color, bool, float, float) -> image;
 }
 
 export global Drag {

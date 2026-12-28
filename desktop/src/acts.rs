@@ -57,6 +57,11 @@ fn window(app: &mut App, what: &str, v: &str) {
             app.mark(NAV);
         }
         "notice" => app.say(""),
+        "caption" => {
+            if let Some(w) = &app.ui.win {
+                app.ui.tint(w);
+            }
+        }
         "paste" => paste(app),
         "back" => {
             if app.entry_pick {
@@ -127,10 +132,6 @@ fn home(app: &mut App, what: &str, v: &str) {
         "off" => app.disconnect(),
         "direct" => app.allow_direct(v == "1"),
         "card" if app.settings.auto_select => dialogs::why(app),
-        "card" if app.ui.split => {
-            let now = app.profile();
-            dialogs::details(app, &now);
-        }
         "card" => go(app, "servers"),
         "entry" => app.open_entry_picker(),
         "alert" => {

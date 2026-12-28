@@ -1,12 +1,11 @@
 use std::sync::OnceLock;
 
-use crate::art;
 use crate::hct;
 use crate::model::Settings;
 #[cfg(not(target_os = "linux"))]
 use crate::platform;
 
-pub const BRAND: u32 = 0x106b57;
+pub const BRAND: u32 = 0xc9f264;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct System {
@@ -39,36 +38,10 @@ pub struct Colors {
     pub lift: u32,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Orb {
-    pub fill: u32,
-    pub line: u32,
-    pub icon: u32,
-}
-
-pub fn orbs(c: &Colors) -> [Orb; 2] {
-    let split = |x: u32| [(x >> 16) as u8, (x >> 8) as u8, x as u8];
-    let (hue, sat) = art::hue_sat(split(c.accent));
-    let (cool, dim) = art::hue_sat(split(hct::from(hct::hue(c.accent), 8.0, if c.dark { 30.0 } else { 90.0 })));
-    let tone = |rgb: u32| {
-        let rgb = split(rgb);
-        let (h, s) = art::hue_sat(rgb);
-        let v = rgb.into_iter().max().unwrap_or(0) as f32 / 255.0;
-        let out = if s < 0.32 || sat < 0.12 {
-            art::hsv(cool, s.min(dim + 0.04), v)
-        } else if h <= 70.0 / 360.0 {
-            art::hsv(art::warm(hue), s, v)
-        } else {
-            art::hsv(hue, s, v)
-        };
-        out.into_iter().fold(0, |all, x| all << 8 | x.round() as u32)
-    };
-    let orb = |fill, line, icon| Orb { fill: tone(fill), line: tone(line), icon: tone(icon) };
-    if c.dark {
-        [orb(0x2c2630, 0x8e8491, 0xccc4cc), orb(0x422636, 0xe89793, 0xf5f0f4)]
-    } else {
-        [orb(0xfffafa, 0x86787e, 0x4e4247), orb(0xfadade, 0xf0746c, 0x1e171a)]
-    }
+/// The colour of the whole window while the vpn is on, and of the letters on it.
+pub fn glow(c: &Colors) -> (u32, u32) {
+    let h = hct::hue(c.accent);
+    (hct::from(h, 74.0, 90.0), hct::from(h, 30.0, 11.0))
 }
 
 pub fn hex(s: &str) -> Option<u32> {
@@ -86,7 +59,7 @@ pub fn fluent() -> bool {
     *ON.get_or_init(|| match std::env::var("RYNET_LOOK").as_deref() {
         Ok("fluent") => true,
         Ok("own") => false,
-        _ => cfg!(windows),
+        _ => false,
     })
 }
 
@@ -164,10 +137,10 @@ pub fn colors(s: &Settings, sys: &System) -> Colors {
             text: flat(93.0),
             text2: flat(72.0),
             text3: flat(56.0),
-            accent: hct::from(h, 40.0, 80.0),
-            on_accent: hct::from(h, 36.0, 18.0),
-            soft: hct::from(h, 16.0, 26.0),
-            on_soft: hct::from(h, 16.0, 90.0),
+            accent: hct::from(h, 74.0, 90.0),
+            on_accent: hct::from(h, 30.0, 11.0),
+            soft: hct::from(h, 32.0, 20.0),
+            on_soft: hct::from(h, 40.0, 92.0),
             ok: hct::from(153.0, 44.0, 76.0),
             warn: hct::from(82.0, 48.0, 78.0),
             bad: hct::from(22.0, 52.0, 70.0),
@@ -187,10 +160,10 @@ pub fn colors(s: &Settings, sys: &System) -> Colors {
             text: flat(12.0),
             text2: flat(38.0),
             text3: flat(52.0),
-            accent: hct::from(h, 40.0, 40.0),
+            accent: hct::from(h, 60.0, 40.0),
             on_accent: 0xffffff,
-            soft: hct::from(h, 16.0, 90.0),
-            on_soft: hct::from(h, 24.0, 24.0),
+            soft: hct::from(h, 28.0, 80.0),
+            on_soft: hct::from(h, 28.0, 14.0),
             ok: hct::from(153.0, 50.0, 40.0),
             warn: hct::from(76.0, 60.0, 44.0),
             bad: hct::from(25.0, 70.0, 42.0),
@@ -202,7 +175,7 @@ pub fn colors(s: &Settings, sys: &System) -> Colors {
 }
 
 pub fn swatch(color: u32, dark: bool) -> u32 {
-    hct::from(hct::hue(color), 40.0, if dark { 80.0 } else { 40.0 })
+    hct::from(hct::hue(color), 74.0, if dark { 90.0 } else { 86.0 })
 }
 
 #[cfg(windows)]
@@ -359,7 +332,7 @@ mod tests {
     #[test]
     fn windows_colors_follow_the_system_accent_unless_a_color_is_chosen() {
         let sys = System { dark: true, seed: Some(0x0078d4), shades: Some((0x4cc2ff, 0x005fb8)) };
-        let s = Settings::default();
+        let s = Settings { wallpaper_colors: true, ..Settings::default() };
         assert_eq!((windows(&s, &sys, true, false).accent, windows(&s, &sys, false, false).accent), (0x4cc2ff, 0x005fb8));
         assert_eq!((windows(&s, &sys, true, false).bg, windows(&s, &sys, true, true).bg), (0x202020, 0));
         let own = Settings { wallpaper_colors: false, seed_color: "#7C8CFF".into(), ..Settings::default() };

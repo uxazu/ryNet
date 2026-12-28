@@ -8,13 +8,14 @@ use crate::rows::*;
 use crate::util::*;
 use crate::{filepick, platform, rt, sysproxy};
 
-const SEEDS: [(&str, &str, &str); 6] = [
-    ("", "Бирюзовый", "Teal"),
+const SEEDS: [(&str, &str, &str); 7] = [
+    ("", "Лайм", "Lime"),
+    ("#106b57", "Бирюзовый", "Teal"),
     ("#0061a4", "Синий", "Blue"),
     ("#6750a4", "Фиолетовый", "Violet"),
     ("#b4236b", "Розовый", "Rose"),
     ("#c4501f", "Оранжевый", "Orange"),
-    ("#5e7c16", "Зелёный", "Green"),
+    ("#2e7d32", "Зелёный", "Green"),
 ];
 const PARALLEL: [i64; 8] = [2, 4, 6, 8, 12, 16, 24, 32];
 const TIMEOUTS: [i64; 8] = [2, 3, 4, 5, 6, 8, 10, 12];
@@ -501,7 +502,7 @@ fn look(app: &App) -> Vec<R> {
     colors.push(plus);
     let mut out = vec![
         choice("seg", "s:theme", t("Тема", "Theme"), &themes, &s.theme),
-        switch("s:wallpaperColors", title, sub, s.wallpaper_colors),
+        switch("s:systemColors", title, sub, s.wallpaper_colors),
         head(t("Цвет", "Color")),
         row("swatches", "s:color", "").opts(colors),
         head(t("Вид", "Look")),

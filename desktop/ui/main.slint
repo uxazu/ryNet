@@ -4,33 +4,12 @@ import { Opt, Row, Cell, Strip, Line } from "types.slint";
 import { S, Pop, Art } from "state.slint";
 import { T, Icon, Pic, Glyph, Btn, IconBtn, Press, Scroll, Spinner, HintView, Pill, Shade, Card } from "kit.slint";
 import { Rows, LongRows } from "rows.slint";
-import { Hero, HomeCard, Backdrop } from "home.slint";
+import { Hero, NavBar, Mood } from "home.slint";
 import { Servers } from "servers.slint";
 import { Settings, Routes, LogPage, Intro } from "pages.slint";
-import { Logo } from "logo.slint";
 import { Palette } from "std-widgets.slint";
 
-export { Theme, L, Motion, S, Pop, Art, Icons, Palette, Opt, Row, Cell, Strip, Line }
-
-component RailItem inherits Press {
-    in property <string> icon;
-    in property <string> text;
-    in property <bool> on;
-    in property <bool> low;
-    property <length> wide: root.on ? 56px : 32px;
-    animate wide { duration: root.on ? Motion.mid : Motion.out; easing: root.on ? Motion.snap : Motion.fade; }
-    label: root.text;
-    height: Theme.fluent && !root.low ? 58px : 56px;
-    ring: Theme.fluent ? Theme.radius : 16px;
-    border-radius: Theme.fluent ? Theme.radius : 16px;
-    background: Theme.fluent && (root.on || root.hot) ? Theme.faint : transparent;
-    if !Theme.fluent: Rectangle { x: (parent.width - self.width) / 2; y: 2px; width: 56px; height: 32px; border-radius: 16px; background: root.on || !root.hot ? transparent : root.down ? Theme.press : Theme.plain; animate background { duration: Motion.short; easing: Motion.fade; } }
-    if !Theme.fluent: Rectangle { x: (parent.width - self.width) / 2; y: 2px; width: root.wide; height: 32px; border-radius: 16px; background: Theme.soft; opacity: root.on ? 1 : 0; animate opacity { duration: Motion.out; easing: Motion.fade; } }
-    if Theme.fluent && root.on && !root.low: Pill { x: 0px; y: (parent.height - self.height) / 2; height: 20px; }
-    if Theme.fluent && root.on && root.low: Pill { x: (parent.width - self.width) / 2; y: parent.height - 3px; width: 16px; height: 3px; }
-    Glyph { y: !Theme.fluent || root.low ? 8px : 10px; size: 20px; text: root.icon; filled: root.on; tint: Theme.fluent ? (root.on ? Theme.accent : Theme.text2) : root.on ? Theme.on-soft : Theme.text2; }
-    T { y: Theme.fluent && root.low ? 33px : 37px; width: 100%; height: 16px; horizontal-alignment: center; text: root.text; font-size: 11px; font-weight: Theme.fluent ? 400 : 500; color: root.on ? Theme.text : Theme.text2; animate color { duration: Motion.short; easing: Motion.fade; } }
-}
+export { Mood, Theme, L, Motion, S, Pop, Art, Icons, Palette, Opt, Row, Cell, Strip, Line }
 
 component Turn inherits Rectangle {
     in property <bool> on;
@@ -234,22 +213,26 @@ component DialogView inherits Rectangle {
 }
 
 export component Main inherits Window {
-    title: "ryNet";
+    title: "anet";
     icon: @image-url("../assets/icons/app-128.png");
     min-width: 340px;
     min-height: 460px;
     preferred-width: 1100px;
     preferred-height: 720px;
-    background: Theme.bg;
+    background: root.sky;
     default-font-size: Theme.size;
     default-font-family: Theme.words;
 
     out property <bool> compact: root.width < 600px;
     out property <bool> split: root.width >= 1000px;
-    property <length> rail: S.intro || root.compact ? 0px : 88px;
-    property <length> bar: S.intro || !root.compact ? 0px : 64px;
-    property <length> panel: max(372px, min(480px, round(root.width / 1px * 0.33) * 1px));
-    property <string> nav: root.split && S.nav == "servers" && !S.picking ? "home" : S.nav;
+    property <length> bar: S.intro ? 0px : root.compact ? 84px : 96px;
+    property <string> nav: S.nav;
+    property <bool> at-home: root.now == "home";
+    changed at-home => { Mood.home = root.at-home; }
+    out property <color> caption: root.at-home ? Mood.sky : Theme.bg;
+    changed caption => { S.act("win:caption", ""); }
+    property <color> sky: root.caption;
+    animate sky { duration: 500ms; easing: Motion.fade; }
     changed split => { S.act("win:split", root.split ? "1" : "0"); }
     changed compact => { S.act("win:compact", root.compact ? "1" : "0"); }
     init => {
@@ -318,98 +301,29 @@ export component Main inherits Window {
             reject
         }
 
-        if root.rail > 0px: Rectangle {
-            x: 0px;
-            width: 88px;
-            height: parent.height;
-            property <bool> roomy: self.height >= 560px;
-            if self.roomy: Logo { y: 24px; size: 32px; }
-            VerticalLayout {
-                x: 6px;
-                y: parent.roomy ? 78px : 12px;
-                width: 76px;
-                spacing: Theme.fluent ? 4px : 10px;
-                RailItem { icon: Icons.home; text: L.t("Главная", "Home"); on: S.nav == "home" || S.nav == "servers"; clicked => { S.act("nav:home", ""); } }
-                RailItem { icon: Icons.conversion-path; text: L.t("Маршруты", "Routes"); on: S.nav == "routes"; clicked => { S.act("nav:routes", ""); } }
-                RailItem { icon: Icons.terminal; text: L.t("Журнал", "Log"); on: S.nav == "log"; clicked => { S.act("nav:log", ""); } }
-            }
-            RailItem { x: 6px; y: max(parent.roomy ? 258px : 192px, parent.height - 74px); width: 76px; icon: Icons.settings; text: L.t("Настройки", "Settings"); on: S.nav == "settings"; clicked => { S.act("nav:settings", ""); } }
-        }
-        if root.bar > 0px: Rectangle {
-            y: parent.height - 64px;
-            height: 64px;
-            background: Theme.fluent ? Theme.bg : Theme.side;
-            if Theme.fluent: Rectangle { y: 0px; height: 1px; background: Theme.line; }
-            HorizontalLayout {
-                y: 4px;
-                height: 56px;
-                padding-left: 8px;
-                padding-right: 8px;
-                spacing: 8px;
-                RailItem { low: true; horizontal-stretch: 1; icon: Icons.home; text: L.t("Главная", "Home"); on: S.nav == "home"; clicked => { S.act("nav:home", ""); } }
-                RailItem { low: true; horizontal-stretch: 1; icon: Icons.dns; text: L.t("Серверы", "Servers"); on: S.nav == "servers"; clicked => { S.act("nav:servers", ""); } }
-                RailItem { low: true; horizontal-stretch: 1; icon: Icons.settings; text: L.t("Настройки", "Settings"); on: S.nav == "settings" || S.nav == "routes" || S.nav == "log"; clicked => { S.act("nav:settings", ""); } }
-            }
-        }
-
         area := Rectangle {
-            x: root.rail;
+            x: 0px;
             y: 0px;
-            width: root.width - root.rail;
-            height: root.height - root.bar;
+            width: root.width;
+            height: root.height;
             if root.now == "intro" || root.was == "intro": Turn { on: root.now == "intro"; way: root.way; across: root.across; Intro { } }
             if root.now == "home" || root.was == "home": Turn {
                 on: root.now == "home";
                 way: root.way;
                 across: root.across;
-                property <int> stage: S.status;
-                property <int> before;
-                property <bool> held;
-                init => { self.before = S.status; }
-                changed stage => {
-                    self.held = self.stage == 1 && (self.held || self.before == 2);
-                    self.before = self.stage;
-                }
-                Backdrop {
-                    lit: (S.status == 2 && !S.down) || parent.held;
-                    held: parent.held;
-                    x: -parent.x;
-                    y: -parent.y;
-                    width: root.split ? hero.width : parent.width;
-                    height: parent.height;
-                    full: parent.width;
-                    inset: root.rail;
-                    at-x: hero.orb-x;
-                    at-y: hero.orb-y;
-                    core: hero.orb-r;
-                }
-                hero := Hero { x: 0px; y: 0px; width: parent.width - (root.split ? root.panel + 20px : 0px); height: root.split ? parent.height : low.y - 8px; }
-                if root.split: Rectangle {
-                    x: parent.width - root.panel - 20px;
-                    y: 20px;
-                    width: root.panel;
-                    height: parent.height - 40px;
-                    property <float> used: S.card-used ? 1 : 0;
-                    animate used { duration: Motion.mid; easing: Motion.glide; }
-                    Card {
-                        x: 0px;
-                        y: 0px;
-                        high: true;
-                        height: parent.height - parent.used * (card.preferred-height + 10px);
-                        border-radius: Theme.sheet;
-                        border-width: Theme.fluent ? 1px : 0px;
-                        border-color: Theme.line;
-                        background: Theme.side;
-                        Servers { x: 0px; y: 1px; height: parent.height - 2px; panel: true; }
-                    }
-                    card := HomeCard { visible: parent.used > 0; opacity: parent.used; x: 0px; y: parent.height - self.height; width: parent.width; height: self.preferred-height; }
-                }
-                low := HomeCard { visible: !root.split; width: min(560px, parent.width - (root.compact ? 32px : 48px)); height: self.preferred-height; x: (parent.width - self.width) / 2; y: parent.height - self.height - (root.compact ? 16px : 24px); }
+                Hero { foot: root.bar; }
             }
-            if root.now == "servers" || root.was == "servers": Turn { on: root.now == "servers"; way: root.way; across: root.across; Servers { compact: root.compact; } }
-            if root.now == "routes" || root.was == "routes": Turn { on: root.now == "routes"; way: root.way; across: root.across; Routes { compact: root.compact; } }
-            if root.now == "log" || root.was == "log": Turn { on: root.now == "log"; way: root.way; across: root.across; LogPage { compact: root.compact; } }
-            if root.now == "settings" || root.was == "settings": Turn { on: root.now == "settings"; way: root.way; across: root.across; Settings { compact: root.compact; } }
+            if root.now == "servers" || root.was == "servers": Turn { height: parent.height - root.bar; on: root.now == "servers"; way: root.way; across: root.across; Servers { compact: root.compact; } }
+            if root.now == "routes" || root.was == "routes": Turn { height: parent.height - root.bar; on: root.now == "routes"; way: root.way; across: root.across; Routes { compact: root.compact; } }
+            if root.now == "log" || root.was == "log": Turn { height: parent.height - root.bar; on: root.now == "log"; way: root.way; across: root.across; LogPage { compact: root.compact; } }
+            if root.now == "settings" || root.was == "settings": Turn { height: parent.height - root.bar; on: root.now == "settings"; way: root.way; across: root.across; Settings { compact: root.compact; } }
+        }
+        if root.bar > 0px: NavBar {
+            x: root.compact ? (parent.width - self.width) / 2 : 32px;
+            y: parent.height - self.height - (root.compact ? 12px : 24px);
+            width: self.preferred-width;
+            mode: root.at-home;
+            tight: root.compact;
         }
         if S.dialog || root.asked: DialogView { on: S.dialog; }
     }
@@ -421,11 +335,11 @@ export component Main inherits Window {
         animate t { duration: S.notice != "" ? Motion.mid : Motion.out; easing: S.notice != "" ? Motion.glide : Motion.fade; }
         visible: self.t > 0;
         opacity: min(1, self.t * 1.5);
-        property <length> room: root.width - root.rail - (root.nav == "home" && root.split && !S.intro ? root.panel + 20px : 0px);
+        property <length> room: root.width;
         width: root.compact ? self.room - 32px : min(self.room - 32px, max(300px, min(560px, words.preferred-width + 84px)));
         height: max(46px, words.preferred-height + 26px);
-        x: root.rail + (self.room - self.width) / 2;
-        y: root.height - self.height - root.bar - (root.compact ? 14px : 32px) + (1 - self.t) * 40px;
+        x: (self.room - self.width) / 2;
+        y: root.height - self.height - root.bar - 10px + (1 - self.t) * 40px;
         Shade { width: 100%; height: 100%; radius: 16px; }
         Rectangle {
             border-radius: Theme.fluent ? Theme.sheet : 16px;

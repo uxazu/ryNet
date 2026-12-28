@@ -148,7 +148,7 @@ fn own(app: &App, ui: &Ui, q: &str) -> Vec<St> {
         model::sort_servers(&mut g.items, &s.sort, still);
     }
     let current = by_remarks(&list, &selected).filter(|x| !x.placeholder);
-    let lift = !ui.split && !app.entry_pick;
+    let lift = !app.entry_pick;
     let sub = app.current_id();
     let pins: &[String] = if app.entry_pick || !q.is_empty() { &[] } else { s.pinned(Some(&sub)) };
     let top: Vec<&Server> = pins
