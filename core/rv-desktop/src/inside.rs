@@ -180,11 +180,11 @@ mod tests {
             let (mut s, _) = server.accept().unwrap();
             let _ = s.read(&mut [0; 2048]);
             s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\nhalf").unwrap();
-            ON.store(true, Ordering::Relaxed);
             std::thread::sleep(Duration::from_secs(20));
         });
         let begun = Instant::now();
         let mut got = agent(Config::default(), || ON.load(Ordering::Relaxed).then(Vec::new), |_| false).get(&url).call().unwrap();
+        ON.store(true, Ordering::Relaxed);
         assert!(got.body_mut().read_to_string().is_err());
         assert!(begun.elapsed() < Duration::from_secs(5));
     }
