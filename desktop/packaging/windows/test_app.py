@@ -43,8 +43,11 @@ def shot(name):
 
 
 def click(fx, fy):
-    _, r = window()
-    user32.SetCursorPos(int(r.left + (r.right - r.left) * fx), int(r.top + (r.bottom - r.top) * fy))
+    h, _ = window()
+    r, p = w.RECT(), w.POINT()
+    user32.GetClientRect(h, ctypes.byref(r))
+    user32.ClientToScreen(h, ctypes.byref(p))
+    user32.SetCursorPos(int(p.x + r.right * fx), int(p.y + r.bottom * fy))
     time.sleep(0.2)
     user32.mouse_event(2, 0, 0, 0, 0)
     time.sleep(0.08)
@@ -141,7 +144,7 @@ try:
     time.sleep(8)
     shot("4-before")
     if window()[0]:
-        x, y = 0.364, 0.787
+        x, y = 0.12, 0.641
         click(x, y)
         time.sleep(1)
         shot("4-sure")

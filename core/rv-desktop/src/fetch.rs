@@ -25,9 +25,8 @@ fn agent(https_only: bool) -> ureq::Agent {
 /// when the vpn drops, they die with it instead of going on past it.
 fn through(config: ureq::config::Config) -> ureq::Agent {
     #[cfg(windows)]
-    if let Some(from) = crate::tun::inside() {
-        return crate::inside::agent(config, from, |ip| ip.is_loopback() || crate::tun::killswitch::near(ip));
-    }
+    return crate::inside::agent(config, crate::tun::inside, |ip| ip.is_loopback() || crate::tun::killswitch::near(ip));
+    #[cfg(not(windows))]
     config.into()
 }
 

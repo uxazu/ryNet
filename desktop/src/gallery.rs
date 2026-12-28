@@ -87,12 +87,15 @@ fn gallery() {
         app.ui.compact = w < 600;
         app.ui.split = w >= 1000;
         view::sync(app, ALL);
-        run(wait);
         let mut pixels = SharedPixelBuffer::<Rgb8Pixel>::new(w, h);
-        window.request_redraw();
-        window.draw_if_needed(|r| {
-            r.render(pixels.make_mut_slice(), w as usize);
-        });
+        // The first pass makes what has just appeared, its animations start after it.
+        for wait in [0, 60, wait] {
+            run(wait);
+            window.request_redraw();
+            window.draw_if_needed(|r| {
+                r.render(pixels.make_mut_slice(), w as usize);
+            });
+        }
         image::save_buffer(dir.join(format!("{name}.png")), pixels.as_bytes(), w, h, image::ColorType::Rgb8).unwrap();
     };
 

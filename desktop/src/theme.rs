@@ -38,10 +38,16 @@ pub struct Colors {
     pub lift: u32,
 }
 
+/// Yellow and green are at their fullest when light, other colours when a little darker.
+fn bright(h: f64) -> u32 {
+    let far = ((h - 118.0 + 540.0).rem_euclid(360.0) - 180.0).abs();
+    hct::from(h, 66.0, 90.0 - 11.0 * (far / 70.0).min(1.0))
+}
+
 /// The colour of the whole window while the vpn is on, and of the letters on it.
 pub fn glow(c: &Colors) -> (u32, u32) {
     let h = hct::hue(c.accent);
-    (hct::from(h, 74.0, 90.0), hct::from(h, 30.0, 11.0))
+    (bright(h), hct::from(h, 30.0, 11.0))
 }
 
 pub fn hex(s: &str) -> Option<u32> {
@@ -137,7 +143,7 @@ pub fn colors(s: &Settings, sys: &System) -> Colors {
             text: flat(93.0),
             text2: flat(72.0),
             text3: flat(56.0),
-            accent: hct::from(h, 74.0, 90.0),
+            accent: bright(h),
             on_accent: hct::from(h, 30.0, 11.0),
             soft: hct::from(h, 32.0, 20.0),
             on_soft: hct::from(h, 40.0, 92.0),
@@ -175,7 +181,7 @@ pub fn colors(s: &Settings, sys: &System) -> Colors {
 }
 
 pub fn swatch(color: u32, dark: bool) -> u32 {
-    hct::from(hct::hue(color), 74.0, if dark { 90.0 } else { 86.0 })
+    if dark { bright(hct::hue(color)) } else { hct::from(hct::hue(color), 60.0, 50.0) }
 }
 
 #[cfg(windows)]

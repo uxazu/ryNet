@@ -222,6 +222,9 @@ def judge(file):
     for at, p in packets(file):
         total += 1
         if len(p) >= 54 and p[12:14] == b"\x86\xdd" and p[22:38] == SIX and p[38] >> 5 == 1:
+            if p[20] == 6 and len(p) >= 74 and p[67] & 5 and struct.unpack_from('!H', p, 18)[0] <= (p[66] >> 4) * 4:
+                tears.append('ipv6')
+                continue
             sixes.append(at)
             if name := next((n for n, a, b in quiet if a < at < b), None):
                 more = f" ports={struct.unpack_from('!HH', p, 54)} flags={p[67]:#x} size={struct.unpack_from('!H', p, 18)[0]}" if p[20] == 6 and len(p) >= 68 else ""
@@ -351,6 +354,7 @@ try:
         bound("server comes and goes", since)
 
         ctypes.windll.ntdll.NtSuspendProcess(int(core.p._handle))
+        time.sleep(0.5)
         silence("core frozen", 4)
         ctypes.windll.ntdll.NtResumeProcess(int(core.p._handle))
         check("core thawed: sites open", opens())

@@ -436,7 +436,7 @@ export component Seg inherits Rectangle {
     preferred-width: root.count * root.need;
     min-width: 0px;
     height: 32px;
-    border-radius: Theme.fluent ? Theme.radius : 10px;
+    border-radius: Theme.radius;
     border-width: Theme.fluent ? 1px : 0px;
     border-color: Theme.rim;
     background: Theme.fluent ? Theme.alt : Theme.fill;
@@ -449,7 +449,7 @@ export component Seg inherits Rectangle {
         animate opacity { duration: Motion.short; easing: Motion.fade; }
         if Theme.fluent: Plate { }
         if Theme.fluent: Pill { x: (parent.width - 16px) / 2; y: parent.height - 3px; width: 16px; height: 3px; }
-        if !Theme.fluent: Rectangle { x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px; border-radius: 7px; background: Theme.lift; drop-shadow-offset-y: 1px; drop-shadow-blur: 3px; drop-shadow-color: Theme.shade; }
+        if !Theme.fluent: Rectangle { x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px; border-radius: 13px; background: Theme.lift; drop-shadow-offset-y: 1px; drop-shadow-blur: 3px; drop-shadow-color: Theme.shade; }
     }
     for o[i] in root.opts: one := Press {
         property <bool> on: i == root.at;
@@ -463,7 +463,7 @@ export component Seg inherits Rectangle {
         enabled: root.enabled;
         ring: Theme.fluent ? 4px : 7px;
         clicked => { root.picked(i); }
-        Rectangle { x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px; border-radius: Theme.fluent ? 3px : 7px; background: one.on || !one.hot ? Theme.text.with-alpha(0) : one.down ? Theme.press : Theme.plain; animate background { duration: Motion.short; easing: Motion.fade; } }
+        Rectangle { x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px; border-radius: Theme.fluent ? 3px : 13px; background: one.on || !one.hot ? Theme.text.with-alpha(0) : one.down ? Theme.press : Theme.plain; animate background { duration: Motion.short; easing: Motion.fade; } }
         words := T { x: 6px; width: parent.width - 12px; height: 100%; text: o.text; horizontal-alignment: center; font-weight: Theme.fluent ? 400 : 500; color: one.on ? Theme.text : Theme.text2; animate color { duration: 220ms; easing: Motion.fade; } }
     }
 }
@@ -479,7 +479,7 @@ export component Chip inherits Press {
     callback removed();
     label: root.text;
     height: !root.big ? 28px : Theme.fluent ? 32px : 36px;
-    border-radius: root.big && !Theme.fluent ? 12px : Theme.radius;
+    border-radius: Theme.radius;
     property <color> base: root.on ? Theme.accent : root.add ? Theme.soft : Theme.card;
     background: Theme.fluent ? transparent : root.big ? (root.down ? root.base.mix(root.fg, 0.86) : root.hot ? root.base.mix(root.fg, 0.93) : root.base) : root.on ? Theme.soft : root.down ? Theme.press : root.hot ? Theme.chosen : root.tab ? Theme.text.with-alpha(0) : Theme.fill;
     animate background, opacity { duration: Motion.short; easing: Motion.fade; }

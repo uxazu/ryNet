@@ -1,8 +1,9 @@
-//! Downloads that can only go through the tunnel: every socket to the outside is bound to its address.
+//! Downloads of the core itself. The firewall lets the core out, so it has to keep the kill switch on its own:
+//! with it on, every socket to the outside is bound to the tunnel, and what was opened before is dropped.
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use socket2::{Domain, Protocol, Socket, Type};
 use ureq::config::Config;
@@ -10,19 +11,42 @@ use ureq::unversioned::resolver::DefaultResolver;
 use ureq::unversioned::transport::{Buffers, ConnectionDetails, Connector, LazyBuffers, NextTimeout, RustlsConnector, Transport};
 use ureq::{Agent, Error};
 
+/// The addresses of the tunnel while the kill switch is on.
+type Inside = fn() -> Option<Vec<IpAddr>>;
+
 /// `near` tells the addresses that are reached directly, the local network.
-pub fn agent(config: Config, from: Vec<IpAddr>, near: fn(IpAddr) -> bool) -> Agent {
-    Agent::with_parts(config, Bound(from, near).chain(RustlsConnector::default()), DefaultResolver::default())
+pub fn agent(config: Config, inside: Inside, near: fn(IpAddr) -> bool) -> Agent {
+    Agent::with_parts(config, Bound(inside, near).chain(RustlsConnector::default()), DefaultResolver::default())
 }
 
 #[derive(Debug)]
-struct Bound(Vec<IpAddr>, fn(IpAddr) -> bool);
+struct Bound(Inside, fn(IpAddr) -> bool);
 
 #[derive(Debug)]
 struct Wire {
     stream: TcpStream,
+    way: Way,
     buffers: LazyBuffers,
 }
+
+#[derive(Clone, Copy, Debug)]
+enum Way {
+    /// The local network, or bound to the tunnel.
+    Safe(IpAddr),
+    /// Past the vpn: only while the kill switch is off.
+    Open(IpAddr, Inside),
+}
+
+impl Way {
+    fn check(&self) -> std::io::Result<()> {
+        match self {
+            Way::Open(_, inside) if inside().is_some() => Err(std::io::ErrorKind::ConnectionAborted.into()),
+            _ => Ok(()),
+        }
+    }
+}
+
+const STEP: Duration = Duration::from_millis(50);
 
 fn limit(t: &NextTimeout) -> Duration {
     (*t.after).clamp(Duration::from_millis(1), Duration::from_secs(300))
@@ -35,11 +59,32 @@ fn late(e: std::io::Error, t: &NextTimeout) -> Error {
     }
 }
 
-fn open(from: IpAddr, to: SocketAddr, wait: Duration) -> std::io::Result<TcpStream> {
+fn open(way: Way, to: SocketAddr, wait: Duration) -> std::io::Result<TcpStream> {
+    let (Way::Safe(from) | Way::Open(from, _)) = way;
+    way.check()?;
     let s = Socket::new(Domain::for_address(to), Type::STREAM, Some(Protocol::TCP))?;
     s.bind(&SocketAddr::new(from, 0).into())?;
-    s.connect_timeout(&to.into(), wait)?;
+    s.set_nonblocking(true)?;
+    match s.connect(&to.into()) {
+        Err(e) if e.kind() != std::io::ErrorKind::WouldBlock => return Err(e),
+        _ => {}
+    }
+    let begun = Instant::now();
+    while s.peer_addr().is_err() {
+        std::thread::sleep(STEP / 5);
+        way.check()?;
+        if let Some(e) = s.take_error()? {
+            return Err(e);
+        }
+        if begun.elapsed() > wait {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+    }
+    s.set_nonblocking(false)?;
     s.set_tcp_nodelay(true)?;
+    if matches!(way, Way::Open(..)) {
+        s.set_linger(Some(Duration::ZERO))?;
+    }
     Ok(s.into())
 }
 
@@ -48,18 +93,22 @@ impl Connector<()> for Bound {
 
     fn connect(&self, d: &ConnectionDetails, _: Option<()>) -> Result<Option<Wire>, Error> {
         let mut last = std::io::Error::from(std::io::ErrorKind::NetworkUnreachable);
-        let from = |to: IpAddr| match to {
-            _ if !(self.1)(to) => self.0.iter().copied().find(|ip| ip.is_ipv4() == to.is_ipv4()),
-            IpAddr::V4(_) => Some(Ipv4Addr::UNSPECIFIED.into()),
-            IpAddr::V6(_) => Some(Ipv6Addr::UNSPECIFIED.into()),
+        let inside = (self.0)();
+        let from = |to: IpAddr| {
+            let any = if to.is_ipv4() { Ipv4Addr::UNSPECIFIED.into() } else { Ipv6Addr::UNSPECIFIED.into() };
+            match &inside {
+                _ if (self.1)(to) => Some(Way::Safe(any)),
+                None => Some(Way::Open(any, self.0)),
+                Some(ours) => ours.iter().copied().find(|ip| ip.is_ipv4() == to.is_ipv4()).map(Way::Safe),
+            }
         };
         let ways: Vec<_> = d.addrs.iter().filter_map(|to| Some((from(to.ip())?, *to))).collect();
         let wait = (limit(&d.timeout) / ways.len().max(1) as u32).max(Duration::from_secs(1));
-        for (from, to) in ways {
-            match open(from, to, wait) {
+        for (way, to) in ways {
+            match open(way, to, wait) {
                 Ok(stream) => {
                     let buffers = LazyBuffers::new(d.config.input_buffer_size(), d.config.output_buffer_size());
-                    return Ok(Some(Wire { stream, buffers }));
+                    return Ok(Some(Wire { stream, way, buffers }));
                 }
                 Err(e) => last = e,
             }
@@ -74,15 +123,19 @@ impl Transport for Wire {
     }
 
     fn transmit_output(&mut self, amount: usize, timeout: NextTimeout) -> Result<(), Error> {
+        self.way.check()?;
         self.stream.set_write_timeout(Some(limit(&timeout)))?;
         self.stream.write_all(&self.buffers.output()[..amount]).map_err(|e| late(e, &timeout))
     }
 
     fn await_input(&mut self, timeout: NextTimeout) -> Result<bool, Error> {
-        self.stream.set_read_timeout(Some(limit(&timeout)))?;
+        let end = Instant::now() + limit(&timeout);
         let n = loop {
+            self.way.check()?;
+            self.stream.set_read_timeout(Some(STEP))?;
             match self.stream.read(self.buffers.input_append_buf()) {
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock) && Instant::now() < end => {}
                 r => break r.map_err(|e| late(e, &timeout))?,
             }
         };
@@ -99,6 +152,7 @@ impl Transport for Wire {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     #[test]
     fn only_from_the_given_address() {
@@ -111,9 +165,27 @@ mod tests {
             peer.ip()
         });
         let from: IpAddr = "127.0.0.9".parse().unwrap();
-        assert_eq!(agent(Config::default(), vec![from], |_| false).get(&url).call().unwrap().body_mut().read_to_string().unwrap(), "ok");
+        assert_eq!(agent(Config::default(), || Some(vec!["127.0.0.9".parse().unwrap()]), |_| false).get(&url).call().unwrap().body_mut().read_to_string().unwrap(), "ok");
         assert_eq!(served.join().unwrap(), from);
-        assert!(agent(Config::default(), vec!["203.0.113.9".parse().unwrap()], |_| false).get(&url).call().is_err());
-        assert!(agent(Config::default(), vec![], |_| false).get(&url).call().is_err());
+        assert!(agent(Config::default(), || Some(vec!["203.0.113.9".parse().unwrap()]), |_| false).get(&url).call().is_err());
+        assert!(agent(Config::default(), || Some(vec![]), |_| false).get(&url).call().is_err());
+    }
+
+    #[test]
+    fn a_download_from_before_the_kill_switch_is_dropped() {
+        static ON: AtomicBool = AtomicBool::new(false);
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", server.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut s, _) = server.accept().unwrap();
+            let _ = s.read(&mut [0; 2048]);
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\nhalf").unwrap();
+            ON.store(true, Ordering::Relaxed);
+            std::thread::sleep(Duration::from_secs(20));
+        });
+        let begun = Instant::now();
+        let mut got = agent(Config::default(), || ON.load(Ordering::Relaxed).then(Vec::new), |_| false).get(&url).call().unwrap();
+        assert!(got.body_mut().read_to_string().is_err());
+        assert!(begun.elapsed() < Duration::from_secs(5));
     }
 }

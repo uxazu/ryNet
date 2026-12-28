@@ -73,6 +73,7 @@ export component Round inherits Press {
     ring: self.border-radius;
     border-radius: root.down ? 16px : 26px;
     animate border-radius { duration: 260ms; easing: Motion.snap; }
+    animate background { duration: root.hot ? 120ms : 500ms; easing: Motion.fade; }
     border-width: root.line ? 2px : 0px;
     border-color: root.ink.with-alpha(0.32);
     background: root.hot ? root.base.mix(root.main ? Mood.sky : root.ink, 0.9) : root.base;
@@ -132,6 +133,7 @@ component Place inherits Press {
     height: root.small ? 48px : 68px;
     border-radius: root.down ? 20px : self.height / 2;
     animate border-radius { duration: 260ms; easing: Motion.snap; }
+    animate background { duration: root.hot ? 120ms : 500ms; easing: Motion.fade; }
     ring: self.border-radius;
     label: root.lead + " " + root.c.name;
     background: root.hot ? Mood.tone.mix(Mood.ink, 0.92) : Mood.tone;
@@ -168,11 +170,12 @@ component DirectBtn inherits Round {
 }
 
 component Figure inherits HorizontalLayout {
+    in property <length> size: 19px;
     in property <string> icon;
     in property <string> text;
     spacing: 7px;
-    VerticalLayout { alignment: center; Icon { size: 20px; text: root.icon; color: Mood.ink; } }
-    Digits { text: root.text; tint: Mood.ink; size: 19px; weight: 700; }
+    VerticalLayout { alignment: center; Icon { size: root.size; text: root.icon; color: Mood.ink; } }
+    Digits { text: root.text; tint: Mood.ink; size: root.size; weight: 700; }
 }
 
 export component Hero inherits Rectangle {
@@ -181,7 +184,7 @@ export component Hero inherits Rectangle {
     property <bool> wide: root.width >= 760px;
     property <length> pad: root.width < 600px ? 16px : 32px;
     property <length> big: max(240px, min(520px, min(root.height - 96px, root.width * 0.47)));
-    property <length> d: root.wide ? root.big : max(96px, min(root.width * 0.72, min(340px, root.height - root.foot - root.words - root.high - 44px)));
+    property <length> d: root.wide ? root.big : max(64px, min(root.width * 0.72, min(340px, root.height - root.foot - root.words - root.high - 44px)));
     property <length> room: root.wide ? root.width - root.big - 2 * root.pad - 36px : root.width - 2 * root.pad;
     property <length> letter: max(34px, min(84px, root.room / 5.9));
     property <length> words: say.preferred-height;
@@ -218,6 +221,8 @@ export component Hero inherits Rectangle {
     }
 
     Shape {
+        // In a window that is too low the buttons below do the same.
+        visible: root.wide || root.height - root.foot - root.words - root.high >= 84px;
         d: root.d;
         x: root.wide ? parent.width - self.width - root.pad - 4px : (parent.width - self.width) / 2;
         y: root.wide ? (parent.height - self.height) / 2 : root.high + max(8px, (parent.height - root.foot - root.words - root.high - self.height) / 2 - 4px);
@@ -253,10 +258,10 @@ export component Hero inherits Rectangle {
         }
         if S.status == 2: HorizontalLayout {
             alignment: start;
-            spacing: 22px;
-            Figure { icon: Icons.timer; text: S.clock; }
-            Figure { icon: Icons.arrow-downward; text: S.got; }
-            Figure { icon: Icons.arrow-upward; text: S.sent; }
+            spacing: root.room < 340px ? 12px : 22px;
+            Figure { size: root.room < 340px ? 15px : 19px; icon: Icons.timer; text: S.clock; }
+            Figure { size: root.room < 340px ? 15px : 19px; icon: Icons.arrow-downward; text: S.got; }
+            Figure { size: root.room < 340px ? 15px : 19px; icon: Icons.arrow-upward; text: S.sent; }
         }
         if S.status == 2 && S.exit-ip != "": HorizontalLayout {
             alignment: start;
@@ -310,6 +315,6 @@ export component NavBar inherits HorizontalLayout {
         }
     }
     if root.mode: VerticalLayout {
-        Round { height: 64px; border-radius: self.down ? 18px : 32px; icon: root.tight ? Icons.swap : ""; text: root.tight ? "" : S.mode == 1 ? L.t("Прокси", "Proxy") : L.t("Весь трафик", "All traffic"); tip: S.mode == 1 ? L.t("Включить для всего трафика", "Switch to all traffic") : L.t("Только через прокси", "Switch to proxy only"); clicked => { S.act("home:mode", S.mode == 1 ? "0" : "1"); } }
+        Round { width: root.tight ? 64px : self.preferred-width; height: 64px; border-radius: self.down ? 18px : 32px; icon: root.tight ? Icons.swap : ""; text: root.tight ? "" : S.mode == 1 ? L.t("Прокси", "Proxy") : L.t("Весь трафик", "All traffic"); tip: S.mode == 1 ? L.t("Включить для всего трафика", "Switch to all traffic") : L.t("Только через прокси", "Switch to proxy only"); clicked => { S.act("home:mode", S.mode == 1 ? "0" : "1"); } }
     }
 }
