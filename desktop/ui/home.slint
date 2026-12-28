@@ -184,13 +184,13 @@ export component Hero inherits Rectangle {
     property <length> d: root.wide ? root.big : max(96px, min(root.width * 0.72, min(340px, root.height - root.foot - root.words - root.high - 44px)));
     property <length> room: root.wide ? root.width - root.big - 2 * root.pad - 36px : root.width - 2 * root.pad;
     property <length> letter: max(34px, min(84px, root.room / 5.9));
-    property <length> words: text.preferred-height;
+    property <length> words: say.preferred-height;
     property <length> high: (S.chain ? 54px : 0px) + (S.alert != "" ? 54px : 0px) + 68px + (root.wide ? 28px : 14px);
     property <int> stage: S.status;
     property <bool> more;
     changed stage => { root.more = false; }
 
-    top := VerticalLayout {
+    VerticalLayout {
         x: root.pad;
         y: root.wide ? 28px : 14px;
         width: root.wide ? min(430px, root.room) : root.room;
@@ -223,7 +223,7 @@ export component Hero inherits Rectangle {
         y: root.wide ? (parent.height - self.height) / 2 : root.high + max(8px, (parent.height - root.foot - root.words - root.high - self.height) / 2 - 4px);
     }
 
-    text := VerticalLayout {
+    say := VerticalLayout {
         x: root.pad;
         width: root.room;
         height: self.preferred-height;
