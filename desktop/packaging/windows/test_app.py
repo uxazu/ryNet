@@ -32,8 +32,10 @@ def window():
 def shot(name):
     h, r = window()
     if h:
+        user32.SetWindowPos(h, 0, 0, 0, 0, 0, 1)
         user32.SetForegroundWindow(h)
         time.sleep(0.6)
+        r = window()[1]
         ImageGrab.grab((r.left, r.top, r.right, r.bottom)).save(f"shots/{name}.png")
         print("  window", name, r.right - r.left, r.bottom - r.top, flush=True)
     else:
@@ -75,6 +77,8 @@ def direct():
 
 
 app = None
+CORE = INSTALLED
+dead_man(480)
 try:
     setup = glob.glob(os.path.join(sys.argv[1], "*setup.exe"))[0]
     r = subprocess.run([setup, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/CURRENTUSER", "/NORESTART"], timeout=120)
@@ -118,7 +122,15 @@ try:
     kill("rynet-core.exe")
     time.sleep(0.3)
     check("core and service killed: closed", not direct())
-    check("core killed: the app connects again", until(online, 90))
+    back = until(online, 40)
+    check("core killed: the app connects again", back)
+    if not back:
+        for args in (["curl.exe", "-4", "-sv", "-m", "6", "-o", "NUL", "https://example.com/"], ["curl.exe", "-sv", "-m", "6", "-o", "NUL", "https://1.1.1.1/"],
+                     ["nslookup", "-timeout=3", "example.com"], ["nslookup", "-timeout=3", "example.com", "1.1.1.1"], ["ipconfig", "/displaydns"],
+                     ["route", "print", "-4"], ["netsh", "interface", "ipv4", "show", "interfaces"], ["ipconfig", "/flushdns"]):
+            r = subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=40)
+            print("##", args, r.returncode, (r.stdout + r.stderr)[-2500:], flush=True)
+        print("  after a flush of the names:", online(), flush=True)
     check("no leaks through all of it", not [t for t in leaks if t > mark], str(len([t for t in leaks if t > mark])))
     shot("3-again")
 
@@ -127,9 +139,9 @@ try:
     time.sleep(3)
     app = run()
     time.sleep(8)
-    check("button: the test knows where it is", bool(os.environ.get("BUTTON")))
-    if os.environ.get("BUTTON"):
-        x, y = map(float, os.environ["BUTTON"].split(","))
+    shot("4-before")
+    if window()[0]:
+        x, y = 0.364, 0.787
         click(x, y)
         time.sleep(1)
         shot("4-sure")

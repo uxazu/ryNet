@@ -2,7 +2,7 @@
 
 usage: python test_killswitch.py <folder with rynet-core.exe and wintun.dll>
 """
-import http.server, json, os, queue, shutil, socket, struct, subprocess, sys, tempfile, threading, time
+import faulthandler, http.server, json, os, queue, shutil, socket, struct, subprocess, sys, tempfile, threading, time
 
 if os.environ.get("CI") != "true":
     sys.exit("refusing to run outside of a CI virtual machine")
@@ -143,6 +143,23 @@ class Core:
         self.send(cmd="start", text=f"socks://{host or ME}:{SOCKS}#t", profile="t", tun=True, killSwitch=kill, keep=True, mtu=1500,
                   options={"routingMode": "global", "dns": ["https://1.1.1.1/dns-query"], "pingUrl": f"http://{ME}:{WEB}/", "userRules": "PROCESS-NAME,python.exe,DIRECT"})
         return self.wait("started")
+
+
+def dead_man(seconds):
+    """A test that hangs with the network closed cuts the machine from its owner: say where, open the network, leave."""
+    def act():
+        time.sleep(seconds)
+        print(f"FAIL the test hangs after {seconds}s", flush=True)
+        faulthandler.dump_traceback(file=sys.stdout, all_threads=True)
+        for exe in ("rynet.exe", "rynet-core.exe"):
+            subprocess.run(["taskkill", "/F", "/IM", exe], capture_output=True, timeout=20)
+        subprocess.run([CORE, "--unblock"], timeout=30, stdin=subprocess.DEVNULL)
+        log = os.path.join(tempfile.gettempdir(), "core-test.log")
+        if os.path.exists(log):
+            print(open(log, encoding="utf8", errors="replace").read()[-5000:])
+        sys.stdout.flush()
+        os._exit(3)
+    threading.Thread(target=act, daemon=True).start()
 
 
 def curl(*args):

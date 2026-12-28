@@ -262,6 +262,8 @@ def judge(file):
 
 # ---- the run
 
+dead_man(480)
+
 def fresh():
     core = Core()
     core.wait("ready")
@@ -271,7 +273,7 @@ def fresh():
 
 
 def container(*args):
-    return subprocess.run(["docker", "exec", "box", "curl.exe", "-s", "-o", "NUL", "-m", "4", *args], capture_output=True).returncode == 0
+    return subprocess.run(["docker", "exec", "box", "curl.exe", "-s", "-o", "NUL", "-m", "4", *args], capture_output=True, timeout=30).returncode == 0
 
 
 _, about = sh("(Get-NetRoute -DestinationPrefix 0.0.0.0/0 | Sort-Object RouteMetric | Select-Object -First 1 | ForEach-Object { $_.NextHop + '|' + $_.InterfaceAlias })")
