@@ -153,9 +153,11 @@ def curl(*args):
 def opens():
     until = time.time() + 25
     while time.time() < until:
-        if curl("https://example.com/"):
+        r = subprocess.run(["curl.exe", "-sSv", "-o", "NUL", "-m", "8", "https://example.com/"], capture_output=True, text=True, errors="replace")
+        if r.returncode == 0:
             return True
         time.sleep(0.5)
+    print("  curl:", r.returncode, r.stderr[-900:].replace("\n", "\n  "), flush=True)
     return False
 
 
@@ -311,5 +313,5 @@ finally:
     subprocess.run([CORE, "--unblock"], timeout=20, stdin=subprocess.DEVNULL)
     probe.kill()
 
-print("\n".join(open(os.path.join(tempfile.gettempdir(), "core-test.log"), encoding="utf8", errors="replace").read().splitlines()[-60:]))
+print("\n".join(open(os.path.join(tempfile.gettempdir(), "core-test.log"), encoding="utf8", errors="replace").read().splitlines()[-60:] + [x for x in open(os.path.join(tempfile.gettempdir(), "core-test.log"), encoding="utf8", errors="replace").read().splitlines() if "example.com" in x or "curl" in x][:60]))
 sys.exit(f"{len(failed)} failed: {failed}" if failed else 0)
