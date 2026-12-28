@@ -5,7 +5,6 @@ import { S } from "state.slint";
 import { T, Icon, Glyph, Btn, IconBtn, Chip, ChipBar, Input, Press, Scroll, Rail, Switch, Pill, Enter } from "kit.slint";
 import { Rows, LongRows } from "rows.slint";
 import { PaneBar } from "parts.slint";
-import { Logo } from "logo.slint";
 import { ListView } from "std-widgets.slint";
 
 component Head inherits HorizontalLayout {
@@ -18,7 +17,7 @@ component Head inherits HorizontalLayout {
     if root.back: IconBtn { icon: Icons.arrow-back; tip: L.t("Назад", "Back"); clicked => { root.go-back(); } }
     Rectangle {
         horizontal-stretch: 1;
-        T { y: root.lift; width: 100%; height: 100%; text: root.title; font-size: Theme.big; font-weight: 600; }
+        T { y: root.lift; width: 100%; height: 100%; text: root.title; font-size: Theme.big; font-weight: 900; font-family: Theme.loud; }
     }
     @children
 }
@@ -33,7 +32,7 @@ export component Settings inherits Rectangle {
         x: 0px;
         width: root.side;
         height: parent.height;
-        T { x: 24px; y: Theme.fluent ? 16px : 18px; height: 32px; text: L.t("Настройки", "Settings"); font-size: Theme.big; font-weight: 600; }
+        T { x: 24px; y: Theme.fluent ? 16px : 18px; height: 32px; text: L.t("Настройки", "Settings"); font-size: Theme.big; font-weight: 900; font-family: Theme.loud; }
         for s[i] in S.sections: Press {
             x: 12px;
             y: 66px + i * (Theme.fluent ? 38px : 44px);
@@ -249,7 +248,7 @@ export component Intro inherits Rectangle {
         x: (parent.width - self.width) / 2;
         y: max(60px, (parent.height - self.height) / 2 - 20px);
         spacing: 14px;
-        HorizontalLayout { alignment: center; padding-bottom: 6px; Logo { size: 72px; } }
+        T { text: "anet"; font-family: Theme.loud; font-size: 84px; font-weight: 900; color: Theme.accent; horizontal-alignment: center; }
         T { text: L.t("Добавьте подписку", "Add a subscription"); font-size: 22px; font-weight: 600; horizontal-alignment: center; }
         link := Input {
             hint: L.t("Ссылка на подписку", "Subscription link");

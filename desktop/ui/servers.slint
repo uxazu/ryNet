@@ -81,7 +81,7 @@ export component Servers inherits Rectangle {
         HorizontalLayout {
             spacing: 4px;
             if !root.panel && (S.picking || !root.compact): IconBtn { y: 1px; icon: S.picking ? Icons.close : Icons.arrow-back; tip: S.picking ? L.t("Закрыть", "Close") : L.t("Назад", "Back"); clicked => { S.act("nav:home", ""); } }
-            T { text: S.list-title; font-size: root.panel ? 18px : Theme.big; font-weight: 600; horizontal-stretch: 1; min-width: 0px; }
+            T { text: S.list-title; font-size: root.panel ? 18px : Theme.big; font-weight: 900; font-family: Theme.loud; horizontal-stretch: 1; min-width: 0px; }
             if !S.picking && root.width > 620px: VerticalLayout { alignment: center; Seg { opts: [{ text: L.t("Как есть", "Default") }, { text: L.t("Пинг", "Ping") }, { text: L.t("А–Я", "A–Z") }]; at: S.sort; picked(i) => { S.act("srv:sort", i); } } }
             if !S.picking && root.width <= 620px: sorter := IconBtn { icon: Icons.sort; tip: L.t("Сортировка", "Sort"); clicked => { S.ask("sort:", self.absolute-position.x + self.width, self.absolute-position.y + self.height + 4px); } }
             if !S.picking: IconBtn { icon: Icons.refresh; tip: L.t("Обновить подписки", "Update subscriptions"); enabled: !S.busy; clicked => { S.act("srv:refresh", ""); } }
