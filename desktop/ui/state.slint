@@ -15,6 +15,9 @@ export global S {
     in property <string> why;
     in property <string> details;
     in property <bool> blocked;
+    in property <bool> exposed;
+    // The regular internet: 0 no button, 1 closed, 2 allowed by the user.
+    in property <int> direct;
     in property <bool> down;
     in property <string> exit-ip;
     in property <image> exit-flag;

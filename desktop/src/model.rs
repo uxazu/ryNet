@@ -158,7 +158,6 @@ settings! {
     send_logs: flag "sendLogs" = false;
     update_check: flag "updateCheck" = true;
     kill_switch: flag "killSwitch" = false;
-    kill_switch_strict: flag "killSwitchStrict" = false;
     processes: str "processes" = String::new();
     processes_mode: key "processesMode" = "exclude".to_string(), ["exclude", "include"];
     direct_ports: str "directPorts" = String::new();
@@ -179,11 +178,6 @@ settings! {
 }
 
 impl Settings {
-    /// No internet outside of the vpn for as long as the app is open.
-    pub fn strict(&self) -> bool {
-        cfg!(windows) && self.kill_switch_strict && self.conn_mode == "tun"
-    }
-
     pub fn to_json(&self) -> Obj {
         let mut o = self.plain_json();
         o.insert("perServerDns".into(), json!(self.per_server_dns));

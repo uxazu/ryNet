@@ -16,8 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: this version, ref: "" }
-          - { name: original 1.0.0 (expected to fail), ref: 72ce6b8, original: true }
+          - { name: this version, ref: "", test: test_killswitch }
+          - { name: worst conditions, ref: "", test: test_torture }
+          - { name: original 1.0.0 (expected to fail), ref: 72ce6b8, original: true, test: test_killswitch }
     name: kill switch, ${{ matrix.name }}
     runs-on: windows-2022
     timeout-minutes: 45
@@ -29,7 +30,7 @@ jobs:
       - run: git config --global core.longpaths true; git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - run: Copy-Item desktop/packaging/windows/test_killswitch.py $env:RUNNER_TEMP
+      - run: Copy-Item desktop/packaging/windows/test_*.py, desktop/packaging/windows/killswitch_lab.py $env:RUNNER_TEMP
       - if: matrix.ref != ''
         run: git checkout -q ${{ matrix.ref }}
       - uses: actions/setup-python@v5
@@ -41,8 +42,9 @@ jobs:
         working-directory: core
       - run: |
           Copy-Item desktop/packaging/windows/wintun.dll core/target/release/
-          python $env:RUNNER_TEMP/test_killswitch.py core/target/release
-        timeout-minutes: 8
+          if ("${{ matrix.test }}" -eq "test_torture") { docker pull -q mcr.microsoft.com/windows/nanoserver:ltsc2022 }
+          python $env:RUNNER_TEMP/${{ matrix.test }}.py core/target/release
+        timeout-minutes: 15
 
   unit:
     runs-on: windows-2022
@@ -89,3 +91,22 @@ jobs:
           Get-FileHash out/* | Format-List
       - uses: actions/upload-artifact@v4
         with: { name: ryNet-windows, path: out }
+
+  app:
+    needs: package
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - run: git config --global core.longpaths true; git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/download-artifact@v4
+        with: { name: ryNet-windows, path: out }
+      - run: |
+          pip install -q pillow
+          python desktop/packaging/windows/test_app.py out
+        timeout-minutes: 10
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: screenshots, path: shots }

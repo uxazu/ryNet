@@ -421,6 +421,8 @@ impl App {
         done: impl FnOnce(&mut App, u64, Vec<Probe>) + 'static,
     ) {
         type Direct = (Vec<Probe>, HashSet<usize>, Option<Box<dyn FnOnce(&mut App, u64, Vec<Probe>)>>);
+        // These checks go past the vpn, from the real address.
+        let (home, free) = if App::STRICT { Default::default() } else { (home, free) };
         let probe = |home: bool| move |host: String| Probe { host, ms: -1, home };
         let all: Vec<Probe> = home.into_iter().map(probe(true)).chain(free.into_iter().map(probe(false))).collect();
         let sites: Vec<String> = all.iter().map(|p| auto::direct_url(&p.host, p.home)).collect();

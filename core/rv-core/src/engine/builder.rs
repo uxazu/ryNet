@@ -401,6 +401,7 @@ impl Engine {
             },
             candidates,
             fallbacks,
+            no_direct_fallback: opts.no_direct_fallback,
             no_udp443,
             loopbacks: profile
                 .outbounds

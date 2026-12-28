@@ -98,6 +98,8 @@ pub struct App {
     pub blocked: bool,
     /// The core keeps the network closed while the vpn is off.
     pub sealed: bool,
+    /// The user lets the regular internet through. Never saved.
+    pub direct_ok: bool,
     pub offline: bool,
     pub server_down: bool,
     pub stopping: bool,
@@ -196,7 +198,7 @@ impl App {
         if settings.sub.is_none() {
             settings.sub = subs.first().map(|s| s.id.clone());
         }
-        let win_tun = cfg!(windows) && settings.conn_mode == "tun" && platform::check_win_tun();
+        let win_tun = cfg!(windows) && platform::check_win_tun();
         let core = Core::new(settings.debug_log, win_tun);
         let (jobs, inbox) = channel::<Job>();
         let worker = std::thread::spawn(move || inbox.into_iter().for_each(|job| job()));
@@ -217,6 +219,7 @@ impl App {
             failure: String::new(),
             blocked: false,
             sealed: false,
+            direct_ok: false,
             offline: false,
             server_down: false,
             stopping: false,
@@ -337,9 +340,12 @@ impl App {
         if self.sys_proxy_on {
             sysproxy::disable();
         }
-        #[cfg(windows)]
-        if !self.core.alive() && (self.sealed || self.blocked) {
-            self.swap_core(self.core.elevated);
+        if self.sealed && !self.direct_ok {
+            let text = t(
+                "Интернет остаётся закрытым. Чтобы открыть его, запустите ryNet",
+                "The internet stays closed. Start ryNet to open it",
+            );
+            platform::notify("ryNet", &text);
         }
         self.core.shutdown();
         self.tray.close();
@@ -408,6 +414,8 @@ impl App {
             Phase::Wait if self.auto_run.is_some() => t("Выбираю сервер…", "Choosing a server…"),
             Phase::Wait => t("Подключение…", "Connecting…"),
             Phase::Fail => t("Не удалось", "Failed"),
+            Phase::Off if self.direct_ok => t("Обычный интернет", "Regular internet"),
+            Phase::Off if self.exposed() => t("Защита не работает", "Not protected"),
             Phase::Off if self.sealed => t("Интернет закрыт", "Internet closed"),
             Phase::Off => t("Не подключено", "Not connected"),
         }
@@ -492,29 +500,41 @@ impl App {
 
     /// The kill switch outlives the core, so the network stays closed until the user disconnects.
     pub fn guarded(&self) -> bool {
-        !cfg!(target_os = "macos") && (self.settings.kill_switch || self.settings.strict()) && self.settings.conn_mode == "tun"
+        if Self::STRICT {
+            return self.sealed || self.tun_capable;
+        }
+        !cfg!(target_os = "macos") && self.settings.kill_switch && self.settings.conn_mode == "tun"
+    }
+
+    /// Windows: no internet outside of the vpn, whatever happens to the connection.
+    pub const STRICT: bool = cfg!(windows);
+
+    /// The network is closed and there is no vpn to go through.
+    pub fn shut(&self) -> bool {
+        Self::STRICT && !self.direct_ok && self.phase != Phase::On
+    }
+
+    /// The protection has to be on, and is not.
+    pub fn exposed(&self) -> bool {
+        self.shut() && !self.sealed && !self.core_version.is_empty()
     }
 
     /// Blocked until the user lets go. With the strict kill switch only a connection opens the network.
     pub fn stuck(&self) -> bool {
-        self.blocked && !self.settings.strict()
+        self.blocked && !Self::STRICT
     }
 
-    fn sync_guard(&mut self) {
-        let on = self.settings.strict();
-        if on && !self.tun_capable {
+    pub fn sync_guard(&mut self) {
+        let on = !self.direct_ok;
+        if !Self::STRICT || !self.tun_capable {
             return;
-        }
-        if !on && self.sealed && !self.core.elevated {
-            self.blocked = true;
-            self.disconnect();
         }
         self.core.send_quiet(json!({"cmd": "guard", "on": on}));
     }
 
     fn on_guard(&mut self, e: &Obj) {
         let blocked = bool_of(e, "blocked", false);
-        self.sealed = blocked && self.settings.strict();
+        self.sealed = blocked && Self::STRICT;
         if !blocked {
             self.blocked = false;
         }
@@ -540,7 +560,7 @@ impl App {
     }
 
     fn want_elevated(&mut self) -> bool {
-        if !cfg!(windows) || self.settings.conn_mode != "tun" {
+        if !cfg!(windows) {
             return false;
         }
         if !self.win_tun {
@@ -576,9 +596,6 @@ impl App {
         }
         if health && self.phase == Phase::On {
             self.start_health();
-        }
-        if was.strict() != self.settings.strict() {
-            self.sync_guard();
         }
         store::save(&self.subs, &self.settings);
         self.mark(SETTINGS | if theme { THEME } else { 0 });
@@ -684,10 +701,8 @@ impl App {
         self.online = true;
         let caps = bool_of(e, "tunCapable", false);
         self.set_tun_capable(caps);
-        self.sealed = self.settings.strict() && bool_of(e, "blocked", false);
-        if self.settings.strict() {
-            self.sync_guard();
-        }
+        self.sealed = Self::STRICT && bool_of(e, "blocked", false);
+        self.sync_guard();
         if caps && !cfg!(windows) {
             rt::spawn(platform::firewall_ready, App::set_tun_capable);
         }
@@ -711,7 +726,7 @@ impl App {
             self.phase = Phase::Off;
             self.connect();
         }
-        if bool_of(e, "blocked", false) && !self.settings.strict() && !self.stopping && !matches!(self.phase, Phase::Wait | Phase::On) {
+        if bool_of(e, "blocked", false) && !Self::STRICT && !self.stopping && !matches!(self.phase, Phase::Wait | Phase::On) {
             self.blocked = true;
             self.set_phase(Phase::Fail);
         }
@@ -798,6 +813,7 @@ impl App {
         self.start_health();
         self.set_phase(Phase::On);
         self.auto_schedule();
+        self.auto_update_subs();
         let port = (str_of(e, "mode") == "proxy").then(|| long_of(e, "port"));
         self.lookup_exit(port, 0);
         self.proxy_off();

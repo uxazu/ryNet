@@ -57,6 +57,10 @@ static ARMED: Mutex<Option<Option<u64>>> = Mutex::new(None);
 
 /// The app wants no traffic outside of the vpn: lifting the kill switch only closes the tunnel's way.
 static STRICT: AtomicBool = AtomicBool::new(false);
+/// How many filters the last arming took, and which arming it was.
+static FILTERS: Mutex<(u128, u64)> = Mutex::new((0, 0));
+/// Addresses the tunnel has ever had: a closing one is not a leak.
+static TUNNEL_IPS: Mutex<Vec<IpAddr>> = Mutex::new(Vec::new());
 
 static NRPT: Mutex<Option<Ipv4Addr>> = Mutex::new(None);
 
@@ -379,7 +383,10 @@ pub fn hold() -> Result<(), String> {
 }
 
 fn arm(armed: &mut Option<Option<u64>>, tunnel: Option<u64>) -> Result<(), String> {
-    killswitch::arm(tunnel).map_err(|e| format!("{}: {e}", rv_core::lang::t("Защита от утечки не включилась", "The kill switch didn't turn on")))?;
+    let count = killswitch::arm(tunnel)
+        .map_err(|e| format!("{}: {e}", rv_core::lang::t("Защита от утечки не включилась", "The kill switch didn't turn on")))?;
+    let mut filters = FILTERS.lock().unwrap_or_else(|e| e.into_inner());
+    *filters = (count, filters.1 + 1);
     tracing::info!("kill switch: on, tunnel {}", if tunnel.is_some() { "open" } else { "closed" });
     *armed = Some(tunnel);
     Ok(())
@@ -394,6 +401,71 @@ fn live_luid() -> Option<u64> {
 
 pub fn strict() -> bool {
     STRICT.load(Ordering::Relaxed)
+}
+
+/// Nothing but the server itself may be reached now.
+pub fn shut() -> bool {
+    strict() && !matches!(*ARMED.lock().unwrap_or_else(|e| e.into_inner()), Some(Some(_)))
+}
+
+/// Connections past the tunnel that appeared after the network was closed.
+fn strangers(old: &std::collections::HashSet<(std::net::SocketAddr, std::net::SocketAddr)>) -> Vec<crate::owner::Link> {
+    let ours = TUNNEL_IPS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let me = std::process::id();
+    crate::owner::links()
+        .into_iter()
+        .filter(|l| l.up && l.pid != me && l.pid > 4 && !old.contains(&(l.local, l.remote)))
+        .filter(|l| !l.remote.ip().is_loopback() && !l.local.ip().is_loopback() && !ours.contains(&l.local.ip()))
+        .filter(|l| !killswitch::near(l.remote.ip()))
+        .collect()
+}
+
+/// Looks after the closed network: when its rules are gone, or a connection got past them, everything is
+/// closed again, the tunnel included, and the core is told.
+pub fn watch(leaked: impl Fn(String) + Send + 'static) {
+    let turn = move || {
+        let (mut seen, mut old, mut suspects) = (0, Default::default(), Vec::new());
+        let (mut round, mut told) = (0u32, false);
+        loop {
+            std::thread::sleep(Duration::from_millis(250));
+            let mut armed = ARMED.lock().unwrap_or_else(|e| e.into_inner());
+            if !strict() || armed.is_none() {
+                (seen, told) = (0, false);
+                continue;
+            }
+            let (count, turn) = *FILTERS.lock().unwrap_or_else(|e| e.into_inner());
+            let mut why = None;
+            if !killswitch::intact(count) {
+                why = Some(rv_core::lang::t("защиту сняла другая программа", "another program removed the protection").to_string());
+            } else if seen != turn {
+                old = crate::owner::links().into_iter().map(|l| (l.local, l.remote)).collect();
+                (seen, told) = (turn, false);
+                suspects.clear();
+            } else if round % 4 == 0 {
+                let now = strangers(&old);
+                now.iter().for_each(crate::owner::cut);
+                let twice = now.iter().find(|l| suspects.contains(&l.pid));
+                why = twice.map(|l| {
+                    let app = crate::owner::process_path(l.pid).unwrap_or_default();
+                    let app = app.rsplit('\\').next().unwrap_or_default().to_string();
+                    format!("{app} → {}", l.remote)
+                });
+                suspects = now.iter().map(|l| l.pid).collect();
+            }
+            round = round.wrapping_add(1);
+            let Some(why) = why else { continue };
+            tracing::error!("kill switch: {why}");
+            let closed = arm(&mut armed, None);
+            drop(armed);
+            if let Err(e) = &closed {
+                tracing::error!("{e}");
+            }
+            if !std::mem::replace(&mut told, true) {
+                leaked(format!("{}: {why}", rv_core::lang::t("Обнаружена утечка", "Leak detected")));
+            }
+        }
+    };
+    let _ = std::thread::Builder::new().name("leak-watch".into()).spawn(turn);
 }
 
 /// Keeps the network closed while the vpn is off, too. Switching it off opens nothing by itself.
@@ -671,7 +743,9 @@ fn sync_direct(want: &[(IpAddr, u8)]) {
 
 pub fn direct(nets: &[(IpAddr, u8)]) {
     let mut want = DIRECT.lock().unwrap_or_else(|e| e.into_inner());
-    *want = nets.to_vec();
+    // Past the tunnel the kill switch lets only the local network through: the rest goes direct inside the core.
+    let closed = ARMED.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+    *want = nets.iter().copied().filter(|n| !closed || killswitch::near(n.0)).collect();
     if OURS.load(Ordering::Relaxed) != 0 {
         sync_direct(&want);
     }
@@ -1170,6 +1244,14 @@ fn bring_up(mtu: usize, kill_switch: bool, ipv4_only: bool) -> Result<Tunnel, St
         .collect();
     let v4 = crate::tun_setup::pick_v4(&taken);
     let gw = IpAddr::V4(v4.1);
+    {
+        let mut ips = TUNNEL_IPS.lock().unwrap_or_else(|e| e.into_inner());
+        for ip in [IpAddr::V4(v4.0), IpAddr::V6(V6.0)] {
+            if !ips.contains(&ip) {
+                ips.push(ip);
+            }
+        }
+    }
     let r = (|| -> io::Result<bool> {
         let luid = unsafe { adapter.get_luid().Value };
         if kill_switch {

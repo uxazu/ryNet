@@ -91,6 +91,9 @@ fn finish(core: &tokio::sync::mpsc::UnboundedSender<core::Cmd>) {
     {
         let _ = core.send(core::Cmd::Quit);
         std::thread::sleep(Duration::from_millis(300));
+        if tun::strict() {
+            tun::lift();
+        }
         tun::leave();
         tun::close();
     }
@@ -187,6 +190,19 @@ fn main() {
         }
     };
     let core = core::spawn();
+    #[cfg(windows)]
+    {
+        // Before anything else: the network is closed until the app says otherwise.
+        if service::served()
+            && let Err(e) = tun::set_strict(true)
+        {
+            tracing::error!("{e}");
+        }
+        let core = core.clone();
+        tun::watch(move |why| {
+            let _ = core.send(core::Cmd::Leak(why));
+        });
+    }
     #[cfg(unix)]
     finish_on_signal(core.clone());
     load_plugins();
@@ -341,6 +357,10 @@ fn main() {
                         .then(|| Some(s("hwid")).filter(|h| !h.trim().is_empty()).unwrap_or_else(store::hwid)),
                     happ_retry: v.get("happRetry").and_then(Value::as_bool).unwrap_or(true),
                 };
+                if let Some(why) = fetch::closed() {
+                    emit(json!({ "ev": "fetched", "req": req, "error": why, "closed": true }));
+                    continue;
+                }
                 std::thread::spawn(move || {
                     let mut retry_after = None;
                     emit(match fetch::download_metadata(&url, sub.as_deref(), &client, &mut retry_after) {
@@ -378,7 +398,7 @@ fn main() {
                 let op = s("op");
                 std::thread::spawn(move || {
                     let r = match op.as_str() {
-                        "fetch" => fetch::source(&v["arg"], true),
+                        "fetch" => fetch::closed().map_or_else(|| fetch::source(&v["arg"], true), |e| Err(e.to_string())),
                         op => geodat::call(&store::geo_dir(), op, &v["arg"]),
                     };
                     emit(match r {
@@ -414,6 +434,10 @@ fn main() {
             #[cfg(windows)]
             "titlebar" => titlebar(n("hwnd", 0), b("dark"), v.get("caption").and_then(Value::as_u64)),
             "geo" => {
+                #[cfg(windows)]
+                if fetch::wait_for_vpn(Some(v.clone())) {
+                    continue;
+                }
                 std::thread::spawn(move || fetch::update_rules(&v));
             }
             _ => {}

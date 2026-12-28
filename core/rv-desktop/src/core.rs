@@ -18,6 +18,9 @@ pub enum Cmd {
     /// The app is open: with `true` nothing leaves this computer outside of the vpn, connected or not.
     #[cfg(windows)]
     Guard(bool),
+    /// Traffic got past the vpn. The network is closed already, the connection ends too.
+    #[cfg(windows)]
+    Leak(String),
     /// The process is leaving: the tunnel goes down, the kill switch stays until the user lifts it.
     #[cfg(windows)]
     Quit,
@@ -279,6 +282,8 @@ async fn connect(running: &mut Option<Session>, keeper: &mut Keeper, c: Rc<Conne
                 tun::direct(&nets);
                 emit(json!({ "ev": "started", "mode": "tun", "port": port }));
                 keeper.started(c.clone());
+                #[cfg(windows)]
+                crate::fetch::connected();
             }
             Err(e) => fail("switch", &e, false, true),
         }
@@ -294,6 +299,8 @@ async fn connect(running: &mut Option<Session>, keeper: &mut Keeper, c: Rc<Conne
             *running = Some(s);
             emit(json!({ "ev": "started", "mode": if tun { "tun" } else { "proxy" }, "port": port }));
             keeper.started(c.clone());
+            #[cfg(windows)]
+            crate::fetch::connected();
         }
         Err(mut f) => {
             f.passing &= keeper.attempt < TUNNEL_TRIES;
@@ -421,6 +428,16 @@ pub fn spawn() -> mpsc::UnboundedSender<Cmd> {
                             emit(json!({ "ev": "guard", "on": on, "blocked": tun::blocked(), "error": done.err() }));
                         }
                         #[cfg(windows)]
+                        Cmd::Leak(why) => {
+                            connecting = None;
+                            keeper.forget();
+                            if let Some(s) = running.take() {
+                                end(s, false).await;
+                            }
+                            block_after_failure();
+                            fail("leak", &why, tun::blocked(), false);
+                        }
+                        #[cfg(windows)]
                         Cmd::Quit => {
                             connecting = None;
                             keeper.forget();
@@ -467,6 +484,11 @@ pub fn spawn() -> mpsc::UnboundedSender<Cmd> {
                         }
                         Cmd::Direct { url, timeout_ms, req } => {
                             let protect = tun::capable().then(tun::protect);
+                            #[cfg(windows)]
+                            if tun::strict() {
+                                emit(json!({ "ev": "direct", "req": req, "error": "closed" }));
+                                continue;
+                            }
                             tokio::task::spawn_local(async move {
                                 let r = match rv_core::ping::ProbeUrl::parse(&url) {
                                     Some(u) => rv_core::ping::direct(&u, protect, Duration::from_millis(timeout_ms.clamp(1000, 30_000)))
@@ -579,6 +601,10 @@ fn connection_options(options: &Value, use_tun: bool, system_dns: rv_core::engin
             .unwrap_or_default(),
         background: false,
         proxy_hosts: Vec::new(),
+        #[cfg(windows)]
+        no_direct_fallback: tun::strict() || options.get("killSwitch").and_then(Value::as_bool).unwrap_or(false),
+        #[cfg(not(windows))]
+        no_direct_fallback: options.get("killSwitch").and_then(Value::as_bool).unwrap_or(false),
     })
 }
 
@@ -598,6 +624,16 @@ pub fn routing(config: &str, profile: &str, options: &Value, use_tun: bool) -> R
     Engine::inspect(&p, &geo, &opts).map_err(|e| e.to_string())
 }
 
+/// A resolver of the subscription that asks past the vpn stays only for the names it is meant for.
+fn no_system_dns(p: &mut rv_config::Profile) {
+    let Some(servers) = p.dns.as_mut().and_then(|d| d.get_mut("servers")).and_then(Value::as_array_mut) else { return };
+    servers.retain(|s| {
+        let address = s.as_str().or_else(|| s.get("address").and_then(Value::as_str)).unwrap_or_default().to_ascii_lowercase();
+        let named = s.get("domains").and_then(Value::as_array).is_some_and(|d| !d.is_empty());
+        named || !(address == "localhost" || address.contains("+local:"))
+    });
+}
+
 fn engine(
     config: &str,
     profile: &str,
@@ -607,8 +643,11 @@ fn engine(
 ) -> Result<Rc<Engine>, String> {
     let mut p = prepared(config, profile, options)?;
     let mut opts = connection_options(options, use_tun, sys_dns)?;
+    if opts.no_direct_fallback {
+        no_system_dns(&mut p);
+    }
     let geo = geodat::apply(&mut opts, &options["geoSources"], &crate::store::geo_dir());
-    if use_tun {
+    if use_tun || opts.no_direct_fallback {
         #[cfg(unix)]
         let search = tun::search_domains();
         #[cfg(windows)]

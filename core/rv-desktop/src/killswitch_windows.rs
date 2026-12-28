@@ -1,11 +1,12 @@
 //! Kill switch for Windows.
 //!
-//! The filters belong to no session, so the firewall keeps them when the core crashes, is killed or is
-//! restarted: only an explicit release (or a reboot) opens the network again. Everything is blocked except
+//! The filters are persistent, so the firewall keeps them when the core crashes, is killed or is restarted,
+//! and over a reboot: only an explicit release opens the network again. A second set covers the start of
+//! Windows, before the firewall service is up. Forwarded packets (WSL, containers, a shared connection) obey too. Everything is blocked except
 //! the core itself, the tunnel, loopback, DHCP, neighbour discovery and the local network without its DNS.
 
 use std::io;
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::windows::ffi::OsStrExt;
 use std::ptr::null_mut;
 
@@ -22,6 +23,9 @@ const OUT4: GUID = FWPM_LAYER_ALE_AUTH_CONNECT_V4;
 const OUT6: GUID = FWPM_LAYER_ALE_AUTH_CONNECT_V6;
 const IN4: GUID = FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4;
 const IN6: GUID = FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6;
+
+const FORWARD4: GUID = FWPM_LAYER_IPFORWARD_V4;
+const FORWARD6: GUID = FWPM_LAYER_IPFORWARD_V6;
 
 const FIRST: u8 = 15;
 const NAMES: u8 = 10;
@@ -121,6 +125,7 @@ struct Rules<'a> {
     firewall: &'a Firewall,
     name: Vec<u16>,
     next: u128,
+    kept: FWPM_FILTER_FLAGS,
 }
 
 impl Rules<'_> {
@@ -133,6 +138,7 @@ impl Rules<'_> {
             f.displayData.name = self.name.as_mut_ptr();
             f.subLayerKey = SUBLAYER;
             f.action.r#type = action;
+            f.flags = self.kept | if action == FWP_ACTION_BLOCK { FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT } else { 0 };
             f.weight.r#type = FWP_UINT8;
             f.weight.Anonymous.uint8 = weight;
             f.numFilterConditions = conditions.len() as u32;
@@ -185,13 +191,13 @@ impl Firewall {
         gone(unsafe { FwpmSubLayerDeleteByKey0(self.0, &SUBLAYER) }, FWP_E_SUBLAYER_NOT_FOUND)
     }
 
-    fn fill(&self, app: &AppId, tunnel: Option<u64>) -> io::Result<()> {
+    fn fill(&self, app: &AppId, tunnel: Option<u64>) -> io::Result<u128> {
         let mut name = wide(NAME);
-        let mut layer = FWPM_SUBLAYER0 { subLayerKey: SUBLAYER, weight: u16::MAX - 1, ..Default::default() };
+        let mut layer = FWPM_SUBLAYER0 { subLayerKey: SUBLAYER, flags: FWPM_SUBLAYER_FLAG_PERSISTENT, weight: u16::MAX, ..Default::default() };
         layer.displayData.name = name.as_mut_ptr();
         check(unsafe { FwpmSubLayerAdd0(self.0, &layer, null_mut()) })?;
 
-        let mut rules = Rules { firewall: self, name, next: 0 };
+        let mut rules = Rules { firewall: self, name, next: 0, kept: FWPM_FILTER_FLAG_PERSISTENT };
         let all = [OUT4, OUT6, IN4, IN6];
 
         let mut core = field(FWPM_CONDITION_ALE_APP_ID, FWP_BYTE_BLOB_TYPE);
@@ -201,6 +207,7 @@ impl Firewall {
         if let Some(mut luid) = tunnel {
             rules.permit(FIRST, &[OUT4, OUT6], &mut [interface(FWPM_CONDITION_IP_NEXTHOP_INTERFACE, &mut luid)])?;
             rules.permit(FIRST, &[IN4, IN6], &mut [interface(FWPM_CONDITION_IP_LOCAL_INTERFACE, &mut luid)])?;
+            rules.permit(FIRST, &[FORWARD4, FORWARD6], &mut [interface(FWPM_CONDITION_IP_FORWARD_INTERFACE, &mut luid)])?;
         }
         let dhcp = |mine, other| [protocol(UDP), port(FWPM_CONDITION_IP_LOCAL_PORT, mine), port(FWPM_CONDITION_IP_REMOTE_PORT, other)];
         rules.permit(FIRST, &[OUT4, IN4], &mut dhcp(68, 67))?;
@@ -221,24 +228,59 @@ impl Firewall {
             let mut c = field(FWPM_CONDITION_IP_REMOTE_ADDRESS, FWP_V4_ADDR_MASK);
             c.conditionValue.Anonymous.v4AddrMask = &mut range;
             rules.permit(NEAR, &[OUT4, IN4], &mut [c])?;
+            c.fieldKey = FWPM_CONDITION_IP_DESTINATION_ADDRESS;
+            rules.permit(NEAR, &[FORWARD4], &mut [c])?;
         }
         for (net, len) in LAN6 {
             let mut range = FWP_V6_ADDR_AND_MASK { addr: net.octets(), prefixLength: len };
             let mut c = field(FWPM_CONDITION_IP_REMOTE_ADDRESS, FWP_V6_ADDR_MASK);
             c.conditionValue.Anonymous.v6AddrMask = &mut range;
             rules.permit(NEAR, &[OUT6, IN6], &mut [c])?;
+            c.fieldKey = FWPM_CONDITION_IP_DESTINATION_ADDRESS;
+            rules.permit(NEAR, &[FORWARD6], &mut [c])?;
         }
-        rules.block(REST, &all, &mut [])
+        rules.block(REST, &all, &mut [])?;
+        rules.block(REST, &[FORWARD4, FORWARD6], &mut [])?;
+        rules.kept = FWPM_FILTER_FLAG_BOOTTIME;
+        rules.permit(FIRST, &all, &mut [loopback()])?;
+        rules.block(REST, &all, &mut [])?;
+        Ok(rules.next)
     }
 }
 
 /// Closes the network, or replaces the present rules in one step, without a moment in between.
-pub fn arm(tunnel: Option<u64>) -> io::Result<()> {
+/// Returns how many filters it took.
+pub fn arm(tunnel: Option<u64>) -> io::Result<u128> {
     let (firewall, app) = (Firewall::open()?, AppId::own()?);
+    let mut count = 0;
     firewall.turn(|| {
         firewall.clear()?;
-        firewall.fill(&app, tunnel)
-    })
+        count = firewall.fill(&app, tunnel)?;
+        Ok(())
+    })?;
+    Ok(count)
+}
+
+/// Every filter of the last `arm` is still in the firewall.
+pub fn intact(count: u128) -> bool {
+    let Ok(firewall) = Firewall::open() else { return false };
+    firewall.present()
+        && (0..count).all(|n| {
+            let mut found = null_mut();
+            let code = unsafe { FwpmFilterGetByKey0(firewall.0, &GUID::from_u128(FILTERS + n), &mut found) };
+            if !found.is_null() {
+                unsafe { FwpmFreeMemory0((&raw mut found).cast()) };
+            }
+            code == 0
+        })
+}
+
+/// The local network, which stays open.
+pub fn near(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => LAN4.iter().any(|(net, len)| (ip.to_bits() ^ net.to_bits()) >> (32 - u32::from(*len)) == 0),
+        IpAddr::V6(ip) => LAN6.iter().any(|(net, len)| (ip.to_bits() ^ net.to_bits()) >> (128 - u32::from(*len)) == 0),
+    }
 }
 
 pub fn disarm() -> io::Result<bool> {

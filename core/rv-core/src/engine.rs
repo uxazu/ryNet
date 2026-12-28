@@ -157,6 +157,8 @@ pub struct Options {
     pub dns: Vec<String>,
     pub background: bool,
     pub proxy_hosts: Vec<String>,
+    /// A dead server or a broken outbound never turns into a direct connection: only a rule may do that.
+    pub no_direct_fallback: bool,
 }
 
 pub type Owner = std::sync::Arc<dyn Fn(bool, SocketAddr, SocketAddr) -> Option<String> + Send + Sync>;
@@ -404,6 +406,7 @@ pub struct Engine {
     balancer_wake: Rc<tokio::sync::Notify>,
     candidates: HashMap<String, Vec<(String, Rc<Proxy>)>>,
     fallbacks: HashMap<String, String>,
+    no_direct_fallback: bool,
     loopbacks: HashMap<String, String>,
     no_udp443: std::collections::HashSet<*const Proxy>,
     dns: Vec<DnsServer>,
@@ -2635,6 +2638,28 @@ mod tests {
                 assert_eq!(last(8443).as_deref(), Some("deny"), "мертвы все — fallbackTag, а не первый кандидат");
             })
             .await;
+    }
+
+    #[test]
+    fn a_dead_server_does_not_open_a_direct_way() {
+        let mut p = profile();
+        p.outbounds.swap(0, 1);
+        let mut a = p.outbounds[1].clone();
+        a.tag = "a".into();
+        p.outbounds.push(a);
+        let direct = p.outbounds[0].tag.clone();
+        p.routing = Some(serde_json::json!({
+            "balancers": [{"tag": "auto", "selector": ["a"], "strategy": {"type": "leastPing"}, "fallbackTag": direct}],
+            "rules": [{"port": "80", "outboundTag": direct}, {"network": "tcp,udp", "balancerTag": "auto"}]}));
+        for closed in [false, true] {
+            let opts = Options { routing: RoutingMode::Subscription, no_direct_fallback: closed, ..Default::default() };
+            let e = Engine::new(&p, &GeoData::default(), None, &opts).unwrap();
+            let out = |port| e.route(&RouteCtx::new(Some("example.com"), None, port, Network::Tcp));
+            assert!(matches!(out(443), Out::Proxy(_)));
+            e.health.borrow_mut().entry("a".into()).or_default().observe(None);
+            assert!(if closed { matches!(out(443), Out::Block) } else { matches!(out(443), Out::Direct) });
+            assert!(matches!(out(80), Out::Direct), "a rule still goes direct");
+        }
     }
 
     #[tokio::test]

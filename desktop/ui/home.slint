@@ -228,6 +228,16 @@ export component HomeCard inherits VerticalLayout {
     }
 }
 
+component DirectBtn inherits Btn {
+    property <bool> sure;
+    kind: S.direct == 2 ? "bad" : root.sure ? "bad" : "flat";
+    text: S.direct == 2 ? L.t("Закрыть обычный интернет", "Close the regular internet") : root.sure ? L.t("Точно? Ваш IP станет виден", "Sure? Your IP will be visible") : L.t("Разрешить обычный интернет", "Allow the regular internet");
+    clicked => {
+        if (S.direct == 2) { S.act("home:direct", "0"); } else if (root.sure) { root.sure = false; S.act("home:direct", "1"); } else { root.sure = true; }
+    }
+    Timer { interval: 5s; running: root.sure; triggered => { root.sure = false; } }
+}
+
 export component Hero inherits Rectangle {
     property <length> wide: min(self.width, 640px);
     property <length> d: max(84px, min(260px, min(root.wide * 0.56, min(root.height * 0.42, root.height - 244px))));
@@ -263,7 +273,7 @@ export component Hero inherits Rectangle {
         width: root.wide;
         height: 100%;
         Orb { x: (parent.width - self.width) / 2; y: root.top; d: root.d; }
-        Swap { y: root.edge; height: 34px; text: S.title; size: 26px; weight: 600; tint: S.status == 3 || S.down ? Theme.bad : Theme.text; }
+        Swap { y: root.edge; height: 34px; text: S.title; size: 26px; weight: 600; tint: S.status == 3 || S.down || S.exposed ? Theme.bad : Theme.text; }
         Swap { y: root.edge + 36px; height: 20px; text: S.place; size: 14px; tint: Theme.text2; }
         Seg { x: (parent.width - self.width) / 2; y: root.seg-y; width: min(300px, parent.width - 32px); height: Theme.fluent ? 32px : 36px; opts: [{ text: L.t("Весь трафик", "All traffic") }, { text: L.t("Прокси", "Proxy") }]; at: S.mode; picked(i) => { S.act("home:mode", i); } }
         Fade {
@@ -295,6 +305,11 @@ export component Hero inherits Rectangle {
         }
         Fade {
             y: root.foot;
+            on: S.status == 0 && S.direct != 0;
+            HorizontalLayout { alignment: center; DirectBtn { } }
+        }
+        Fade {
+            y: root.foot;
             on: S.status == 3;
             VerticalLayout {
                 spacing: 10px;
@@ -305,6 +320,7 @@ export component Hero inherits Rectangle {
                     Btn { text: S.blocked ? L.t("Отключить", "Disconnect") : L.t("Повторить", "Retry"); icon: S.blocked ? "" : Icons.refresh; clicked => { S.act(S.blocked ? "home:off" : "home:retry", ""); } }
                     Btn { kind: Theme.fluent ? "line" : "soft"; text: L.t("Другой сервер", "Another server"); clicked => { S.act("nav:servers", ""); } }
                 }
+                if S.direct != 0: HorizontalLayout { alignment: center; DirectBtn { } }
                 if S.details != "": HorizontalLayout { alignment: center; Btn { kind: "flat"; text: root.more ? L.t("Скрыть", "Hide") : L.t("Подробнее", "Details"); clicked => { root.more = !root.more; } } }
                 Grow { on: root.more && !root.tight; HorizontalLayout { alignment: center; T { width: min(root.wide - 48px, 460px); text: S.details; font-size: 12px; color: Theme.text2; horizontal-alignment: center; wrap: word-wrap; } } }
             }

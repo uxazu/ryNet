@@ -125,6 +125,7 @@ fn home(app: &mut App, what: &str, v: &str) {
         "toggle" => app.toggle(),
         "retry" => app.connect(),
         "off" => app.disconnect(),
+        "direct" => app.allow_direct(v == "1"),
         "card" if app.settings.auto_select => dialogs::why(app),
         "card" if app.ui.split => {
             let now = app.profile();

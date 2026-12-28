@@ -176,9 +176,12 @@ impl App {
         let s = &self.settings;
         let cmd = json!({
             "cmd": "start", "text": body, "profile": profile, "options": opts, "tun": s.conn_mode == "tun", "port": s.port,
-            "killSwitch": s.kill_switch || s.strict(), "mtu": s.tun_mtu(), "keep": true,
+            "killSwitch": s.kill_switch || App::STRICT, "mtu": s.tun_mtu(), "keep": true,
         });
         self.pending_options = opts;
+        if std::mem::take(&mut self.direct_ok) {
+            self.sync_guard();
+        }
         self.core.send(cmd);
         self.guard_start();
     }
@@ -190,16 +193,6 @@ impl App {
         self.failure.clear();
         self.offline = false;
         self.server_down = false;
-        #[cfg(windows)]
-        if self.blocked && !self.core.elevated {
-            rt::spawn(platform::unblock, |app, done| {
-                if let Err(e) = done {
-                    app.blocked = true;
-                    app.set_phase(Phase::Fail);
-                    app.say(e);
-                }
-            });
-        }
         if !self.stopping {
             if !self.core.alive() {
                 self.swap_core(self.core.elevated);
@@ -216,6 +209,34 @@ impl App {
 
     pub fn toggle(&mut self) {
         if matches!(self.phase, Phase::On | Phase::Wait) || self.stuck() { self.disconnect() } else { self.connect() }
+    }
+
+    /// The only way to the regular internet. It is off at every start and goes off with every connection.
+    pub fn allow_direct(&mut self, on: bool) {
+        if on {
+            if self.phase == Phase::On {
+                return;
+            }
+            if self.phase != Phase::Off || self.blocked {
+                self.disconnect();
+            }
+        }
+        self.direct_ok = on;
+        #[cfg(windows)]
+        if on && !self.core.elevated {
+            rt::spawn(platform::unblock, |app, done| {
+                match done {
+                    Ok(()) => app.sealed = false,
+                    Err(e) => {
+                        app.direct_ok = false;
+                        app.say(e);
+                    }
+                }
+                app.mark(CONN);
+            });
+        }
+        self.sync_guard();
+        self.mark(CONN);
     }
 
     pub fn grant_tun(&mut self) {

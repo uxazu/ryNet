@@ -79,6 +79,7 @@ pub fn prepare(config: &str, profile: &str, hosts: &str, geo_dir: &str, options:
         dns: texts(&o, "dns"),
         background: flag(&o, "background"),
         proxy_hosts: texts(&o, "proxyHosts"),
+        no_direct_fallback: false,
     };
     let geo = rv_core::geodat::apply(&mut opts, &o["geoSources"], Path::new(geo_dir));
     if tunnel_dns(&mut p, &opts, &[]) {

@@ -143,18 +143,12 @@ fn network(app: &App) -> Vec<R> {
         mtu.push((-1, t("Своё", "Custom")));
         let row = choice("pick", "s:mtu", "MTU", &mtu, &if own { -1 } else { s.mtu });
         out.push(if own { row.value(s.mtu.to_string()) } else { row });
-        out.push(switch(
+        if !platform::WINDOWS {
+            out.push(switch(
             "s:killSwitch",
             t("Защита от утечки трафика", "Kill switch"),
             t("Если VPN оборвётся, интернет не пойдёт напрямую", "If the VPN drops, traffic won't go direct"),
             s.kill_switch,
-        ));
-        if platform::WINDOWS {
-            out.push(switch(
-                "s:killSwitchStrict",
-                t("Интернет только через VPN", "Internet only through the VPN"),
-                t("Пока ryNet запущен, а VPN не подключён, интернет закрыт", "While ryNet runs and the VPN is off, the internet is closed"),
-                s.kill_switch_strict,
             ));
         }
         let some = |n: usize| if n > 0 { n.to_string() } else { t("Нет", "None") };
@@ -592,7 +586,7 @@ fn look(app: &App) -> Vec<R> {
 }
 
 fn reconnects(key: &str) -> bool {
-    matches!(key, "fakeDns" | "fragment" | "killSwitch" | "killSwitchStrict" | "ipv4Only" | "connMode" | "serverDns" | "mtu")
+    matches!(key, "fakeDns" | "fragment" | "killSwitch" | "ipv4Only" | "connMode" | "serverDns" | "mtu")
 }
 
 fn toggled(list: &[String], one: &str) -> Vec<String> {

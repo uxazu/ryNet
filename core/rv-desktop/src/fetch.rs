@@ -426,10 +426,48 @@ pub fn update_geo(text: &str) {
     }
 }
 
+/// Lists the app has asked for while the vpn was off: they are downloaded through it.
+#[cfg(windows)]
+static WANTED: std::sync::Mutex<Vec<Option<Value>>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(windows)]
+pub fn wait_for_vpn(rules: Option<Value>) -> bool {
+    if !crate::tun::shut() {
+        return false;
+    }
+    let mut wanted = WANTED.lock().unwrap_or_else(|e| e.into_inner());
+    wanted.retain(|w| w.is_some() != rules.is_some());
+    wanted.push(rules);
+    true
+}
+
+#[cfg(windows)]
+pub fn connected() {
+    let wanted = std::mem::take(&mut *WANTED.lock().unwrap_or_else(|e| e.into_inner()));
+    if !wanted.is_empty() && !crate::tun::shut() {
+        std::thread::spawn(move || wanted.into_iter().for_each(|w| w.map_or_else(|| update_geo(""), |w| update_rules(&w))));
+    }
+}
+
+pub fn closed() -> Option<&'static str> {
+    #[cfg(windows)]
+    if crate::tun::shut() {
+        return Some(rv_core::lang::t(
+            "Интернет закрыт: подключите VPN или разрешите обычный интернет на главном экране",
+            "The internet is closed: connect the VPN or allow the regular internet on the home screen",
+        ));
+    }
+    None
+}
+
 pub fn ensure_geo() {
     let dir = store::geo_dir();
     let week = Duration::from_secs(7 * 24 * 3600);
     if !fresh(&dir.join("geosite-category-ru.list"), week) || !fresh(&dir.join("geoip-ru.list"), week) {
+        #[cfg(windows)]
+        if wait_for_vpn(None) {
+            return;
+        }
         std::thread::spawn(|| update_geo(""));
     }
 }

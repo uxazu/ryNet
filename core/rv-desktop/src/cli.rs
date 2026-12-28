@@ -1208,7 +1208,13 @@ fn connect_cmd(st: &mut State, args: &[String]) -> Result<i32, String> {
         .into());
     }
     #[cfg(windows)]
-    tun::clear_leftover();
+    {
+        tun::clear_leftover();
+        // The app keeps the network closed: leaving the terminal's connection does not open it.
+        if tun::capable() && tun::blocked() {
+            tun::set_strict(true)?;
+        }
+    }
     #[cfg(target_os = "linux")]
     clear_dead_rules()?;
     let mut saved = State::load();

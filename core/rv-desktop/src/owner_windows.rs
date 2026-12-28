@@ -3,7 +3,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use windows_sys::Win32::Foundation::CloseHandle;
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID, MIB_UDP6ROW_OWNER_PID, MIB_UDPROW_OWNER_PID,
-    TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
+    SetTcpEntry, TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
 };
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 use windows_sys::Win32::System::Threading::{
@@ -98,7 +98,38 @@ pub fn granted_client(peer: SocketAddr) -> bool {
     ok
 }
 
-fn process_path(pid: u32) -> Option<String> {
+pub struct Link {
+    pub local: SocketAddr,
+    pub remote: SocketAddr,
+    pub pid: u32,
+    pub up: bool,
+}
+
+/// Every tcp connection of the computer.
+pub fn links() -> Vec<Link> {
+    const LISTEN: u32 = 2;
+    const ESTABLISHED: u32 = 5;
+    let link = |a: IpAddr, ap, b: IpAddr, bp, pid, state| {
+        (state != LISTEN).then(|| Link { local: (a, port(ap)).into(), remote: (b, port(bp)).into(), pid, up: state == ESTABLISHED })
+    };
+    let ip = |v: u32| IpAddr::V4(Ipv4Addr::from(v.to_ne_bytes()));
+    let four = table::<MIB_TCPROW_OWNER_PID>(true, AF_INET).into_iter();
+    let six = table::<MIB_TCP6ROW_OWNER_PID>(true, AF_INET6).into_iter();
+    four.filter_map(|r| link(ip(r.dwLocalAddr), r.dwLocalPort, ip(r.dwRemoteAddr), r.dwRemotePort, r.dwOwningPid, r.dwState))
+        .chain(six.filter_map(|r| link(v6(r.ucLocalAddr), r.dwLocalPort, v6(r.ucRemoteAddr), r.dwRemotePort, r.dwOwningPid, r.dwState)))
+        .collect()
+}
+
+/// Cuts a connection. Windows can do it for IPv4 only.
+pub fn cut(l: &Link) {
+    const DELETE: u32 = 12;
+    let (SocketAddr::V4(a), SocketAddr::V4(b)) = (l.local, l.remote) else { return };
+    let ip = |v: Ipv4Addr| u32::from_ne_bytes(v.octets());
+    let row = [DELETE, ip(*a.ip()), u32::from(a.port().to_be()), ip(*b.ip()), u32::from(b.port().to_be())];
+    unsafe { SetTcpEntry(row.as_ptr().cast()) };
+}
+
+pub fn process_path(pid: u32) -> Option<String> {
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if h.is_null() {

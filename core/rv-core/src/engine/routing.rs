@@ -32,34 +32,36 @@ impl Engine {
             }
         };
         let mut ctx = ctx.clone();
+        let mut fell = false;
         for _ in 0..4 {
             let tag = match self.router.route_resolved(&ctx, ips) {
                 Decision::Outbound(t) if !self.outs.contains_key(&t) && self.strategies.contains_key(&t) => {
                     if let Some((tag, out)) = self.balance_choice(&t) {
                         note(&mut trace, format_args!("balancer:{t}"));
                         finish(&mut trace, Some(&t), Some(&tag));
-                        return out;
+                        return self.chosen(out);
                     }
                     note(&mut trace, format_args!("balancer:{t}"));
                     finish(&mut trace, Some(&t), Some(&self.default_tag));
-                    return self.default.clone();
+                    return self.chosen(self.default.clone());
                 }
                 Decision::Outbound(t) => t,
                 Decision::Balancer(t) => {
                     if let Some((tag, out)) = self.balance_choice(&t) {
                         note(&mut trace, format_args!("balancer:{t}"));
                         finish(&mut trace, Some(&t), Some(&tag));
-                        return out;
+                        return self.chosen(out);
                     }
                     match self.fallbacks.get(&t) {
                         Some(f) => {
                             note(&mut trace, format_args!("balancer:{t}>"));
+                            fell = true;
                             f.clone()
                         }
                         None => {
                             note(&mut trace, format_args!("balancer:{t}"));
                             finish(&mut trace, Some(&t), Some(&self.default_tag));
-                            return self.default.clone();
+                            return self.chosen(self.default.clone());
                         }
                     }
                 }
@@ -76,15 +78,21 @@ impl Engine {
             }
             note(&mut trace, format_args!("{tag}"));
             finish(&mut trace, None, Some(&tag));
-            return self.outs.get(&tag).cloned().unwrap_or_else(
-                || {
-                    if self.known.contains(&tag) { self.default.clone() } else { Out::Block }
-                },
-            );
+            return match self.outs.get(&tag) {
+                Some(out) if fell => self.chosen(out.clone()),
+                Some(out) => out.clone(),
+                None if self.known.contains(&tag) => self.chosen(self.default.clone()),
+                None => Out::Block,
+            };
         }
         note(&mut trace, format_args!("loop"));
         finish(&mut trace, None, None);
         Out::Block
+    }
+
+    /// An outbound no rule has asked for by name.
+    fn chosen(&self, out: Out) -> Out {
+        if self.no_direct_fallback && matches!(out, Out::Direct) { Out::Block } else { out }
     }
 
     pub fn direct_nets(&self) -> &[(IpAddr, u8)] {

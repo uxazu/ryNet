@@ -608,7 +608,7 @@ impl App {
     }
 
     pub fn auto_update_subs(&mut self) {
-        if !self.settings.auto_update || !self.online {
+        if !self.settings.auto_update || !self.online || self.shut() {
             return;
         }
         let now = now_s();

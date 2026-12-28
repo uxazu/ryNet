@@ -158,6 +158,8 @@ pub fn fill(app: &App, ui: &mut Ui, s: &S) {
     let status = app.status();
     s.set_status(status);
     s.set_blocked(app.stuck());
+    s.set_exposed(app.phase == Phase::Off && (app.direct_ok || app.exposed()));
+    s.set_direct(if !App::STRICT || status == 2 { 0 } else if app.direct_ok { 2 } else { app.sealed as i32 });
     s.set_down(status == 2 && app.server_down);
     let title = match status {
         2 if !app.server_down => t("Подключено", "Connected"),
@@ -171,8 +173,14 @@ pub fn fill(app: &App, ui: &mut Ui, s: &S) {
         s.set_why(if app.blocked { closed() } else { r.hint }.into());
         s.set_details(r.details.into());
     } else {
-        let shut = status == 0 && app.sealed;
-        s.set_place(if shut { t("Откроется, когда подключится VPN", "Opens when the VPN connects") } else { place(app) }.into());
+        let text = match () {
+            () if status != 0 => place(app),
+            () if app.direct_ok => t("Трафик идёт мимо VPN, ваш IP виден", "Traffic skips the VPN, your IP is visible"),
+            () if app.exposed() => t("Разрешите режим «Весь трафик» в настройках", "Allow \"All traffic\" mode in settings"),
+            () if app.sealed => t("Откроется, когда подключится VPN", "Opens when the VPN connects"),
+            () => place(app),
+        };
+        s.set_place(text.into());
     }
     if status == 1 {
         s.set_why(app.retry_text().into());
