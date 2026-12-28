@@ -333,7 +333,7 @@ fn balloon(title: &str, text: &str) {
         n.uFlags = NIF_ICON | NIF_TIP;
         n.hIcon = LoadIconW(me, 101 as _);
         n.dwInfoFlags = NIIF_USER;
-        put(&mut n.szTip, "ryNet");
+        put(&mut n.szTip, "anet");
         put(&mut n.szInfoTitle, title);
         put(&mut n.szInfo, text);
         if Shell_NotifyIconW(NIM_ADD, &n) != 0 {
@@ -496,7 +496,7 @@ pub fn grant_tun() -> Result<(), String> {
     };
     let ask = format!(
         "echo {}; sudo sh -c {} && echo {} || echo {}; sleep 2",
-        q(&t("ryNet: разрешение режима «Весь трафик»", "ryNet: allowing \"All traffic\" mode")),
+        q(&t("anet: разрешение режима «Весь трафик»", "anet: allowing \"All traffic\" mode")),
         q(&script),
         q(&t("Готово", "Done")),
         q(&t("Не удалось", "Failed"))

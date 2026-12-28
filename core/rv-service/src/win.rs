@@ -296,7 +296,7 @@ impl Scm {
     }
 
     pub fn create(&self, command: &str) -> io::Result<Scm> {
-        let (name, title) = (wide(SERVICE), wide("ryNet"));
+        let (name, title) = (wide(SERVICE), wide("anet"));
         Scm::own(unsafe {
             CreateServiceW(
                 self.0,

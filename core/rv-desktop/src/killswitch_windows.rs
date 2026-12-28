@@ -17,7 +17,7 @@ use windows_sys::core::GUID;
 const SUBLAYER: GUID = GUID::from_u128(0x52c1_7f0e_8a44_4b7d_9d3b_6b1f_0c5a_e001);
 const FILTERS: u128 = 0x52c1_7f0e_8a44_4b7d_9d3b_6b1f_0c5b_0000;
 const FILTERS_MAX: u128 = 128;
-const NAME: &str = "ryNet kill switch";
+const NAME: &str = "anet kill switch";
 
 const OUT4: GUID = FWPM_LAYER_ALE_AUTH_CONNECT_V4;
 const OUT6: GUID = FWPM_LAYER_ALE_AUTH_CONNECT_V6;

@@ -147,7 +147,7 @@ pub fn encode(settings: &Settings, subs: &[Sub], body: impl Fn(&str) -> Option<S
 }
 
 fn open(bytes: &[u8]) -> Result<Obj, String> {
-    let not_ours = || t("Это не резервная копия ryNet", "This is not a ryNet backup");
+    let not_ours = || t("Это не резервная копия anet", "This is not an anet backup");
     if bytes.len() <= MAGIC.len() || !bytes.starts_with(&MAGIC[..5]) {
         return Err(not_ours());
     }
@@ -214,7 +214,7 @@ pub fn decode(bytes: &[u8], current: &Settings, chosen: &[String]) -> Result<(Se
         if !sub.is_local() && !valid_link(&sub.url) {
             return Err(bad_link());
         }
-        let body = e.get("body").and_then(Value::as_str).ok_or_else(|| t("Это не резервная копия ryNet", "This is not a ryNet backup"))?;
+        let body = e.get("body").and_then(Value::as_str).ok_or_else(|| t("Это не резервная копия anet", "This is not an anet backup"))?;
         if list.iter().any(|(s, _)| s.id == id) {
             return Err(t("Повтор идентификатора подписки", "Duplicate subscription ID"));
         }

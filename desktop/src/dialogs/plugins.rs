@@ -57,7 +57,7 @@ fn inspect(app: &mut App, file: String) {
                 d.pending = Some((p.clone(), file));
                 d.say(String::new(), false);
             }
-            (e, _) => d.say(t("Это не плагин ryNet: ", "Not a ryNet plugin: ") + &e.unwrap_or_default(), true),
+            (e, _) => d.say(t("Это не плагин anet: ", "Not an anet plugin: ") + &e.unwrap_or_default(), true),
         });
     });
 }
@@ -455,7 +455,7 @@ impl Dlg for Plugins {
                 }
                 "file" => {
                     let ask =
-                        filepick::Ask { save: false, name: String::new(), title: t("Плагин ryNet", "ryNet plugin"), ext: "rnp" };
+                        filepick::Ask { save: false, name: String::new(), title: t("Плагин anet", "anet plugin"), ext: "rnp" };
                     filepick::pick(ask, |app, file| {
                         if !file.is_empty() {
                             inspect(app, file);

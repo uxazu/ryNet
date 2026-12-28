@@ -20,7 +20,7 @@ pub fn build(name: &str, about: &str, version: &str) -> String {
         .replace("VFT_APP", "1")
         .replace("VFT2_UNKNOWN", "0")
         .replace("IDI_ICON1", "101")
-        .replace("\"FileDescription\", \"ryNet\"", &format!("\"FileDescription\", {about:?}"))
+        .replace("\"FileDescription\", \"anet\"", &format!("\"FileDescription\", {about:?}"))
         .replace("\"rynet\"", &format!("{name:?}"))
         .replace("\"rynet.exe\"", &format!("\"{name}.exe\""));
     let (rc, res) = (out.join(format!("{name}.rc")), out.join(format!("{name}.res")));

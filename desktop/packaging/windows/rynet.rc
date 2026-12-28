@@ -18,13 +18,13 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "CompanyName", "yzewe"
-            VALUE "FileDescription", "ryNet"
+            VALUE "CompanyName", "anet, a fork of ryNet by yzewe"
+            VALUE "FileDescription", "anet"
             VALUE "FileVersion", RYNET_VERSION_STR
             VALUE "InternalName", "rynet"
             VALUE "LegalCopyright", "GPL-3.0-or-later"
             VALUE "OriginalFilename", "rynet.exe"
-            VALUE "ProductName", "ryNet"
+            VALUE "ProductName", "anet"
             VALUE "ProductVersion", RYNET_VERSION_STR
         END
     END

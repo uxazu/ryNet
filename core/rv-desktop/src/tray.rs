@@ -38,7 +38,7 @@ pub fn run() {
         connect: t("Подключить", "Connect"),
         disconnect: t("Отключить", "Disconnect"),
         servers: t("Серверы", "Servers"),
-        open: t("Открыть ryNet", "Open ryNet"),
+        open: t("Открыть anet", "Open anet"),
         quit: t("Выход", "Quit"),
     };
     let mut now = State { title: t("Не подключено", "Not connected"), ..State::default() };

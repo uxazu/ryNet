@@ -6,7 +6,7 @@ mod winres;
 
 fn main() {
     if std::env::var("CARGO_CFG_WINDOWS").is_ok() {
-        println!("cargo:rustc-link-arg-bins={}", winres::build("rynet", "ryNet", env!("CARGO_PKG_VERSION")));
+        println!("cargo:rustc-link-arg-bins={}", winres::build("rynet", "anet", env!("CARGO_PKG_VERSION")));
     }
     let config =
         slint_build::CompilerConfiguration::new().with_style("fluent".into()).embed_resources(slint_build::EmbedResourcesKind::EmbedFiles);

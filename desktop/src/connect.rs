@@ -443,7 +443,7 @@ impl App {
         self.server_down = on;
         self.mark(CONN);
         if on {
-            self.alert("ryNet", &t("Сервер не отвечает", "Server not responding"));
+            self.alert("anet", &t("Сервер не отвечает", "Server not responding"));
         }
     }
 
@@ -460,7 +460,7 @@ impl App {
             self.epoch += 1;
             self.clear_connection();
             self.proxy_off();
-            self.alert("ryNet", &self.failure);
+            self.alert("anet", &self.failure);
         }
         self.set_phase(Phase::Wait);
         self.guard_start();

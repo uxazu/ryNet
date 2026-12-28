@@ -537,8 +537,10 @@ fn look(app: &App) -> Vec<R> {
             t("Обрыв связи, смена сервера и конец подписки", "A dropped connection, a server switch and the subscription's end"),
             s.notifications,
         ),
-        head(t("Обновления", "Updates")),
     ]);
+    if crate::update::OURS {
+        out.push(head(t("Обновления", "Updates")));
+    }
     if let Some(f) = &app.update {
         out.push(
             row("entry", "update", t("Доступна версия %1", "Version %1 is available").replace("%1", &f.version))
@@ -562,9 +564,19 @@ fn look(app: &App) -> Vec<R> {
     } else {
         t("Установлена версия ", "Installed version ") + platform::VERSION
     };
+    if crate::update::OURS {
+        out.extend([
+            nav("s:check", t("Проверить обновления", "Check for updates"), check).off(app.update_checking),
+            switch("s:updateCheck", t("Проверять автоматически", "Check automatically"), t("Раз в день", "Once a day"), s.update_check),
+            switch(
+                "s:sendLogs",
+                t("Отправлять логи разработчику", "Send logs to the developer"),
+                t("Отчёты о сбоях помогут быстрее их исправить", "Crash reports help get them fixed sooner"),
+                s.send_logs,
+            ),
+        ]);
+    }
     out.extend([
-        nav("s:check", t("Проверить обновления", "Check for updates"), check).off(app.update_checking),
-        switch("s:updateCheck", t("Проверять автоматически", "Check automatically"), t("Раз в день", "Once a day"), s.update_check),
         head(t("Резервная копия", "Backup")),
         nav("s:export", t("Экспорт настроек", "Export settings"), t("Сохранить настройки в файл", "Save settings to a file")),
         nav("s:import", t("Импорт настроек", "Import settings"), t("Восстановить настройки из файла", "Restore settings from a file")),
@@ -575,13 +587,7 @@ fn look(app: &App) -> Vec<R> {
             t("Больше подробностей в журнале, чтобы найти ошибку", "More detail in the log to track down a problem"),
             s.debug_log,
         ),
-        switch(
-            "s:sendLogs",
-            t("Отправлять логи разработчику", "Send logs to the developer"),
-            t("Отчёты о сбоях помогут быстрее их исправить", "Crash reports help get them fixed sooner"),
-            s.send_logs,
-        ),
-        text(format!("ryNet {}", platform::VERSION)).on(true),
+        text(format!("anet {}", platform::VERSION)).on(true),
     ]);
     out
 }

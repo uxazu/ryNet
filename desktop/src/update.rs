@@ -6,6 +6,8 @@ use crate::re;
 use crate::store;
 use crate::util::*;
 
+/// The server with updates belongs to the original app: its files would replace this one.
+pub const OURS: bool = false;
 pub const MAX_RELEASES: u64 = 64 << 10;
 pub const MAX_DOWNLOADS: u64 = 256 << 10;
 const MAX_CHANGELOG: usize = 4000;

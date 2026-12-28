@@ -10,18 +10,17 @@
 
 [Setup]
 AppId={{6D3CF723-5E4D-4F5F-B44D-FB1F5669DC88}
-AppName=ryNet
+AppName=anet
 AppVersion={#AppVersion}
-AppVerName=ryNet {#AppVersion}
-AppPublisher=yzewe
-AppPublisherURL=https://github.com/yzewe/ryNet
-AppSupportURL=https://t.me/rynetforum
-AppUpdatesURL=https://rynet.app/download
+AppVerName=anet {#AppVersion}
+AppPublisher=anet
+AppPublisherURL=https://github.com/uxazu/ryNet
+AppUpdatesURL=https://github.com/uxazu/ryNet
 AppCopyright=GPL-3.0-or-later
 VersionInfoVersion={#AppVersion}
-VersionInfoProductName=ryNet
+VersionInfoProductName=anet
 DefaultDirName={autopf}\ryNet
-DefaultGroupName=ryNet
+DefaultGroupName=anet
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 DisableReadyPage=yes
@@ -31,10 +30,10 @@ ChangesAssociations=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#Out}
-OutputBaseFilename=ryNet-{#AppVersion}-setup
+OutputBaseFilename=anet-{#AppVersion}-setup
 SetupIconFile=rynet.ico
 UninstallDisplayIcon={app}\rynet.exe
-UninstallDisplayName=ryNet
+UninstallDisplayName=anet
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern dynamic
@@ -55,10 +54,10 @@ Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "en"; MessagesFile: "compiler:Default.isl"
 
 [CustomMessages]
-ru.RemoveData=Удалить и настройки ryNet (подписки, журналы)?
-en.RemoveData=Also remove ryNet settings (subscriptions, logs)?
-ru.WelcomeText=Установка ryNet {#AppVersion} — VPN-клиента с режимом «Весь трафик», маршрутами и подписками.%n%nНажмите «Далее», чтобы продолжить.
-en.WelcomeText=This will install ryNet {#AppVersion} — a VPN client with full-tunnel mode, routes and subscriptions.%n%nClick Next to continue.
+ru.RemoveData=Удалить и настройки anet (подписки, журналы)?
+en.RemoveData=Also remove anet settings (subscriptions, logs)?
+ru.WelcomeText=Установка anet {#AppVersion} — VPN-клиента с режимом «Весь трафик», маршрутами и подписками.%n%nНажмите «Далее», чтобы продолжить.
+en.WelcomeText=This will install anet {#AppVersion} — a VPN client with full-tunnel mode, routes and subscriptions.%n%nClick Next to continue.
 
 [Messages]
 ru.WelcomeLabel2={cm:WelcomeText}
@@ -68,6 +67,8 @@ en.WelcomeLabel2={cm:WelcomeText}
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [InstallDelete]
+Type: files; Name: "{autoprograms}\ryNet.lnk"
+Type: files; Name: "{autodesktop}\ryNet.lnk"
 Type: filesandordirs; Name: "{app}\app"
 Type: filesandordirs; Name: "{app}\runtime"
 Type: filesandordirs; Name: "{app}\qml"
@@ -87,22 +88,22 @@ Type: files; Name: "{app}\libwinpthread-1.dll"
 Source: "{#Src}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\ryNet"; Filename: "{app}\rynet.exe"
-Name: "{autodesktop}\ryNet"; Filename: "{app}\rynet.exe"; Tasks: desktopicon
+Name: "{autoprograms}\anet"; Filename: "{app}\rynet.exe"
+Name: "{autodesktop}\anet"; Filename: "{app}\rynet.exe"; Tasks: desktopicon
 
 [Registry]
-Root: HKCU; Subkey: "Software\Classes\rynet"; ValueType: string; ValueData: "URL:ryNet"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\rynet"; ValueType: string; ValueData: "URL:anet"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\rynet"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\rynet\DefaultIcon"; ValueType: string; ValueData: "{app}\rynet.exe,0"
 Root: HKCU; Subkey: "Software\Classes\rynet\shell\open\command"; ValueType: string; ValueData: """{app}\rynet.exe"" ""%1"""
 Root: HKCU; Subkey: "Software\Classes\.rnp"; ValueType: string; ValueData: "ryNet.Plugin"; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\.rnp"; ValueType: string; ValueName: "Content Type"; ValueData: "application/vnd.rynet.plugin"; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\Classes\ryNet.Plugin"; ValueType: string; ValueData: "ryNet plugin"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\ryNet.Plugin"; ValueType: string; ValueData: "anet plugin"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\ryNet.Plugin\DefaultIcon"; ValueType: string; ValueData: "{app}\rynet.exe,0"
 Root: HKCU; Subkey: "Software\Classes\ryNet.Plugin\shell\open\command"; ValueType: string; ValueData: """{app}\rynet.exe"" ""%1"""
 
 [Run]
-Filename: "{app}\rynet.exe"; Description: "{cm:LaunchProgram,ryNet}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\rynet.exe"; Description: "{cm:LaunchProgram,anet}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"

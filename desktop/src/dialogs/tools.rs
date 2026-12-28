@@ -182,7 +182,7 @@ impl Dlg for Backup {
                 let (y, m, d, ..) = local_time(now_s());
                 let ask = filepick::Ask {
                     save: true,
-                    name: format!("ryNet-{y:04}-{m:02}-{d:02}.rynet"),
+                    name: format!("anet-{y:04}-{m:02}-{d:02}.rynet"),
                     title: t("Экспорт настроек", "Export settings"),
                     ext: "rynet",
                 };

@@ -285,7 +285,7 @@ impl App {
                 .get("found")
                 .and_then(Value::as_object)
                 .and_then(Found::from_json)
-                .filter(|f| update::newer(platform::VERSION, &f.version)),
+                .filter(|f| update::OURS && update::newer(platform::VERSION, &f.version)),
             update_at: long_of(&saved, "checkedAt"),
             update_retry_at: 0,
             update_checking: false,
@@ -342,10 +342,10 @@ impl App {
         }
         if self.sealed && !self.direct_ok {
             let text = t(
-                "Интернет остаётся закрытым. Чтобы открыть его, запустите ryNet",
-                "The internet stays closed. Start ryNet to open it",
+                "Интернет остаётся закрытым. Чтобы открыть его, запустите anet",
+                "The internet stays closed. Start anet to open it",
             );
-            platform::notify("ryNet", &text);
+            platform::notify("anet", &text);
         }
         self.core.shutdown();
         self.tray.close();
@@ -540,7 +540,7 @@ impl App {
         }
         let error = str_of(e, "error");
         if !error.is_empty() {
-            self.alert("ryNet", &error);
+            self.alert("anet", &error);
             self.say(error);
         }
         self.mark(CONN);
@@ -885,7 +885,7 @@ impl App {
         self.clear_connection();
         self.proxy_off();
         self.set_phase(Phase::Fail);
-        self.alert("ryNet", &message);
+        self.alert("anet", &message);
     }
 
     pub fn alert(&self, title: &str, text: &str) {

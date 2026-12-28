@@ -14,7 +14,7 @@ fn patterns(ext: &str, gap: &str) -> String {
 }
 
 fn kind(ext: &str) -> String {
-    if ext.contains(' ') { t("Картинки", "Images") } else { "ryNet".into() }
+    if ext.contains(' ') { t("Картинки", "Images") } else { "anet".into() }
 }
 
 pub fn pick(ask: Ask, done: impl FnOnce(&mut App, String) + Send + 'static) {

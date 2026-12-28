@@ -315,8 +315,8 @@ fn admit(pipe: &Arc<Pipe>) -> Result<(Hello, String, OwnedHandle), String> {
     if !win::allowed(&client) {
         tracing::warn!("client {client} is not the app the access was granted to");
         return Err(say(
-            "Режим «Весь трафик» разрешён другой копии ryNet: разрешите его в настройках ещё раз",
-            "\"All traffic\" mode is allowed for another copy of ryNet: allow it in settings again",
+            "Режим «Весь трафик» разрешён другой копии anet: разрешите его в настройках ещё раз",
+            "\"All traffic\" mode is allowed for another copy of anet: allow it in settings again",
         ));
     }
     let admin = admin(&token).map_err(|e| e.to_string())?.ok_or_else(|| {

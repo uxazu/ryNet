@@ -1223,8 +1223,8 @@ fn bring_up(mtu: usize, kill_switch: bool, ipv4_only: bool) -> Result<Tunnel, St
     let changes = Changes::watch();
     if !changes.until(Duration::from_secs(3), || !busy_elsewhere()) {
         return Err(rv_core::lang::t(
-            "ryNet уже подключён в другом сеансе Windows или в терминале: сначала отключите его там",
-            "ryNet is already connected in another Windows session or in a terminal: disconnect it there first",
+            "anet уже подключён в другом сеансе Windows или в терминале: сначала отключите его там",
+            "anet is already connected in another Windows session or in a terminal: disconnect it there first",
         )
         .into());
     }

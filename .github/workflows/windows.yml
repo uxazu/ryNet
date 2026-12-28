@@ -95,11 +95,11 @@ jobs:
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q /DService "/DAppVersion=$ver" "/DSrc=$app" "/DOut=$PWD\out" desktop/packaging/windows/rynet.iss
           if ($LASTEXITCODE) { exit 1 }
           New-Item -ItemType Directory "$app\data" | Out-Null
-          Set-Content "$app\data\README.txt" "Portable ryNet keeps its settings, subscriptions and logs in this folder."
-          tar -a -c -f "out/ryNet-$ver-portable.zip" -C "$env:RUNNER_TEMP\app" ryNet
+          Set-Content "$app\data\README.txt" "Portable anet keeps its settings, subscriptions and logs in this folder."
+          tar -a -c -f "out/anet-$ver-portable.zip" -C "$env:RUNNER_TEMP\app" ryNet
           Get-FileHash out/* | Format-List
       - uses: actions/upload-artifact@v4
-        with: { name: ryNet-windows, path: out }
+        with: { name: anet-windows, path: out }
 
   app:
     needs: package
@@ -111,7 +111,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - uses: actions/download-artifact@v4
-        with: { name: ryNet-windows, path: out }
+        with: { name: anet-windows, path: out }
       - run: |
           pip install -q pillow
           python desktop/packaging/windows/test_app.py out

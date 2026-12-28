@@ -287,7 +287,7 @@ impl App {
             };
             let text =
                 t("Подписка «%1» закончится через %2", "Subscription \"%1\" expires in %2").replace("%2", &when).replace("%1", &s.name());
-            platform::notify_once(&format!("expire-{}-{days}", s.id), "ryNet", &text);
+            platform::notify_once(&format!("expire-{}-{days}", s.id), "anet", &text);
         }
     }
 
@@ -324,7 +324,7 @@ impl App {
     }
 
     pub fn report_tick(&mut self) {
-        if self.phase != Phase::On || !self.settings.send_logs || !self.settings.debug_log || self.reporting {
+        if !update::OURS || self.phase != Phase::On || !self.settings.send_logs || !self.settings.debug_log || self.reporting {
             return;
         }
         let due = reports::worked(60_000);
@@ -349,6 +349,9 @@ impl App {
     }
 
     fn update_tick(&mut self) {
+        if !update::OURS {
+            return;
+        }
         let now = now_ms();
         let fresh = (0..update::EVERY_MS).contains(&(now - self.update_at));
         if self.settings.update_check && !fresh && now >= self.update_retry_at {
@@ -357,7 +360,7 @@ impl App {
     }
 
     pub fn check_update(&mut self, manual: bool) {
-        if std::mem::replace(&mut self.update_checking, true) {
+        if !update::OURS || std::mem::replace(&mut self.update_checking, true) {
             return;
         }
         self.update_none = false;
@@ -397,7 +400,7 @@ impl App {
             match &app.update {
                 Some(f) if !manual && was.as_ref() != Some(&f.version) && app.settings.notifications => {
                     let text = t("Доступна версия %1", "Version %1 is available").replace("%1", &f.version);
-                    platform::notify_once(&format!("update-{}", f.version), "ryNet", &text);
+                    platform::notify_once(&format!("update-{}", f.version), "anet", &text);
                 }
                 None if manual => app.say(t("Установлена последняя версия", "You have the latest version")),
                 _ => {}
