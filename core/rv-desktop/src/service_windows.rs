@@ -67,6 +67,7 @@ pub fn command() -> Option<i32> {
     rv_core::lang::set_english(value("--lang").as_deref() == Some("en"));
     if unblock {
         tun::lift();
+        tun::tidy();
         return Some(if tun::blocked() { ERROR_GEN_FAILURE as i32 } else { 0 });
     }
     let done =

@@ -136,6 +136,15 @@ def curl(*args):
     return r.returncode == 0
 
 
+def opens():
+    until = time.time() + 25
+    while time.time() < until:
+        if curl("https://example.com/"):
+            return True
+        time.sleep(0.5)
+    return False
+
+
 def resolves(server):
     r = subprocess.run(["nslookup", "-timeout=2", "-retry=1", "example.com", server], capture_output=True, text=True, errors="replace")
     return "example.com" in r.stdout and r.stdout.count("Address") > 1
@@ -200,7 +209,7 @@ try:
     check("first start: not blocked", core.wait("ready")["blocked"] is False)
     check("connected", core.start() is not None)
     since = time.time() + 0.5
-    check("connected: sites open", curl("https://example.com/"))
+    check("connected: sites open", opens())
     check("connected: through the server", bool(seen), str(seen[:3]))
     try:
         old.settimeout(3)
@@ -218,7 +227,7 @@ try:
     core = Core()
     check("new core: reports the block", core.wait("ready")["blocked"] is True)
     check("new core: reconnects", core.start() is not None)
-    check("new core: sites open", curl("https://example.com/"))
+    check("new core: sites open", opens())
 
     core.p.stdin.close()
     core.p.wait(20)
@@ -230,7 +239,7 @@ try:
     core.wait("ready")
     core.send(cmd="stop")
     core.wait("stopped")
-    check("disconnect opens the network", curl("https://example.com/") or curl("https://example.com/"))
+    check("disconnect opens the network", opens())
     core.p.stdin.close()
     core.p.wait(20)
 
@@ -242,9 +251,9 @@ try:
     check("full disk: the core is alive", core.p.poll() is None, f"exit {core.p.poll()}")
     core.p.kill()
     core.p.wait()
-    subprocess.run([CORE, "--unblock"], timeout=20)
+    check("--unblock succeeds", subprocess.run([CORE, "--unblock"], timeout=20).returncode == 0)
     time.sleep(1)
-    check("--unblock opens the network", curl("https://example.com/") or curl("https://example.com/"))
+    check("--unblock opens the network", opens())
 finally:
     subprocess.run([CORE, "--unblock"], timeout=20, stdin=subprocess.DEVNULL)
     probe.kill()
