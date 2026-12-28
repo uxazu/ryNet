@@ -389,7 +389,17 @@ fn arm(armed: &mut Option<Option<u64>>, tunnel: Option<u64>) -> Result<(), Strin
     *filters = (ids, filters.1 + 1);
     tracing::info!("kill switch: on, tunnel {}", if tunnel.is_some() { "open" } else { "closed" });
     *armed = Some(tunnel);
+    cut_old();
     Ok(())
+}
+
+/// Ends the connections opened past the tunnel before the network was closed. The firewall looks at them again
+/// by itself, but Windows may still send out a last piece of data that was waiting.
+fn cut_old() {
+    let core = crate::owner::process_path(std::process::id());
+    outside()
+        .filter(|l| core.is_none() || crate::owner::process_path(l.pid) != core)
+        .for_each(|l| crate::owner::cut(&l));
 }
 
 fn live_luid() -> Option<u64> {
@@ -414,16 +424,20 @@ pub fn shut() -> bool {
     strict() && !matches!(*ARMED.lock().unwrap_or_else(|e| e.into_inner()), Some(Some(_)))
 }
 
-/// Connections past the tunnel that appeared after the network was closed.
-fn strangers(old: &std::collections::HashSet<(std::net::SocketAddr, std::net::SocketAddr)>) -> Vec<crate::owner::Link> {
+/// Connections of other programs to the internet past the tunnel.
+fn outside() -> impl Iterator<Item = crate::owner::Link> {
     let ours = TUNNEL_IPS.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let me = std::process::id();
     crate::owner::links()
         .into_iter()
-        .filter(|l| l.up && l.pid != me && l.pid > 4 && !old.contains(&(l.local, l.remote)))
-        .filter(|l| !l.remote.ip().is_loopback() && !l.local.ip().is_loopback() && !ours.contains(&l.local.ip()))
+        .filter(move |l| l.pid != me)
+        .filter(move |l| !l.remote.ip().is_loopback() && !l.local.ip().is_loopback() && !ours.contains(&l.local.ip()))
         .filter(|l| !killswitch::near(l.remote.ip()))
-        .collect()
+}
+
+/// Those that appeared after the network was closed.
+fn strangers(old: &std::collections::HashSet<(std::net::SocketAddr, std::net::SocketAddr)>) -> Vec<crate::owner::Link> {
+    outside().filter(|l| l.up && l.pid > 4 && !old.contains(&(l.local, l.remote))).collect()
 }
 
 /// Looks after the closed network: when its rules are gone, or a connection got past them, everything is
@@ -444,6 +458,7 @@ pub fn watch(leaked: impl Fn(String) + Send + 'static) {
             if !killswitch::intact(&ids) {
                 why = Some(rv_core::lang::t("защиту сняла другая программа", "another program removed the protection").to_string());
             } else if seen != turn {
+                cut_old();
                 old = crate::owner::links().into_iter().map(|l| (l.local, l.remote)).collect();
                 (seen, told) = (turn, false);
                 suspects.clear();

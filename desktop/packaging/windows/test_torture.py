@@ -305,6 +305,24 @@ def six():
         return False
 
 
+def talkers(count=12):
+    """Connections from before the network is closed that always have something to send."""
+    ends = []
+
+    def talk(s):
+        try:
+            s.sendall(b"POST / HTTP/1.1\r\nHost: 1.1.1.1\r\nContent-Length: 90000000\r\n\r\n")
+            while True:
+                s.sendall(b"x" * 300)
+                time.sleep(0.02)
+        except OSError:
+            ends.append(time.time())
+    for n in range(count):
+        s = socket.create_connection((("1.1.1.1", "1.0.0.1")[n % 2], 80), 5)
+        threading.Thread(target=talk, args=(s,), daemon=True).start()
+    return ends
+
+
 etl, pcap = os.path.join(TMP, "leak.etl"), os.path.join(TMP, "leak.pcapng")
 stop = threading.Event()
 noise = [listen(k) for k in ("bound-tcp", "bound-dns", "free-tcp", "free-dns", "bound-udp", "bound-six-udp", "bound-six-tcp")]
@@ -319,10 +337,15 @@ try:
     print(sh(f"pktmon start --capture --comp nics --pkt-size 128 --file-size 400 --file-name '{etl}'")[1][-200:])
 
     time.sleep(2)
+    ends = talkers()
+    time.sleep(0.3)
+    gone = len(ends)
+    print("  open connections that keep sending:", 12 - gone, flush=True)
     core = fresh()
     closed_at = time.time()
     print("  filters:", count_filters(), flush=True)
     time.sleep(1.5)
+    check("old connections are cut at once", gone < 12 and len(ends) == 12 and max(ends) < closed_at + 1, f"{gone} before, {len(ends)} of 12")
     silence("vpn off", 6)
     print("  vpn off, windows accepts an ipv6 packet:", six(), flush=True)
     if has_box:
