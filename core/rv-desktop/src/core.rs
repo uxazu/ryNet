@@ -15,6 +15,9 @@ use crate::{emit, owner, proxy, tun};
 pub enum Cmd {
     Start { text: String, profile: String, options: Value, tun: bool, port: u16, kill_switch: bool, mtu: usize, keep: bool },
     Stop,
+    /// The app is open: with `true` nothing leaves this computer outside of the vpn, connected or not.
+    #[cfg(windows)]
+    Guard(bool),
     /// The process is leaving: the tunnel goes down, the kill switch stays until the user lifts it.
     #[cfg(windows)]
     Quit,
@@ -228,6 +231,13 @@ fn guard(tun: bool, kill_switch: bool) -> bool {
     if tun::capable() {
         tun::down();
     }
+    strict()
+}
+
+fn strict() -> bool {
+    #[cfg(windows)]
+    return tun::strict() && tun::blocked();
+    #[cfg(not(windows))]
     false
 }
 
@@ -375,6 +385,8 @@ pub fn spawn() -> mpsc::UnboundedSender<Cmd> {
                             }
                         }
                         Cmd::Start { text, profile, options, tun, port, kill_switch, mtu, keep } => {
+                            #[cfg(windows)]
+                            let kill_switch = kill_switch || tun::strict();
                             let c = Rc::new(Connect { text, profile, options, tun, port, kill_switch, mtu, keep });
                             #[cfg(windows)]
                             if tun && kill_switch && tun::capable()
@@ -394,6 +406,19 @@ pub fn spawn() -> mpsc::UnboundedSender<Cmd> {
                             }
                             guard(false, false);
                             emit(json!({ "ev": "stopped" }));
+                        }
+                        #[cfg(windows)]
+                        Cmd::Guard(on) => {
+                            let done = tun::set_strict(on);
+                            let held = |c: &Rc<Connect>| c.tun && c.kill_switch;
+                            let needed = keeper.blocked
+                                || running.as_ref().is_some_and(|s| s.tun && s.kill_switch)
+                                || connecting.as_ref().is_some_and(|(c, _)| held(c))
+                                || keeper.waiting.as_ref().is_some_and(|(c, _)| held(c));
+                            if !on && !needed && tun::capable() {
+                                tun::lift();
+                            }
+                            emit(json!({ "ev": "guard", "on": on, "blocked": tun::blocked(), "error": done.err() }));
                         }
                         #[cfg(windows)]
                         Cmd::Quit => {

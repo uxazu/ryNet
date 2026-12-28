@@ -18,6 +18,7 @@ const KEYS: [(&str, &[&str]); 6] = [
             "fragmentInterval",
             "mtu",
             "killSwitch",
+            "killSwitchStrict",
             "processes",
             "processesMode",
             "directPorts",

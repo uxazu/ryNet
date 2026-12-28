@@ -3,7 +3,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::process::Command;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -54,6 +54,9 @@ mod killswitch;
 
 /// The tunnel the kill switch lets through, once this core has armed it.
 static ARMED: Mutex<Option<Option<u64>>> = Mutex::new(None);
+
+/// The app wants no traffic outside of the vpn: lifting the kill switch only closes the tunnel's way.
+static STRICT: AtomicBool = AtomicBool::new(false);
 
 static NRPT: Mutex<Option<Ipv4Addr>> = Mutex::new(None);
 
@@ -389,10 +392,28 @@ fn live_luid() -> Option<u64> {
     ADAPTER.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|a| unsafe { a.get_luid().Value })
 }
 
+pub fn strict() -> bool {
+    STRICT.load(Ordering::Relaxed)
+}
+
+/// Keeps the network closed while the vpn is off, too. Switching it off opens nothing by itself.
+pub fn set_strict(on: bool) -> Result<(), String> {
+    STRICT.store(on, Ordering::Relaxed);
+    if on { hold() } else { Ok(()) }
+}
+
 /// Opens the network again. Only for an explicit request of the user.
 pub fn lift() -> bool {
     let mut armed = ARMED.lock().unwrap_or_else(|e| e.into_inner());
     if armed.is_none() && busy_elsewhere() {
+        return false;
+    }
+    if strict() {
+        if *armed != Some(None)
+            && let Err(e) = arm(&mut armed, None)
+        {
+            tracing::error!("{e}");
+        }
         return false;
     }
     match killswitch::disarm() {

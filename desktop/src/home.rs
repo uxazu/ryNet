@@ -157,7 +157,7 @@ fn chain(app: &App) -> C {
 pub fn fill(app: &App, ui: &mut Ui, s: &S) {
     let status = app.status();
     s.set_status(status);
-    s.set_blocked(app.blocked);
+    s.set_blocked(app.stuck());
     s.set_down(status == 2 && app.server_down);
     let title = match status {
         2 if !app.server_down => t("Подключено", "Connected"),
@@ -171,7 +171,8 @@ pub fn fill(app: &App, ui: &mut Ui, s: &S) {
         s.set_why(if app.blocked { closed() } else { r.hint }.into());
         s.set_details(r.details.into());
     } else {
-        s.set_place(place(app).into());
+        let shut = status == 0 && app.sealed;
+        s.set_place(if shut { t("Откроется, когда подключится VPN", "Opens when the VPN connects") } else { place(app) }.into());
     }
     if status == 1 {
         s.set_why(app.retry_text().into());

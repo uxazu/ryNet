@@ -176,7 +176,7 @@ impl App {
         let s = &self.settings;
         let cmd = json!({
             "cmd": "start", "text": body, "profile": profile, "options": opts, "tun": s.conn_mode == "tun", "port": s.port,
-            "killSwitch": s.kill_switch, "mtu": s.tun_mtu(), "keep": true,
+            "killSwitch": s.kill_switch || s.strict(), "mtu": s.tun_mtu(), "keep": true,
         });
         self.pending_options = opts;
         self.core.send(cmd);
@@ -215,7 +215,7 @@ impl App {
     }
 
     pub fn toggle(&mut self) {
-        if matches!(self.phase, Phase::On | Phase::Wait) || self.blocked { self.disconnect() } else { self.connect() }
+        if matches!(self.phase, Phase::On | Phase::Wait) || self.stuck() { self.disconnect() } else { self.connect() }
     }
 
     pub fn grant_tun(&mut self) {

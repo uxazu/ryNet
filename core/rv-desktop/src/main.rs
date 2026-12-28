@@ -254,6 +254,10 @@ fn main() {
             "stop" => {
                 let _ = core.send(core::Cmd::Stop);
             }
+            #[cfg(windows)]
+            "guard" => {
+                let _ = core.send(core::Cmd::Guard(b("on")));
+            }
             "network" => {
                 let _ = core.send(core::Cmd::Network(true));
             }

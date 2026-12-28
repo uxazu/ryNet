@@ -57,7 +57,21 @@ def exact(s, n):
     return data
 
 
+LISTENING, CLIENTS = threading.Event(), []
+LISTENING.set()
+
+
+def drop(c):
+    try:
+        c.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+
+
 def socks(c):
+    if not LISTENING.is_set():
+        return c.close()
+    CLIENTS.append(c)
     try:
         _, n = exact(c, 2)
         exact(c, n)
@@ -125,9 +139,9 @@ class Core:
                 print("  core:", e, flush=True)
         return None
 
-    def start(self):
-        self.send(cmd="start", text=f"socks://{ME}:{SOCKS}#t", profile="t", tun=True, killSwitch=True, keep=True, mtu=1500,
-                  options={"routingMode": "global", "pingUrl": f"http://{ME}:{WEB}/", "userRules": "PROCESS-NAME,python.exe,DIRECT"})
+    def start(self, host=None, kill=True):
+        self.send(cmd="start", text=f"socks://{host or ME}:{SOCKS}#t", profile="t", tun=True, killSwitch=kill, keep=True, mtu=1500,
+                  options={"routingMode": "global", "dns": ["https://1.1.1.1/dns-query"], "pingUrl": f"http://{ME}:{WEB}/", "userRules": "PROCESS-NAME,python.exe,DIRECT"})
         return self.wait("started")
 
 
@@ -150,7 +164,7 @@ def resolves(server):
     return "example.com" in r.stdout and r.stdout.count("Address") > 1
 
 
-def closed(when):
+def closed(when, names=True):
     jobs = {
         "address": lambda: curl("https://1.1.1.1/"),
         "name": lambda: curl("https://example.com/"),
@@ -158,6 +172,8 @@ def closed(when):
         "public dns": lambda: resolves("8.8.8.8"),
         "network dns": lambda: resolves(DNS),
     }
+    if not names:  # The core itself may answer from its cache.
+        del jobs["public dns"], jobs["network dns"]
     got = {}
     threads = [threading.Thread(target=lambda k=k, f=f: got.__setitem__(k, f())) for k, f in jobs.items()]
     [t.start() for t in threads]
@@ -240,6 +256,43 @@ try:
     core.send(cmd="stop")
     core.wait("stopped")
     check("disconnect opens the network", opens())
+    core.p.stdin.close()
+    core.p.wait(20)
+
+    # The strict mode: closed from the moment the app is open until it quits, unless the vpn is up.
+    core = Core()
+    core.wait("ready")
+    core.send(cmd="guard", on=True)
+    check("strict: closed before connecting", (core.wait("guard") or {}).get("blocked") is True)
+    time.sleep(1)
+    since = time.time()
+    closed("strict, vpn off")
+    check("strict: connects to a server known by name", core.start(f"{ME}.sslip.io", False) is not None)
+    check("strict: sites open through the vpn", opens())
+    LISTENING.clear()
+    [drop(c) for c in list(CLIENTS)]
+    time.sleep(1)
+    closed("strict, server lost", names=False)
+    LISTENING.set()
+    check("strict: the server is back, sites open", opens())
+    core.send(cmd="stop")
+    core.wait("stopped")
+    closed("strict, disconnected")
+    check("strict: connects again", core.start(None, False) is not None)
+    core.p.kill()
+    core.p.wait()
+    closed("strict, core killed")
+    core = Core()
+    core.wait("ready")
+    core.send(cmd="guard", on=True)
+    core.wait("guard")
+    closed("strict, new core")
+    late = [t for t in leaks if t > since]
+    check("strict: no direct connection at all", not late, f"{len(late)} leaked")
+    core.send(cmd="guard", on=False)
+    core.send(cmd="stop")
+    core.wait("stopped")
+    check("strict: quitting the app opens the network", opens())
     core.p.stdin.close()
     core.p.wait(20)
 

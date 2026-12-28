@@ -149,6 +149,14 @@ fn network(app: &App) -> Vec<R> {
             t("Если VPN оборвётся, интернет не пойдёт напрямую", "If the VPN drops, traffic won't go direct"),
             s.kill_switch,
         ));
+        if platform::WINDOWS {
+            out.push(switch(
+                "s:killSwitchStrict",
+                t("Интернет только через VPN", "Internet only through the VPN"),
+                t("Пока ryNet запущен, а VPN не подключён, интернет закрыт", "While ryNet runs and the VPN is off, the internet is closed"),
+                s.kill_switch_strict,
+            ));
+        }
         let some = |n: usize| if n > 0 { n.to_string() } else { t("Нет", "None") };
         if platform::WINDOWS {
             let sub = if s.processes_mode == "include" {
@@ -584,7 +592,7 @@ fn look(app: &App) -> Vec<R> {
 }
 
 fn reconnects(key: &str) -> bool {
-    matches!(key, "fakeDns" | "fragment" | "killSwitch" | "ipv4Only" | "connMode" | "serverDns" | "mtu")
+    matches!(key, "fakeDns" | "fragment" | "killSwitch" | "killSwitchStrict" | "ipv4Only" | "connMode" | "serverDns" | "mtu")
 }
 
 fn toggled(list: &[String], one: &str) -> Vec<String> {

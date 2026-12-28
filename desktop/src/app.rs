@@ -96,6 +96,8 @@ pub struct App {
     pub phase: Phase,
     pub failure: String,
     pub blocked: bool,
+    /// The core keeps the network closed while the vpn is off.
+    pub sealed: bool,
     pub offline: bool,
     pub server_down: bool,
     pub stopping: bool,
@@ -214,6 +216,7 @@ impl App {
             phase: Phase::Off,
             failure: String::new(),
             blocked: false,
+            sealed: false,
             offline: false,
             server_down: false,
             stopping: false,
@@ -334,6 +337,10 @@ impl App {
         if self.sys_proxy_on {
             sysproxy::disable();
         }
+        #[cfg(windows)]
+        if !self.core.alive() && (self.sealed || self.blocked) {
+            self.swap_core(self.core.elevated);
+        }
         self.core.shutdown();
         self.tray.close();
     }
@@ -401,6 +408,7 @@ impl App {
             Phase::Wait if self.auto_run.is_some() => t("Выбираю сервер…", "Choosing a server…"),
             Phase::Wait => t("Подключение…", "Connecting…"),
             Phase::Fail => t("Не удалось", "Failed"),
+            Phase::Off if self.sealed => t("Интернет закрыт", "Internet closed"),
             Phase::Off => t("Не подключено", "Not connected"),
         }
     }
@@ -484,7 +492,38 @@ impl App {
 
     /// The kill switch outlives the core, so the network stays closed until the user disconnects.
     pub fn guarded(&self) -> bool {
-        !cfg!(target_os = "macos") && self.settings.kill_switch && self.settings.conn_mode == "tun"
+        !cfg!(target_os = "macos") && (self.settings.kill_switch || self.settings.strict()) && self.settings.conn_mode == "tun"
+    }
+
+    /// Blocked until the user lets go. With the strict kill switch only a connection opens the network.
+    pub fn stuck(&self) -> bool {
+        self.blocked && !self.settings.strict()
+    }
+
+    fn sync_guard(&mut self) {
+        let on = self.settings.strict();
+        if on && !self.tun_capable {
+            return;
+        }
+        if !on && self.sealed && !self.core.elevated {
+            self.blocked = true;
+            self.disconnect();
+        }
+        self.core.send_quiet(json!({"cmd": "guard", "on": on}));
+    }
+
+    fn on_guard(&mut self, e: &Obj) {
+        let blocked = bool_of(e, "blocked", false);
+        self.sealed = blocked && self.settings.strict();
+        if !blocked {
+            self.blocked = false;
+        }
+        let error = str_of(e, "error");
+        if !error.is_empty() {
+            self.alert("ryNet", &error);
+            self.say(error);
+        }
+        self.mark(CONN);
     }
 
     pub fn swap_core(&mut self, elevated: bool) {
@@ -537,6 +576,9 @@ impl App {
         }
         if health && self.phase == Phase::On {
             self.start_health();
+        }
+        if was.strict() != self.settings.strict() {
+            self.sync_guard();
         }
         store::save(&self.subs, &self.settings);
         self.mark(SETTINGS | if theme { THEME } else { 0 });
@@ -603,6 +645,7 @@ impl App {
             "retrying" => self.on_retrying(e),
             "started" => self.on_started(e),
             "stopped" => self.on_stopped(),
+            "guard" => self.on_guard(e),
             "error" => self.on_error(e),
             "stats" => {
                 self.upload = long_of(e, "up");
@@ -641,6 +684,10 @@ impl App {
         self.online = true;
         let caps = bool_of(e, "tunCapable", false);
         self.set_tun_capable(caps);
+        self.sealed = self.settings.strict() && bool_of(e, "blocked", false);
+        if self.settings.strict() {
+            self.sync_guard();
+        }
         if caps && !cfg!(windows) {
             rt::spawn(platform::firewall_ready, App::set_tun_capable);
         }
@@ -664,7 +711,7 @@ impl App {
             self.phase = Phase::Off;
             self.connect();
         }
-        if bool_of(e, "blocked", false) && !self.stopping && !matches!(self.phase, Phase::Wait | Phase::On) {
+        if bool_of(e, "blocked", false) && !self.settings.strict() && !self.stopping && !matches!(self.phase, Phase::Wait | Phase::On) {
             self.blocked = true;
             self.set_phase(Phase::Fail);
         }
@@ -793,7 +840,7 @@ impl App {
             self.set_tun_capable(false);
             self.say(message);
             self.win_tun = false;
-            self.blocked = self.guarded() && (self.blocked || self.phase == Phase::On);
+            self.blocked = self.guarded() && (self.blocked || self.sealed || self.phase == Phase::On);
             if matches!(self.phase, Phase::Wait | Phase::On) {
                 self.reconnect_after_ready = true;
                 self.set_phase(Phase::Wait);
