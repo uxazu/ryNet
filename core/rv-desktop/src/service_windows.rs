@@ -588,6 +588,8 @@ fn uninstall(client: Option<String>) -> Result<(), Fail> {
     if let Some(client) = client {
         let left: Vec<String> = win::clients().into_iter().filter(|c| !same_path(c, &client) && Path::new(c).is_file()).collect();
         if !left.is_empty() {
+            // No window of this copy is left to open the network by hand.
+            tun::lift();
             return at(Step::Remove, win::set_clients(&left));
         }
     }
