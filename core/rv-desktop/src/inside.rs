@@ -62,6 +62,23 @@ fn late(e: std::io::Error, t: &NextTimeout) -> Error {
     }
 }
 
+/// Windows gives the address of the other side before it has answered, so there the socket is asked itself.
+#[cfg(windows)]
+fn connected(s: &Socket) -> std::io::Result<bool> {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::Networking::WinSock::{POLLOUT, WSAPOLLFD, WSAPoll};
+    let mut fd = WSAPOLLFD { fd: s.as_raw_socket() as _, events: POLLOUT, revents: 0 };
+    if unsafe { WSAPoll(&mut fd, 1, 0) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(fd.revents & POLLOUT != 0 && s.take_error()?.map_or(Ok(true), Err)?)
+}
+
+#[cfg(not(windows))]
+fn connected(s: &Socket) -> std::io::Result<bool> {
+    Ok(s.peer_addr().is_ok())
+}
+
 fn open(way: Way, to: SocketAddr, wait: Duration) -> std::io::Result<TcpStream> {
     let (Way::Safe(from) | Way::Open(from, _)) = way;
     way.check()?;
@@ -73,7 +90,7 @@ fn open(way: Way, to: SocketAddr, wait: Duration) -> std::io::Result<TcpStream> 
         _ => {}
     }
     let begun = Instant::now();
-    while s.peer_addr().is_err() {
+    while !connected(&s)? {
         std::thread::sleep(STEP / 5);
         way.check()?;
         if let Some(e) = s.take_error()? {
@@ -176,6 +193,13 @@ mod tests {
         assert_eq!(served.join().unwrap(), from);
         assert!(agent(Config::default(), || Some(vec!["203.0.113.9".parse().unwrap()]), |_| false).get(&url).call().is_err());
         assert!(agent(Config::default(), || Some(vec![]), |_| false).get(&url).call().is_err());
+    }
+
+    // Windows takes its time to refuse: a connection that is only being made must not pass for a ready one.
+    #[test]
+    fn waits_for_the_answer() {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        assert!(open(Way::Safe(Ipv4Addr::UNSPECIFIED.into()), free, Duration::from_secs(5)).is_err());
     }
 
     #[test]
