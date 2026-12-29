@@ -739,6 +739,10 @@ fn failure(code: i32) -> String {
 
 #[cfg(windows)]
 pub fn check_win_tun() -> bool {
+    // Tests must never reach the service of an installed copy.
+    if cfg!(test) {
+        return false;
+    }
     use rv_service::{Way, win};
     let (me, Ok(dir)) = (win::my_path(), win::folder()) else { return false };
     let task = || {
