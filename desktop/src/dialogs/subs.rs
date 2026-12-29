@@ -254,18 +254,24 @@ impl Dlg for Add {
         Head { width: 500, busy: app.busy(), ..Head::new(t("Добавить", "Add")) }
     }
 
-    fn rows(&self, _: &App) -> Vec<R> {
+    fn rows(&self, app: &App) -> Vec<R> {
         let from = vec![
             item("clip", "content_paste", t("QR из буфера", "QR from clipboard")),
             item("file", "qr_code", t("QR из файла", "QR from file")),
             item("phone", "smartphone", t("С телефона", "From phone")),
         ];
-        vec![
+        let mut out = vec![
             field("text", t("Ссылка на подписку или сервер", "Subscription or server link"), self.text.clone())
                 .on(true)
                 .error(self.note.clone()),
             chips("from", from),
-        ]
+        ];
+        if app.guard_state() != 0 && app.phase != crate::app::Phase::On {
+            let about = t("Без интернета подписка не загрузится: выключите на время", "A subscription needs the internet: turn it off for now");
+            out.push(row("gap", "g", ""));
+            out.push(switch("guard", t("Киллсвитч", "Kill switch"), about, app.guard_state() == 1));
+        }
+        out
     }
 
     fn buttons(&self, app: &App) -> Vec<O> {
@@ -283,6 +289,7 @@ impl Dlg for Add {
                 self.text = v.into();
                 self.note.clear();
             }
+            ("guard", _) => rt::later(0, |app| app.turn_guard(app.guard_state() == 2)),
             ("from", "clip") => app.read_qr(None, take),
             ("from", "file") => pick_qr(app, take),
             ("from", _) => {

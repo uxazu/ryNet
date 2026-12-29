@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use serde_json::{Value, json};
 
-use crate::app::{App, CONN, PINGS, Phase, Picked, SETTINGS, endpoints_of};
+use crate::app::{App, CONN, DIALOG, PINGS, Phase, Picked, SETTINGS, endpoints_of};
 use crate::model::{Server, Settings, best, by_remarks, split_flag};
 use crate::rules::Target;
 use crate::util::*;
@@ -262,12 +262,29 @@ impl App {
         if matches!(self.phase, Phase::On | Phase::Wait) || self.stuck() { self.disconnect() } else { self.connect() }
     }
 
-    /// The only way to the regular internet. It is off at every start and goes off with every connection.
-    pub fn allow_direct(&mut self, on: bool) {
+    /// The switch: on closes the regular internet at once, off asks first.
+    pub fn turn_guard(&mut self, on: bool) {
         if on {
-            if self.phase == Phase::On {
-                return;
-            }
+            return self.allow_direct(false);
+        }
+        let mut about = t(
+            "Откроется обычный интернет: сайты увидят ваш настоящий IP.",
+            "The regular internet opens: sites will see your real IP.",
+        );
+        if matches!(self.phase, Phase::On | Phase::Wait) {
+            about = t("VPN отключится. ", "The VPN turns off. ") + &about;
+        }
+        about += &t(
+            " Киллсвитч снова включится сам при подключении VPN и при запуске anet.",
+            " The kill switch comes back by itself when the VPN connects and when anet starts.",
+        );
+        let title = t("Выключить киллсвитч?", "Turn off the kill switch?");
+        crate::dialogs::confirm(self, crate::dialogs::Confirm::new(title, about, t("Выключить", "Turn off"), |app| app.allow_direct(true)));
+    }
+
+    /// The only way to the regular internet. It is off at every start and goes off with every connection.
+    fn allow_direct(&mut self, on: bool) {
+        if on {
             if self.phase != Phase::Off || self.blocked {
                 self.disconnect();
             }
@@ -284,11 +301,11 @@ impl App {
                         app.say(e);
                     }
                 }
-                app.mark(CONN);
+                app.mark(CONN | SETTINGS | DIALOG);
             });
         }
         self.sync_guard();
-        self.mark(CONN);
+        self.mark(CONN | SETTINGS | DIALOG);
     }
 
     pub fn grant_tun(&mut self) {

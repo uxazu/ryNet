@@ -138,7 +138,7 @@ fn home(app: &mut App, what: &str, v: &str) {
         "toggle" => app.toggle(),
         "retry" => app.connect(),
         "off" => app.disconnect(),
-        "direct" => app.allow_direct(v == "1"),
+        "guard" => app.turn_guard(app.guard_state() == 2),
         "card" if app.settings.auto_select => dialogs::why(app),
         "card" => go(app, "servers"),
         "entry" => app.open_entry_picker(),

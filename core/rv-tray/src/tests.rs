@@ -10,6 +10,7 @@ fn shared(event: impl Fn(Event) + Send + Sync + 'static) -> Shared {
         connect: w("Connect"),
         disconnect: w("Disconnect"),
         unblock: w("Unblock"),
+        guard: w("Kill switch"),
         servers: w("Servers"),
         open: w("Open"),
         quit: w("Quit"),

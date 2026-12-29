@@ -169,6 +169,13 @@ fn network(app: &App) -> Vec<R> {
         };
         out.push(switch("s:killSwitch", t("Защита от утечки трафика", "Kill switch"), about, s.kill_switch));
     }
+    if app.guard_state() != 0 {
+        let about = t(
+            "Без VPN интернета нет. Выключите, чтобы открыть обычный",
+            "No internet without the VPN. Turn it off to open the regular one",
+        );
+        out.push(switch("s:guard", t("Киллсвитч", "Kill switch"), about, app.guard_state() == 1));
+    }
     let two = t("Трафик идёт через два сервера: вход и выход", "Traffic goes through two servers: entry and exit");
     out.push(switch("s:chain", t("Цепочка", "Chain"), two, s.chain));
     if s.chain {
@@ -900,6 +907,7 @@ pub fn act(app: &mut App, key: &str, v: &str) {
         "autoBack" => app.set("autoSelect", json!(true), false),
         "refreshSubs" => app.refresh_all(),
         "version" => app.copy_said(&format!("anet {}", platform::VERSION)),
+        "guard" => app.turn_guard(app.guard_state() == 2),
         "systemProxy" => app.set_system_proxy(!s.system_proxy),
         "port" => ask(app, t("Порт", "Port"), "port"),
         "pingUrl" => dialogs::prompt(

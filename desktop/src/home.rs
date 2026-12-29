@@ -214,6 +214,7 @@ pub fn fill(app: &App, ui: &mut Ui, s: &S) {
     s.set_status(status);
     s.set_blocked(app.stuck());
     s.set_exposed(app.phase == Phase::Off && (app.direct_ok || app.exposed()));
+    s.set_guard(app.guard_state());
     s.set_direct(if !App::STRICT || status == 2 { 0 } else if app.direct_ok { 2 } else { app.sealed as i32 });
     s.set_down(status == 2 && app.server_down);
     let title = match status {

@@ -21,6 +21,8 @@ export global S {
     in property <bool> exposed;
     // The regular internet: 0 no button, 1 closed, 2 allowed by the user.
     in property <int> direct;
+    // The switch of the kill switch: 0 there is none, 1 on, 2 off.
+    in property <int> guard;
     in property <bool> port-busy;
     in property <bool> down;
     in property <string> exit-ip;

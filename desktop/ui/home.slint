@@ -185,15 +185,51 @@ component Place inherits Press {
     }
 }
 
-component DirectBtn inherits Round {
-    property <bool> sure;
-    line: !root.sure && S.direct != 2;
-    main: root.sure || S.direct == 2;
-    text: S.direct == 2 ? L.t("Закрыть обычный интернет", "Close the regular internet") : root.sure ? L.t("Точно? IP станет виден", "Sure? Your IP will be visible") : L.t("Разрешить обычный интернет", "Allow the regular internet");
-    clicked => {
-        if (S.direct == 2) { S.act("home:direct", "0"); } else if (root.sure) { root.sure = false; S.act("home:direct", "1"); } else { root.sure = true; }
+// The kill switch, on every screen. The app asks before it goes off.
+export component GuardSwitch inherits Press {
+    in property <bool> tight;
+    in property <color> ink: Mood.home ? Mood.ink : Theme.text;
+    in property <color> body: Mood.home ? Mood.tone : Theme.sel;
+    in property <color> under: Mood.home ? Mood.sky : Theme.bg;
+    property <bool> on: S.guard == 1;
+    property <float> at: root.on ? 1 : 0;
+    animate at { duration: 420ms; easing: cubic-bezier(0.34, 1.36, 0.36, 1); }
+    label: L.t("Киллсвитч", "Kill switch") + ": " + (root.on ? L.t("включён", "on") : L.t("выключен", "off"));
+    height: 48px;
+    min-width: root.tight ? 64px : 0px;
+    ring: self.border-radius;
+    border-radius: root.down ? 16px : self.height / 2;
+    animate border-radius { duration: 260ms; easing: Motion.snap; }
+    animate background { duration: root.hot ? 120ms : 500ms; easing: Motion.fade; }
+    background: root.hot ? root.body.mix(root.ink, 0.92) : root.body;
+    clicked => { S.act("home:guard", ""); }
+    HorizontalLayout {
+        padding-left: root.tight ? 10px : 20px;
+        padding-right: root.tight ? 10px : 14px;
+        spacing: 14px;
+        alignment: center;
+        if !root.tight: T { text: L.t("Киллсвитч", "Kill switch"); font-size: 15px; font-weight: 600; color: root.ink; }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 44px;
+                height: 26px;
+                border-radius: 13px;
+                border-width: root.on ? 0px : 2px;
+                border-color: root.ink.with-alpha(0.6);
+                background: root.on ? root.ink : transparent;
+                Rectangle {
+                    x: 5px + 18px * root.at;
+                    y: 5px;
+                    width: 16px;
+                    height: 16px;
+                    border-radius: 8px;
+                    background: root.on ? root.under : root.ink.with-alpha(0.7);
+                }
+            }
+        }
     }
-    Timer { interval: 5s; running: root.sure; triggered => { root.sure = false; } }
+    Tip { x: 0px; y: 0px; width: 0px; height: 0px; text: root.tight ? L.t("Киллсвитч", "Kill switch") : ""; hot: root.tight && root.hot && !root.down; half: parent.width / 2; tall: parent.height; }
 }
 
 component Figure inherits HorizontalLayout {
@@ -277,7 +313,7 @@ export component Hero inherits Rectangle {
                 : Mood.now == 3 ? (S.direct == 2 ? L.t("Обычный интернет открыт. Сайты видят ваш настоящий IP.", "The regular internet is open. Sites see your real IP.") : S.title + ". " + S.place + ".")
                 : Mood.now == 2 ? (S.mode == 1 ? L.t("Через VPN идут программы, которые используют прокси.", "Programs that use the proxy go through the VPN.") : L.t("Трафик идёт через VPN.", "The traffic goes through the VPN."))
                 : Mood.now == 1 ? (self.after != "" ? self.after : L.t("Интернет откроется, когда VPN будет готов.", "The internet opens when the VPN is ready."))
-                : S.direct == 1 ? L.t("Интернета нет, пока не включён VPN. Мимо него ничего не уйдёт.", "There is no internet until the VPN is on. Nothing goes past it.") : S.place;
+                : S.direct == 1 ? L.t("Интернета нет, пока не включён VPN. Нужен обычный — выключите киллсвитч.", "There is no internet until the VPN is on. For the regular one, turn off the kill switch.") : S.place;
             font-size: root.wide ? 19px : 16px;
             color: Mood.ink;
             wrap: word-wrap;
@@ -291,7 +327,7 @@ export component Hero inherits Rectangle {
             Figure { size: root.room < 340px ? 15px : 19px; icon: Icons.arrow-downward; text: S.got; }
             Figure { size: root.room < 340px ? 15px : 19px; icon: Icons.arrow-upward; text: S.sent; }
         }
-        if S.status == 2 && S.exit-ip != "": HorizontalLayout {
+        if S.status == 2 && S.exit-ip != "" && (root.wide || root.height >= 600px || S.guard == 0): HorizontalLayout {
             alignment: start;
             spacing: 10px;
             height: 24px;
@@ -306,7 +342,7 @@ export component Hero inherits Rectangle {
             Round { text: root.room < 400px ? (S.port-busy ? L.t("Порт", "Port") : L.t("Серверы", "Servers")) : S.port-busy ? L.t("Сменить порт", "Change port") : L.t("Другой сервер", "Another server"); clicked => { S.act(S.port-busy ? "home:port" : "home:other", ""); } }
             if S.details != "" && root.room >= 460px: Round { line: true; text: root.more ? L.t("Скрыть", "Hide") : L.t("Подробнее", "Details"); clicked => { root.more = !root.more; } }
         }
-        if (S.status == 0 || S.status == 3) && S.direct != 0: HorizontalLayout { alignment: start; DirectBtn { } }
+        if S.guard != 0: HorizontalLayout { alignment: start; GuardSwitch { } }
     }
 }
 
@@ -346,4 +382,5 @@ export component NavBar inherits HorizontalLayout {
     if root.mode: VerticalLayout {
         Round { width: root.tight ? 64px : self.preferred-width; height: 64px; border-radius: self.down ? 18px : 32px; icon: root.tight ? Icons.swap : ""; text: root.tight ? "" : S.mode == 1 ? L.t("Прокси", "Proxy") : L.t("Весь трафик", "All traffic"); tip: S.mode == 1 ? L.t("Включить для всего трафика", "Switch to all traffic") : L.t("Только через прокси", "Switch to proxy only"); clicked => { S.act("home:mode", S.mode == 1 ? "0" : "1"); } }
     }
+    if !root.mode && S.guard != 0: VerticalLayout { GuardSwitch { tight: root.tight; height: 64px; } }
 }

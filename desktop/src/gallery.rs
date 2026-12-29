@@ -128,9 +128,13 @@ fn gallery() {
             }
         }
         (app.phase, app.sealed, app.direct_ok, app.failure) = (Phase::Off, true, false, String::new());
-        for page in ["servers", "routes", "log", "settings"] {
-            app.nav = page.into();
-            app.settings_page = if page == "settings" { "App".into() } else { String::new() };
+        for page in ["servers", "routes", "log", "settings", "link"] {
+            app.nav = if page == "link" { "settings" } else { page }.into();
+            app.settings_page = match page {
+                "settings" => "App".into(),
+                "link" => "Network".into(),
+                _ => String::new(),
+            };
             shot(&mut app, &format!("{theme}-{page}"), 1100, 720, 1600);
             if theme == "dark" {
                 shot(&mut app, &format!("small-{page}"), 390, 720, 1600);
@@ -142,6 +146,14 @@ fn gallery() {
     shot(&mut app, "dark-chain", 1100, 720, 1600);
     app.adding = true;
     shot(&mut app, "dark-intro", 1100, 720, 1600);
+    shot(&mut app, "small-intro", 390, 720, 1600);
+    shot(&mut app, "least-intro", 340, 460, 1600);
+    crate::dialogs::add(&mut app);
+    shot(&mut app, "dark-add", 1100, 720, 1600);
+    app.turn_guard(false);
+    shot(&mut app, "dark-ask", 1100, 720, 1600);
+    crate::dialogs::act(&mut app, "close", "");
+    crate::dialogs::act(&mut app, "close", "");
     app.adding = false;
     app.settings.theme = "dark".into();
     shot(&mut app, "dark-back", 1100, 720, 1600);

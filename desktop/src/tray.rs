@@ -37,6 +37,7 @@ impl Tray {
             connect: t("Подключить", "Connect"),
             disconnect: t("Отключить", "Disconnect"),
             unblock: t("Снять блокировку", "Unblock traffic"),
+            guard: t("Киллсвитч", "Kill switch"),
             servers: t("Серверы", "Servers"),
             open: t("Открыть anet", "Open anet"),
             quit: t("Выйти", "Quit"),

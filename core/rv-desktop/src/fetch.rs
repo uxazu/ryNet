@@ -623,8 +623,8 @@ pub fn closed() -> Option<&'static str> {
     #[cfg(windows)]
     if crate::tun::shut() {
         return Some(rv_core::lang::t(
-            "Интернет закрыт: подключите VPN или разрешите обычный интернет на главном экране",
-            "The internet is closed: connect the VPN or allow the regular internet on the home screen",
+            "Интернет закрыт киллсвитчем: подключите VPN или выключите киллсвитч",
+            "The kill switch keeps the internet closed: connect the VPN or turn the kill switch off",
         ));
     }
     None

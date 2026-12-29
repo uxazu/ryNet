@@ -19,7 +19,7 @@ fn state(v: &Value) -> State {
     let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
     let servers = v["servers"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(|s| (s.into(), s.into()))).collect();
     let on = |k: &str| v[k].as_bool().unwrap_or(false);
-    State { on: on("on"), busy: on("busy"), blocked: on("blocked"), title: s("title"), server: s("server"), servers, current: s("current") }
+    State { on: on("on"), busy: on("busy"), blocked: on("blocked"), guard: 0, title: s("title"), server: s("server"), servers, current: s("current") }
 }
 
 fn tell(e: Event) {
@@ -27,6 +27,7 @@ fn tell(e: Event) {
         Event::Ready(ok) => json!({"ev": "ready", "ok": ok}),
         Event::Open => json!({"ev": "open"}),
         Event::Toggle => json!({"ev": "toggle"}),
+        Event::Guard => json!({"ev": "guard"}),
         Event::Quit => json!({"ev": "quit"}),
         Event::Server(name) => json!({"ev": "server", "name": name}),
     });
@@ -38,6 +39,7 @@ pub fn run() {
         connect: t("Подключить", "Connect"),
         disconnect: t("Отключить", "Disconnect"),
         unblock: t("Снять блокировку", "Unblock traffic"),
+        guard: t("Киллсвитч", "Kill switch"),
         servers: t("Серверы", "Servers"),
         open: t("Открыть anet", "Open anet"),
         quit: t("Выход", "Quit"),

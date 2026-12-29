@@ -18,6 +18,7 @@ const NIN_KEYSELECT: u32 = WM_USER + 1;
 const TOGGLE: usize = 1;
 const OPEN: usize = 2;
 const QUIT: usize = 3;
+const GUARD: usize = 4;
 const SERVER: usize = 1000;
 const CLOSED: isize = -1;
 
@@ -103,6 +104,9 @@ impl Own<'_> {
             add(m, MF_STRING | MF_GRAYED, 0, &amp(&s.head()));
             line();
             add(m, MF_STRING, TOGGLE, &wide(self.shared.toggle(&s)));
+            if s.guard != 0 {
+                add(m, MF_STRING | if s.guard == 1 { MF_CHECKED } else { 0 }, GUARD, &wide(&words.guard));
+            }
             if !s.servers.is_empty() {
                 let sub = CreatePopupMenu();
                 for (i, (key, name)) in s.servers.iter().enumerate().take(200) {
@@ -120,6 +124,7 @@ impl Own<'_> {
             DestroyMenu(m);
             let e = match cmd {
                 TOGGLE => Event::Toggle,
+                GUARD => Event::Guard,
                 OPEN => Event::Open,
                 QUIT => Event::Quit,
                 SERVER.. => match s.servers.get(cmd - SERVER) {

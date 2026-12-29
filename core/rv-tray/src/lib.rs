@@ -28,6 +28,7 @@ pub struct Words {
     pub connect: String,
     pub disconnect: String,
     pub unblock: String,
+    pub guard: String,
     pub servers: String,
     pub open: String,
     pub quit: String,
@@ -38,6 +39,8 @@ pub struct State {
     pub on: bool,
     pub busy: bool,
     pub blocked: bool,
+    /// The switch of the kill switch: 0 there is none, 1 on, 2 off.
+    pub guard: u8,
     pub title: String,
     pub server: String,
     pub servers: Vec<(String, String)>,
@@ -55,6 +58,7 @@ pub enum Event {
     Ready(bool),
     Open,
     Toggle,
+    Guard,
     Quit,
     Server(String),
 }

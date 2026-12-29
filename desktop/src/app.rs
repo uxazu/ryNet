@@ -595,6 +595,17 @@ impl App {
         Self::STRICT && !self.direct_ok && self.phase != Phase::On
     }
 
+    /// The switch of the kill switch: 0 there is none, 1 on, 2 switched off by the user.
+    pub fn guard_state(&self) -> i32 {
+        if !Self::STRICT {
+            0
+        } else if self.direct_ok {
+            2
+        } else {
+            (self.sealed || self.tun_capable) as i32
+        }
+    }
+
     /// The protection has to be on, and is not.
     pub fn exposed(&self) -> bool {
         self.shut() && !self.sealed && !self.core_version.is_empty()
@@ -624,7 +635,7 @@ impl App {
             self.alert("anet", &error);
             self.say(error);
         }
-        self.mark(CONN);
+        self.mark(CONN | SETTINGS | DIALOG);
     }
 
     pub fn swap_core(&mut self, elevated: bool) {
@@ -1102,6 +1113,12 @@ impl App {
             }
             Open => self.show_window(),
             Toggle => self.toggle(),
+            Guard => {
+                if self.guard_state() == 1 {
+                    self.show_window();
+                }
+                self.turn_guard(self.guard_state() == 2);
+            }
             Quit => crate::quit(),
             Server(id) => {
                 if by_remarks(&self.servers, &id).is_some() {
@@ -1124,6 +1141,7 @@ impl App {
             on: self.phase == Phase::On && !self.stuck(),
             busy: self.phase == Phase::Wait,
             blocked: self.stuck() && self.phase != Phase::Wait,
+            guard: self.guard_state() as u8,
             title: self.status_title(),
             server,
             servers: self.servers.iter().filter(|s| s.usable()).map(|s| (s.remarks.clone(), label(&s.flag, &s.name))).collect(),

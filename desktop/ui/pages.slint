@@ -5,6 +5,7 @@ import { S } from "state.slint";
 import { T, Icon, Glyph, Btn, IconBtn, Chip, ChipBar, Input, Press, Scroll, Rail, Switch, Pill, Enter } from "kit.slint";
 import { Rows, LongRows } from "rows.slint";
 import { PaneBar } from "parts.slint";
+import { GuardSwitch } from "home.slint";
 import { ListView } from "std-widgets.slint";
 
 component Head inherits HorizontalLayout {
@@ -326,6 +327,12 @@ export component Intro inherits Rectangle {
         }
         if S.intro-hwid: Btn { height: 36px; kind: "soft"; enabled: !S.intro-busy; text: L.t("Передать ID устройства (HWID) и повторить", "Send device ID (HWID) and retry"); clicked => { S.act("intro:hwid", ""); } }
         Btn { height: 36px; kind: "main"; enabled: !S.intro-busy && root.text != ""; text: S.intro-busy ? L.t("Загрузка…", "Loading…") : L.t("Продолжить", "Continue"); clicked => { root.send(); } }
+        if S.guard != 0: VerticalLayout {
+            spacing: 8px;
+            padding-top: 6px;
+            HorizontalLayout { alignment: center; GuardSwitch { ink: Theme.text; body: Theme.sel; under: Theme.bg; } }
+            T { text: S.guard == 1 ? L.t("Сейчас интернет закрыт. Чтобы загрузить подписку, выключите киллсвитч: с VPN он включится сам.", "The internet is closed now. Turn the kill switch off to load the subscription: it comes back with the VPN.") : L.t("Обычный интернет открыт. С VPN киллсвитч включится сам.", "The regular internet is open. The kill switch comes back with the VPN."); font-size: 13px; color: Theme.text2; wrap: word-wrap; horizontal-alignment: center; }
+        }
         if S.intro-back: Btn { height: 36px; kind: "flat"; text: L.t("Отмена", "Cancel"); clicked => { S.act("intro:back", ""); } }
     }
 }
